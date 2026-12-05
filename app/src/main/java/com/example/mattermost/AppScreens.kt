@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -63,7 +64,7 @@ private fun ConnectScreen(state: Screen.Connecting, onEdit: (String) -> Unit, on
         onConnect()
     }
     WelcomeLayout {
-        Text("Mattermost Native", style = MaterialTheme.typography.headlineLarge)
+        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineLarge)
         Text("Connect to your Mattermost server.")
         OutlinedTextField(
             value = state.address,
