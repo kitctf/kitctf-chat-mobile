@@ -1,11 +1,19 @@
 package com.example.mattermost
 
-import android.text.format.DateUtils
+import android.text.format.DateFormat
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -15,11 +23,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,59 +57,59 @@ internal fun MessageSearchScreen(chat: ChatController, search: MessageSearch) {
     }
     LaunchedEffect(Unit) { if (search.submitted.isEmpty()) field.requestFocus() }
 
+    val mentions = search.submitted == "@${chat.username}"
     Scaffold(
         modifier = Modifier.imePadding(),
         topBar = {
             TopAppBar(
-                navigationIcon = { TextButton(onClick = chat::back) { Text("Back") } },
+                navigationIcon = { BackButton(chat::back) },
                 title = {
-                    val mentions = search.submitted == "@${chat.username}"
-                    Text(if (mentions) "Recent mentions" else "Search messages", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (mentions) Text("Recent mentions", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    else TextField(
+                        value = search.query,
+                        onValueChange = chat::editMessageSearch,
+                        modifier = Modifier.fillMaxWidth().focusRequester(field),
+                        placeholder = { Text("Search messages", maxLines = 1) },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { if (search.query.isNotBlank()) submit() }),
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent,
+                        ),
+                    )
+                },
+                actions = {
+                    if (!mentions && search.query.isNotEmpty()) IconButton(onClick = {
+                        chat.editMessageSearch("")
+                        field.requestFocus()
+                    }) { Icon(Icons.Filled.Close, "Clear") }
                 },
             )
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedTextField(
-                    value = search.query,
-                    onValueChange = chat::editMessageSearch,
-                    modifier = Modifier.weight(1f).focusRequester(field),
-                    placeholder = { Text("Words, from:user, in:channel") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { submit() }),
-                )
-                TextButton(onClick = submit, enabled = search.query.isNotBlank() && !search.loading) { Text("Search") }
-            }
             if (search.loading && search.results.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
             search.error?.let { ErrorMessage(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
             when {
-                search.submitted.isEmpty() -> Column(
-                    Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text("Search this team’s channels you belong to and your direct messages.")
-                    Text(
-                        "Use from:username, in:channel, on:, before: or after: with a date (YYYY-MM-DD), " +
-                            "\"exact phrases\" and word* for prefixes.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                search.results.isEmpty() && !search.loading && search.error == null -> Text(
-                    "No messages match “${search.submitted}”.",
-                    Modifier.padding(24.dp),
+                search.submitted.isEmpty() -> EmptyState(
+                    rememberVectorPainter(Icons.Filled.Search),
+                    "Search your channels and direct messages",
+                    "Narrow it down with from:username, in:channel, on:, before: or after: with a date " +
+                        "(YYYY-MM-DD), \"exact phrases\" and word* for prefixes.",
+                )
+                search.results.isEmpty() && !search.loading && search.error == null -> EmptyState(
+                    rememberVectorPainter(Icons.Filled.Search),
+                    if (mentions) "No mentions yet" else "No results",
+                    if (mentions) null else "No messages match “${search.submitted}”.",
                 )
                 else -> LazyColumn(Modifier.weight(1f)) {
                     items(search.results, key = { it.post.id }) { result ->
                         SearchResultRow(result, terms, opening = search.opening == result.post.id,
                             enabled = search.opening == null) { chat.openSearchResult(result) }
-                        HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                     }
                     if (search.more || (search.loading && search.results.isNotEmpty())) item(key = "more") {
                         Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
@@ -127,8 +133,10 @@ private fun SearchResultRow(
 ) {
     val post = result.post
     val highlight = MaterialTheme.colorScheme.primary
-    val text = remember(post.message, terms, highlight) {
-        val (snippet, ranges) = searchSnippet(post.message.ifBlank { post.files.firstOrNull()?.name ?: "Message" }, terms)
+    val emojis = LocalEmojis.current
+    val text = remember(post.message, terms, highlight, emojis) {
+        val plain = emojis.replaceCodes(plainText(post.message))
+        val (snippet, ranges) = searchSnippet(plain.ifBlank { post.files.firstOrNull()?.name ?: "Message" }, terms)
         buildAnnotatedString {
             append(snippet)
             ranges.forEach { addStyle(SpanStyle(fontWeight = FontWeight.Bold, color = highlight), it.first, it.last + 1) }
@@ -137,16 +145,19 @@ private fun SearchResultRow(
     Column {
         ListItem(
             modifier = Modifier.clickable(enabled = enabled, onClick = open),
+            leadingContent = { Avatar(post.author, post.authorId, 40.dp) },
             overlineContent = {
                 val place = if (post.rootId.isNotBlank()) "${result.channel.title} · reply in thread" else result.channel.title
                 Text(place, maxLines = 1, overflow = TextOverflow.Ellipsis)
             },
             headlineContent = { Text(text, maxLines = 3, overflow = TextOverflow.Ellipsis) },
-            supportingContent = {
-                val elapsed = DateUtils.getRelativeTimeSpanString(
-                    post.created, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS,
+            supportingContent = { Text(post.author, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            trailingContent = {
+                Text(
+                    activityLabel(post.created, is24Hour = DateFormat.is24HourFormat(LocalContext.current)),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Text("${post.author} · $elapsed", maxLines = 1, overflow = TextOverflow.Ellipsis)
             },
         )
         if (opening) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
