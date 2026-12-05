@@ -1,6 +1,6 @@
 # Mattermost Native
 
-A native Android starter app written in Kotlin with Jetpack Compose and Material 3. It currently displays a placeholder screen.
+A native Android starter app written in Kotlin with Jetpack Compose and Material 3. Connect to the KITCTF server, sign in with SSO, and browse your joined team channels.
 
 ## Build
 
@@ -20,7 +20,7 @@ Set `ANDROID_HOME` to your Android SDK directory, or set `sdk.dir` in an untrack
 cd dev
 nix run path:.                   # boots the VM in this terminal; quit with Ctrl-A X
 adb reverse tcp:8065 tcp:8065    # the emulator/device reaches the server at http://localhost:8065
-adb reverse tcp:8090 tcp:8090    # and the mock IdP, for the SSO browser step
+adb reverse tcp:8090 tcp:8090    # and the mock IdP, for the in-app SSO step
 ```
 
 - Server: http://localhost:8065. As in prod, the only login is "OpenID" (KITCTF SSO), which goes to the mock IdP at http://localhost:8090.
@@ -31,3 +31,4 @@ adb reverse tcp:8090 tcp:8090    # and the mock IdP, for the SSO browser step
 - To test against a local infra checkout: `nix run path:. --override-input infra 'git+file:///path/to/infra?dir=nixos'`.
 
 Debug builds may use plain HTTP to `localhost`, `127.0.0.1` and `10.0.2.2`.
+The debug app defaults to `http://localhost:8065`. Release builds default to `https://chat.kitctf.de`.

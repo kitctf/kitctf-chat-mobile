@@ -16,6 +16,13 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
+        buildConfigField("String", "DEFAULT_SERVER", "\"https://chat.kitctf.de\"")
+    }
+
+    buildTypes {
+        debug {
+            buildConfigField("String", "DEFAULT_SERVER", "\"http://localhost:8065\"")
+        }
     }
 
     compileOptions {
@@ -24,6 +31,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -37,4 +45,5 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.05.01"))
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7")
 }
