@@ -1,6 +1,12 @@
 package com.example.mattermost
 
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,17 +25,11 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -61,8 +61,9 @@ private fun ConnectScreen(state: Screen.Connecting, onEdit: (String) -> Unit, on
         onConnect()
     }
     WelcomeLayout {
-        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineLarge)
-        Text("Connect to your Mattermost server.")
+        AppLogo()
+        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium)
+        Text("Connect to your Mattermost server.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(
             value = state.address,
             onValueChange = onEdit,
@@ -75,7 +76,7 @@ private fun ConnectScreen(state: Screen.Connecting, onEdit: (String) -> Unit, on
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
             keyboardActions = KeyboardActions(onGo = { if (enabled) submit() }),
         )
-        Button(onClick = submit, modifier = Modifier.fillMaxWidth(), enabled = enabled) {
+        Button(onClick = submit, modifier = Modifier.fillMaxWidth().height(48.dp), enabled = enabled) {
             Text(if (state.busy) "Checking server…" else "Connect")
         }
         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -85,10 +86,13 @@ private fun ConnectScreen(state: Screen.Connecting, onEdit: (String) -> Unit, on
 @Composable
 private fun SignInScreen(state: Screen.SignIn, onSignIn: () -> Unit, onChangeServer: () -> Unit) {
     WelcomeLayout {
-        Text(state.server.name, style = MaterialTheme.typography.headlineLarge)
+        AppLogo()
+        Text(state.server.name, style = MaterialTheme.typography.headlineMedium)
         Text(state.server.address.host, color = MaterialTheme.colorScheme.onSurfaceVariant)
         state.error?.let { ErrorMessage(it) }
-        Button(onClick = onSignIn, modifier = Modifier.fillMaxWidth()) { Text("Continue with KITCTF SSO") }
+        Button(onClick = onSignIn, modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(48.dp)) {
+            Text("Continue with KITCTF SSO")
+        }
         TextButton(onClick = onChangeServer) { Text("Change server") }
     }
 }
@@ -102,10 +106,20 @@ private fun WelcomeLayout(content: @Composable ColumnScope.() -> Unit) {
         ) {
             Column(
                 modifier = Modifier.widthIn(max = 400.dp).fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                horizontalAlignment = Alignment.Start,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
                 content = content,
             )
         }
+    }
+}
+
+/** The launcher icon, drawn from its adaptive layers, which Compose can't load as one drawable. */
+@Composable
+private fun AppLogo() {
+    // The layers are 108dp with the icon in the middle 72dp, so draw them at 1.5 times the shown size.
+    Box(Modifier.padding(bottom = 12.dp).size(88.dp).clip(CircleShape), contentAlignment = Alignment.Center) {
+        Image(painterResource(R.mipmap.ic_launcher_adaptive_back), null, Modifier.requiredSize(132.dp))
+        Image(painterResource(R.mipmap.ic_launcher_adaptive_fore), null, Modifier.requiredSize(132.dp))
     }
 }

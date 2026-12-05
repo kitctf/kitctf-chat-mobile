@@ -5,6 +5,16 @@ import android.graphics.BitmapFactory
 import android.content.Context
 import android.net.Uri
 import android.text.format.Formatter
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -72,32 +82,57 @@ import okio.Buffer
 
 @Composable
 internal fun AttachmentTile(chat: ChatController, file: FileInfo, onOpen: () -> Unit) {
-    val visual = file.isImage || file.isVideo
+    if (file.isImage || file.isVideo && file.hasPreview) {
+        // A cropped preview like chat apps show; the viewer shows all of it.
+        Box(
+            Modifier.fillMaxWidth().height(200.dp).clip(MaterialTheme.shapes.medium)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .clickable(onClickLabel = if (file.isVideo) "Play video" else "View image", onClick = onOpen),
+            contentAlignment = Alignment.Center,
+        ) {
+            AttachmentImage(chat, file, preview = true, modifier = Modifier.fillMaxSize())
+            if (file.isVideo) Box(
+                Modifier.size(52.dp).background(Color.Black.copy(alpha = .55f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Filled.PlayArrow, null, Modifier.size(32.dp), tint = Color.White) }
+        }
+        return
+    }
+    if (file.isVideo) {
+        FileRow(file, rememberVectorPainter(Icons.Filled.PlayArrow), "Video", Modifier.clickable(onClickLabel = "Play video", onClick = onOpen))
+        return
+    }
+    SaveAttachment(chat, file)
+}
+
+/** A file that isn't shown inline: its icon, name and [detail], and anything [trailing] adds. */
+@Composable
+private fun FileRow(
+    file: FileInfo,
+    icon: Painter,
+    detail: String,
+    modifier: Modifier = Modifier,
+    trailing: @Composable () -> Unit = {},
+) {
     Surface(
-        modifier = Modifier.fillMaxWidth().then(if (visual) Modifier.clickable(onClick = onOpen) else Modifier),
-        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).then(modifier),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = MaterialTheme.shapes.medium,
     ) {
-        Column {
-            if (file.isImage || file.isVideo && file.hasPreview) {
-                Box(Modifier.fillMaxWidth().height(150.dp), contentAlignment = Alignment.Center) {
-                    AttachmentImage(chat, file, preview = true, modifier = Modifier.fillMaxSize())
-                    if (file.isVideo) Surface(shape = MaterialTheme.shapes.medium, color = Color.Black.copy(alpha = .7f)) {
-                        Text("Play", Modifier.padding(horizontal = 12.dp, vertical = 6.dp), color = Color.White)
-                    }
-                }
+        Row(
+            Modifier.padding(start = 10.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.size(40.dp).background(MaterialTheme.colorScheme.selectedTint, MaterialTheme.shapes.small),
+                contentAlignment = Alignment.Center,
+            ) { Icon(icon, null, tint = MaterialTheme.colorScheme.primary) }
+            Column(Modifier.weight(1f)) {
+                Text(file.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                Text(detail, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            val label = when {
-                file.isVideo -> "Video"
-                file.isImage -> "Image"
-                else -> Formatter.formatShortFileSize(LocalContext.current, file.size)
-            }
-            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                Text(file.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
-                Text(label, style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (!visual) SaveAttachment(chat, file)
-            }
+            trailing()
         }
     }
 }
@@ -118,16 +153,24 @@ private fun SaveAttachment(chat: ChatController, file: FileInfo) {
                     .onSuccess { status = "Saved" }
                     .onFailure {
                         chat.reportMediaError(it)
-                        status = "Couldn’t save this file."
+                        status = "Couldn’t save this file"
                     }
                 saving = false
             }
         }
     }
-    TextButton(onClick = { launcher.launch(file.name) }, enabled = !saving) {
-        Text(if (saving) "Saving…" else "Save file")
+    val size = Formatter.formatShortFileSize(context, file.size)
+    FileRow(
+        file,
+        AppIcons.File,
+        listOfNotNull(size, status).joinToString(" · "),
+        Modifier.clickable(enabled = !saving, onClickLabel = "Save file") { launcher.launch(file.name) },
+    ) {
+        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+            if (saving) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            else Icon(AppIcons.Download, "Save file", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
-    status?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
 }
 
 private fun saveAttachment(chat: ChatController, context: Context, file: FileInfo, destination: Uri) {
@@ -247,8 +290,9 @@ private fun AttachmentImage(chat: ChatController, file: FileInfo, preview: Boole
     Box(modifier, contentAlignment = Alignment.Center) {
         val image = bitmap?.getOrNull()
         when {
-            image != null -> Image(image.asImageBitmap(), file.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-            bitmap == null -> CircularProgressIndicator()
+            image != null -> Image(image.asImageBitmap(), file.name, Modifier.fillMaxSize(),
+                contentScale = if (preview) ContentScale.Crop else ContentScale.Fit)
+            bitmap == null -> CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp)
             preview -> Text("Preview unavailable", style = MaterialTheme.typography.bodySmall)
             else -> TextButton(onClick = { attempt++ }) { Text("Couldn’t load image. Retry", color = Color.White) }
         }

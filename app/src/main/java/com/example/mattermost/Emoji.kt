@@ -2,6 +2,13 @@ package com.example.mattermost
 
 import android.content.res.AssetManager
 import android.graphics.Bitmap
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -19,7 +26,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -135,12 +141,24 @@ internal fun EmojiPicker(recent: List<String>, onDismiss: () -> Unit, onPick: (S
     val emojis = LocalEmojis.current
     var query by remember { mutableStateOf("") }
     val items = remember(query, recent, emojis.table, emojis.custom) { pickerItems(query.trim(), recent, emojis) }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        OutlinedTextField(
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        TextField(
             value = query,
             onValueChange = { query = it },
-            label = { Text("Find an emoji") },
+            placeholder = { Text("Find an emoji") },
+            leadingIcon = { Icon(Icons.Filled.Search, null) },
             singleLine = true,
+            shape = CircleShape,
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+            ),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         )
         if (emojis.table == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp))
@@ -159,7 +177,7 @@ internal fun EmojiPicker(recent: List<String>, onDismiss: () -> Unit, onPick: (S
                     is PickerItem.Header -> Text(
                         item.label,
                         Modifier.padding(start = 4.dp, top = 12.dp, bottom = 4.dp),
-                        color = MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.labelLarge,
                     )
                     is PickerItem.Choice -> Box(

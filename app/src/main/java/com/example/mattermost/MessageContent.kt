@@ -1,8 +1,19 @@
 package com.example.mattermost
 
+import android.os.Build
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.CompositionLocalProvider
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.Context
 import android.net.Uri
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -19,7 +30,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -107,11 +117,14 @@ private fun Blocks(node: Node) {
                 is IndentedCodeBlock -> CodeBlock(block.literal, "")
                 is ThematicBreak -> HorizontalDivider()
                 is HtmlBlock -> Text(block.literal, style = MaterialTheme.typography.bodyMedium)
-                is BlockQuote -> Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = MaterialTheme.shapes.small,
-                ) {
-                    Column(Modifier.padding(8.dp)) { Blocks(block) }
+                is BlockQuote -> Row(Modifier.height(IntrinsicSize.Min)) {
+                    Box(Modifier.width(3.dp).fillMaxHeight()
+                        .background(MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(2.dp)))
+                    Column(Modifier.padding(start = 10.dp)) {
+                        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant) {
+                            Blocks(block)
+                        }
+                    }
                 }
                 is BulletList, is OrderedList -> {
                     val start = (block as? OrderedList)?.markerStartNumber ?: 1
@@ -133,25 +146,32 @@ private fun CodeBlock(code: String, language: String) {
     val context = LocalContext.current
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surfaceVariant,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = MaterialTheme.shapes.small,
     ) {
-        Column(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
+        Column {
             Row(
-                Modifier.fillMaxWidth(),
+                Modifier.fillMaxWidth().padding(start = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(language.substringBefore(' ').ifBlank { "Code" }, style = MaterialTheme.typography.labelMedium)
-                TextButton(onClick = {
+                Text(language.substringBefore(' ').ifBlank { "Code" }, style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                IconButton(onClick = {
                     context.getSystemService(ClipboardManager::class.java)
                         ?.setPrimaryClip(ClipData.newPlainText("Code", code))
-                }) { Text("Copy code") }
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                        Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                    }
+                }) {
+                    Icon(AppIcons.Copy, "Copy code", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             Text(
                 code.removeSuffix("\n"),
-                Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 8.dp),
+                Modifier.horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
                 fontFamily = FontFamily.Monospace,
+                style = MaterialTheme.typography.bodyMedium,
                 softWrap = false,
             )
         }
@@ -165,11 +185,13 @@ private fun InlineText(node: Node, style: TextStyle) {
     val emojis = LocalEmojis.current
     val username = LocalUsername.current
     val highlight = MaterialTheme.colorScheme.tertiaryContainer
-    val (text, custom) = remember(node, color, links.inApp, links.browser, emojis.table, emojis.custom, username, highlight) {
+    val codeBackground = MaterialTheme.colorScheme.surfaceContainerHighest
+    val (text, custom) = remember(node, color, links.inApp, links.browser, emojis.table, emojis.custom, username, highlight,
+        codeBackground) {
         val custom = mutableSetOf<CustomEmoji>()
         val mentionStyle = Mentions(username.lowercase(), SpanStyle(color = color, fontWeight = FontWeight.SemiBold),
             SpanStyle(color = color, fontWeight = FontWeight.SemiBold, background = highlight))
-        buildAnnotatedString { Inline(color, links, emojis, custom, mentionStyle).append(this, node) } to custom
+        buildAnnotatedString { Inline(color, codeBackground, links, emojis, custom, mentionStyle).append(this, node) } to custom
     }
     val inline = remember(custom) {
         custom.associate { emoji ->
@@ -187,6 +209,7 @@ private class Mentions(val username: String, val other: SpanStyle, val own: Span
 /** Builds a paragraph's text; collects the custom emojis it shows in [custom]. */
 private class Inline(
     val color: Color,
+    val codeBackground: Color,
     val links: Links,
     val emojis: Emojis,
     val custom: MutableSet<CustomEmoji>,
@@ -238,7 +261,9 @@ private class Inline(
                         addWebLink(url, start + match.range.first, start + match.range.first + url.length, color, links)
                     }
                 }
-                is Code -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { append(child.literal) }
+                is Code -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBackground)) {
+                    append(child.literal)
+                }
                 is Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { appendInline(child, scanUrls) }
                 is StrongEmphasis -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { appendInline(child, scanUrls) }
                 is Link -> {
@@ -285,7 +310,7 @@ private fun Node.children(): Sequence<Node> = generateSequence(firstChild) { it.
 
 @Composable
 internal fun WebhookCard(card: MessageCard) {
-    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.small) {
         Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (card.title.isNotBlank()) Text(card.title, style = MaterialTheme.typography.titleSmall)
             if (card.text.isNotBlank()) MarkdownMessage(card.text, selectable = false)
