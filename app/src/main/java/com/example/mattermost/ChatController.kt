@@ -5,6 +5,8 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.LruCache
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.content.res.AssetManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -96,6 +98,12 @@ internal class ChatController(
     var browse: String? by mutableStateOf(null)
         private set
     private val ephemeral = mutableStateMapOf<String, List<Post>>()
+    var emojis: Emojis by mutableStateOf(Emojis(image = ::emojiBitmap))
+        private set
+    // The user's recent emojis, most used first.
+    var recentEmoji: List<String> by mutableStateOf(emptyList())
+        private set
+    private var recentUsage: List<Pair<String, Int>> = emptyList()
     private val timelines = mutableStateMapOf<String, ChatTimeline>()
     private val drafts = mutableStateMapOf<String, Draft>().apply { putAll(initialDrafts) }
     private val draftWrites = mutableMapOf<String, Job>()
@@ -648,10 +656,48 @@ internal class ChatController(
 
     fun reacted(reactions: List<Reaction>): Boolean = reactions.any { it.userId == me.id }
 
+    fun loadEmoji(assets: AssetManager) {
+        scope.launch {
+            io { EmojiTable.load(assets) }.onSuccess { emojis = emojis.copy(table = it) }
+            io { api.customEmoji(session) }
+                .onSuccess { list -> emojis = emojis.copy(custom = list.associateBy { it.name }) }
+                .onFailure { handleExpired(it) }
+            io { api.recentEmoji(session, me) }.onSuccess { usage ->
+                recentUsage = usage
+                recentEmoji = usage.asReversed().map { it.first }
+            }
+        }
+    }
+
+    private suspend fun emojiBitmap(emoji: CustomEmoji): Bitmap? {
+        val key = "emoji:${emoji.id}"
+        images.get(key)?.let { return it }
+        return io {
+            val data = api.emojiImage(session, emoji)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 128) sample *= 2
+            BitmapFactory.decodeByteArray(data, 0, data.size, BitmapFactory.Options().apply { inSampleSize = sample })
+                ?: throw java.io.IOException()
+        }.onSuccess { images.put(key, it) }.getOrNull()
+    }
+
+    /** Counts a use of [emoji] the way Mattermost does, so recent emojis match across devices. */
+    private fun useEmoji(emoji: String) {
+        val count = recentUsage.firstOrNull { it.first == emoji }?.second ?: 0
+        recentUsage = (recentUsage.filter { it.first != emoji } + (emoji to count + 1)).takeLast(27)
+            .sortedBy { it.second }
+        recentEmoji = recentUsage.asReversed().map { it.first }
+        val usage = recentUsage
+        scope.launch { io { api.saveRecentEmoji(session, me, usage) } }
+    }
+
     fun react(post: Post, emoji: String) {
         val target = target ?: return
         val mine = Reaction(me.id, emoji)
         val remove = mine in post.reactions
+        if (!remove) useEmoji(emoji)
         scope.launch {
             io { api.react(session, me, post, emoji, remove) }.onSuccess {
                 update(target) { current ->

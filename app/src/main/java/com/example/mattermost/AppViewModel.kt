@@ -199,7 +199,7 @@ internal class AppViewModel(application: Application) : AndroidViewModel(applica
                             }
                             index >= 0
                         },
-                    )
+                    ).also { it.loadEmoji(context.assets) }
                 }
                 screen = workspace
             }.onFailure {

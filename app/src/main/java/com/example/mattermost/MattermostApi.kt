@@ -508,6 +508,56 @@ internal class MattermostApi {
     fun fileUrl(session: Session, file: FileInfo, suffix: String = ""): String =
         "${session.server.address.url}/api/v4/files/${Uri.encode(file.id)}$suffix"
 
+    /** The server's custom emojis, or none if it doesn't allow them. */
+    fun customEmoji(session: Session): List<CustomEmoji> {
+        val emojis = mutableListOf<CustomEmoji>()
+        try {
+            for (page in 0 until 25) {
+                val batch = JSONArray(request(session, "/emoji?page=$page&per_page=200&sort=name")).objects {
+                    CustomEmoji(it.getString("id"), it.getString("name"))
+                }
+                emojis += batch
+                if (batch.size < 200) break
+            }
+        } catch (e: HttpError) {
+            if (e.status != 501) throw e // Custom emojis are off.
+        }
+        return emojis
+    }
+
+    fun emojiImage(session: Session, emoji: CustomEmoji): ByteArray {
+        val request = Request.Builder().url("${session.server.address.url}/api/v4/emoji/${Uri.encode(emoji.id)}/image")
+            .header("Authorization", "Bearer ${session.token}").build()
+        return mediaHttp.newCall(request).execute().use {
+            if (!it.isSuccessful) throw HttpError(it.code)
+            val body = it.body ?: throw IOException()
+            if (body.contentLength() > 1024 * 1024) throw FileTooLarge()
+            body.bytes()
+        }
+    }
+
+    /** The user's recently used emojis with how often they used each, least used first as Mattermost keeps them. */
+    fun recentEmoji(session: Session, me: Person): List<Pair<String, Int>> {
+        val value = try {
+            JSONObject(request(session, "/users/me/preferences/$RECENT_EMOJI/name/${Uri.encode(me.id)}")).optString("value")
+        } catch (e: HttpError) {
+            if (e.status == 404) return emptyList()
+            throw e
+        }
+        val list = runCatching { JSONArray(value) }.getOrNull() ?: return emptyList()
+        return List(list.length()) { list.optJSONObject(it) }.mapNotNull { entry ->
+            entry?.optString("name")?.takeIf { it.isNotBlank() }?.let { it to entry.optInt("usageCount", 1) }
+        }
+    }
+
+    fun saveRecentEmoji(session: Session, me: Person, recent: List<Pair<String, Int>>) {
+        val value = JSONArray(recent.map { (name, count) -> JSONObject().put("name", name).put("usageCount", count) })
+        val preference = JSONObject().put("user_id", me.id).put("category", RECENT_EMOJI).put("name", me.id)
+            .put("value", value.toString())
+        request(session.server.address, "/users/${Uri.encode(me.id)}/preferences", session.token,
+            JSONArray(listOf(preference)).toString().toRequestBody(json), method = "PUT")
+    }
+
     fun mediaCalls(session: Session): Call.Factory = object : Call.Factory {
         private val server = session.server.address.url.toHttpUrl()
         override fun newCall(request: Request): Call {
@@ -709,3 +759,4 @@ internal class MattermostApi {
 
 private const val DIRECT_SHOW = "direct_channel_show"
 private const val GROUP_SHOW = "group_channel_show"
+private const val RECENT_EMOJI = "recent_emojis"

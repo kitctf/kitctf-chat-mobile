@@ -1,0 +1,192 @@
+package com.example.mattermost
+
+import android.content.res.AssetManager
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+internal data class SystemEmoji(val names: List<String>, val glyph: String, val category: String) {
+    val name: String get() = names.first()
+}
+
+internal data class CustomEmoji(val id: String, val name: String)
+
+/** Mattermost's emojis, from `assets/emoji.tsv` (see `dev/make-emoji-table.py`). */
+internal class EmojiTable(val entries: List<SystemEmoji>) {
+    val glyphs: Map<String, String> = entries.flatMap { entry -> entry.names.map { it to entry.glyph } }.toMap()
+    // The picker leaves out skin tone variants.
+    val pickable: List<SystemEmoji> = entries.filter { it.category.isNotEmpty() }
+
+    companion object {
+        fun load(assets: AssetManager): EmojiTable = assets.open("emoji.tsv").bufferedReader().useLines { lines ->
+            EmojiTable(lines.mapNotNull { line ->
+                val (category, points, names) = line.split('\t').takeIf { it.size == 3 } ?: return@mapNotNull null
+                val glyph = points.split('-').joinToString("") { String(Character.toChars(it.toInt(16))) }
+                SystemEmoji(names.split(' '), glyph, category)
+            }.toList())
+        }
+    }
+}
+
+/** The emojis messages can use: Mattermost's own and the server's custom ones. */
+internal data class Emojis(
+    val table: EmojiTable? = null,
+    val custom: Map<String, CustomEmoji> = emptyMap(),
+    val image: suspend (CustomEmoji) -> Bitmap? = { null },
+) {
+    fun glyph(name: String): String? = table?.glyphs?.get(name)
+}
+
+internal val LocalEmojis = compositionLocalOf { Emojis() }
+
+internal val emojiCategories = listOf(
+    "smileys-emotion" to "Smileys & emotion",
+    "people-body" to "People & body",
+    "animals-nature" to "Animals & nature",
+    "food-drink" to "Food & drink",
+    "travel-places" to "Travel & places",
+    "activities" to "Activities",
+    "objects" to "Objects",
+    "symbols" to "Symbols",
+    "flags" to "Flags",
+)
+
+/** A custom emoji's image, or its `:name:` until the image loads or if it can't. */
+@Composable
+internal fun CustomEmojiImage(emoji: CustomEmoji, size: Dp = 22.dp, modifier: Modifier = Modifier) {
+    val load = LocalEmojis.current.image
+    var image by remember(emoji.id) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(emoji.id) { image = load(emoji) }
+    val loaded = image
+    if (loaded != null) Image(loaded.asImageBitmap(), ":${emoji.name}:", modifier.size(size))
+    else Text(":${emoji.name}:", modifier)
+}
+
+/** An emoji by name: its glyph, a custom emoji's image, or `:name:` when the server doesn't know it. */
+@Composable
+internal fun EmojiGlyph(name: String, size: Dp = 22.dp) {
+    val emojis = LocalEmojis.current
+    val glyph = emojis.glyph(name)
+    val custom = emojis.custom[name]
+    when {
+        glyph != null -> Text(glyph)
+        custom != null -> CustomEmojiImage(custom, size)
+        else -> Text(":$name:")
+    }
+}
+
+private sealed interface PickerItem {
+    data class Header(val label: String) : PickerItem
+    data class Choice(val name: String, val section: String) : PickerItem
+}
+
+/** Picks an emoji by name: recent ones first, then custom ones, then Mattermost's by category. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun EmojiPicker(recent: List<String>, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    val emojis = LocalEmojis.current
+    var query by remember { mutableStateOf("") }
+    val items = remember(query, recent, emojis.table, emojis.custom) { pickerItems(query.trim(), recent, emojis) }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            label = { Text("Find an emoji") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        )
+        if (emojis.table == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp))
+        else if (items.isEmpty()) Text("No matching emojis.", Modifier.padding(16.dp))
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(48.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            items(
+                items,
+                key = { item -> if (item is PickerItem.Choice) "${item.section}:${item.name}" else (item as PickerItem.Header).label },
+                span = { item -> GridItemSpan(if (item is PickerItem.Header) maxLineSpan else 1) },
+            ) { item ->
+                when (item) {
+                    is PickerItem.Header -> Text(
+                        item.label,
+                        Modifier.padding(start = 4.dp, top = 12.dp, bottom = 4.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    is PickerItem.Choice -> Box(
+                        Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).clickable { onPick(item.name) }
+                            .semantics { contentDescription = ":${item.name}:" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        ProvideTextStyle(MaterialTheme.typography.headlineSmall) { EmojiGlyph(item.name, 30.dp) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun pickerItems(query: String, recent: List<String>, emojis: Emojis): List<PickerItem> {
+    val table = emojis.table ?: return emptyList()
+    if (query.isNotEmpty()) {
+        val term = query.removePrefix(":").removeSuffix(":").lowercase()
+        val names = table.pickable.mapNotNull { entry -> entry.names.firstOrNull { term in it }?.let { entry.name to it } } +
+            emojis.custom.keys.filter { term in it }.map { it to it }
+        // Names that start with the search term come first.
+        return names.sortedBy { (_, matched) -> if (matched.startsWith(term)) 0 else 1 }
+            .map { PickerItem.Choice(it.first, "search") }
+    }
+    val items = mutableListOf<PickerItem>()
+    val known = recent.filter { it in table.glyphs || it in emojis.custom }
+    if (known.isNotEmpty()) {
+        items += PickerItem.Header("Recently used")
+        items += known.map { PickerItem.Choice(it, "recent") }
+    }
+    if (emojis.custom.isNotEmpty()) {
+        items += PickerItem.Header("Custom")
+        items += emojis.custom.keys.sorted().map { PickerItem.Choice(it, "custom") }
+    }
+    val byCategory = table.pickable.groupBy { it.category }
+    for ((category, label) in emojiCategories) {
+        val entries = byCategory[category].orEmpty()
+        if (entries.isEmpty()) continue
+        items += PickerItem.Header(label)
+        items += entries.map { PickerItem.Choice(it.name, category) }
+    }
+    return items
+}

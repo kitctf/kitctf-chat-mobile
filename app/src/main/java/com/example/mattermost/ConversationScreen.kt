@@ -107,7 +107,7 @@ internal fun SignedInScreen(workspace: Screen.Channels, model: AppViewModel) {
         }
     }
     val openLink = remember(chat) { chat::openLink }
-    CompositionLocalProvider(LocalLinkHandler provides openLink) {
+    CompositionLocalProvider(LocalLinkHandler provides openLink, LocalEmojis provides chat.emojis) {
         SignedInContent(chat, workspace, model, stateHolder)
     }
 }

@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -32,7 +30,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.LinkInteractionListener
 import androidx.compose.ui.text.SpanStyle
@@ -65,10 +70,7 @@ import org.commonmark.node.ThematicBreak
 import org.commonmark.parser.Parser
 
 private val markdown = Parser.builder().build()
-private val emoji = mapOf(
-    "+1" to "👍", "-1" to "👎", "hand" to "✋", "wave" to "👋", "smile" to "😄",
-    "heart" to "❤️", "eyes" to "👀", "tada" to "🎉", "fire" to "🔥", "white_check_mark" to "✅",
-)
+private const val CUSTOM_EMOJI = "emoji:"
 private val shortcode = Regex(":([a-z0-9_+-]+):")
 private val bareLink = Regex("""https?://[^\s<>]+""")
 
@@ -95,8 +97,8 @@ private fun Blocks(node: Node) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for (block in node.children()) {
             when (block) {
-                is Paragraph -> Text(inlineText(block), style = MaterialTheme.typography.bodyLarge)
-                is Heading -> Text(inlineText(block), style = MaterialTheme.typography.titleMedium)
+                is Paragraph -> InlineText(block, MaterialTheme.typography.bodyLarge)
+                is Heading -> InlineText(block, MaterialTheme.typography.titleMedium)
                 is FencedCodeBlock -> CodeBlock(block.literal, block.info.orEmpty())
                 is IndentedCodeBlock -> CodeBlock(block.literal, "")
                 is ThematicBreak -> HorizontalDivider()
@@ -153,43 +155,79 @@ private fun CodeBlock(code: String, language: String) {
 }
 
 @Composable
-private fun inlineText(node: Node): AnnotatedString {
+private fun InlineText(node: Node, style: TextStyle) {
     val color = MaterialTheme.colorScheme.primary
     val links = Links(LocalLinkHandler.current, LocalUriHandler.current)
-    return remember(node, color, links.inApp, links.browser) {
-        buildAnnotatedString { appendInline(node, color, links) }
+    val emojis = LocalEmojis.current
+    val (text, custom) = remember(node, color, links.inApp, links.browser, emojis.table, emojis.custom) {
+        val custom = mutableSetOf<CustomEmoji>()
+        buildAnnotatedString { Inline(color, links, emojis, custom).append(this, node) } to custom
     }
+    val inline = remember(custom) {
+        custom.associate { emoji ->
+            CUSTOM_EMOJI + emoji.name to InlineTextContent(
+                Placeholder(1.3.em, 1.3.em, PlaceholderVerticalAlign.TextCenter),
+            ) { CustomEmojiImage(emoji, modifier = Modifier.fillMaxSize()) }
+        }
+    }
+    Text(text, style = style, inlineContent = inline)
 }
 
-private fun AnnotatedString.Builder.appendInline(node: Node, color: Color, links: Links, scanUrls: Boolean = true) {
-    for (child in node.children()) {
-        when (child) {
-            is TextNode -> {
-                val text = shortcode.replace(child.literal) { emoji[it.groupValues[1]] ?: it.value }
-                if (!scanUrls) {
-                    append(text)
-                    continue
+/** Builds a paragraph's text; collects the custom emojis it shows in [custom]. */
+private class Inline(val color: Color, val links: Links, val emojis: Emojis, val custom: MutableSet<CustomEmoji>) {
+    fun append(builder: AnnotatedString.Builder, node: Node, scanUrls: Boolean = true) {
+        builder.appendInline(node, scanUrls)
+    }
+
+    private fun AnnotatedString.Builder.appendText(literal: String) {
+        var last = 0
+        for (match in shortcode.findAll(literal)) {
+            append(literal.substring(last, match.range.first))
+            val name = match.groupValues[1]
+            val glyph = emojis.glyph(name)
+            val emoji = emojis.custom[name]
+            when {
+                glyph != null -> append(glyph)
+                emoji != null -> {
+                    custom += emoji
+                    appendInlineContent(CUSTOM_EMOJI + name, match.value)
                 }
-                val start = length
-                append(text)
-                for (match in bareLink.findAll(text)) {
-                    val url = match.value.trimEnd('.', ',', ')', ']', '!', '?')
-                    addWebLink(url, start + match.range.first, start + match.range.first + url.length, color, links)
+                else -> append(match.value)
+            }
+            last = match.range.last + 1
+        }
+        append(literal.substring(last))
+    }
+
+    private fun AnnotatedString.Builder.appendInline(node: Node, scanUrls: Boolean) {
+        for (child in node.children()) {
+            when (child) {
+                is TextNode -> {
+                    // The same characters as appendText adds: custom emojis keep their :name: as alternative text.
+                    val text = shortcode.replace(child.literal) { emojis.glyph(it.groupValues[1]) ?: it.value }
+                    if (!scanUrls) {
+                        appendText(child.literal)
+                        continue
+                    }
+                    val start = length
+                    appendText(child.literal)
+                    for (match in bareLink.findAll(text)) {
+                        val url = match.value.trimEnd('.', ',', ')', ']', '!', '?')
+                        addWebLink(url, start + match.range.first, start + match.range.first + url.length, color, links)
+                    }
                 }
+                is Code -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { append(child.literal) }
+                is Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { appendInline(child, scanUrls) }
+                is StrongEmphasis -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { appendInline(child, scanUrls) }
+                is Link -> {
+                    val start = length
+                    appendInline(child, scanUrls = false)
+                    addWebLink(child.destination, start, length, color, links)
+                }
+                is SoftLineBreak, is HardLineBreak -> append('\n')
+                is HtmlInline -> append(child.literal)
+                else -> appendInline(child, scanUrls)
             }
-            is Code -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { append(child.literal) }
-            is Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { appendInline(child, color, links, scanUrls) }
-            is StrongEmphasis -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                appendInline(child, color, links, scanUrls)
-            }
-            is Link -> {
-                val start = length
-                appendInline(child, color, links, scanUrls = false)
-                addWebLink(child.destination, start, length, color, links)
-            }
-            is SoftLineBreak, is HardLineBreak -> append('\n')
-            is HtmlInline -> append(child.literal)
-            else -> appendInline(child, color, links, scanUrls)
         }
     }
 }
@@ -228,20 +266,19 @@ internal fun MessageReactions(post: Post, chat: ChatController, actions: @Compos
             FilterChip(
                 selected = chat.reacted(reactions),
                 onClick = { chat.react(post, name) },
-                label = { Text("${emoji[name] ?: ":$name:"} ${reactions.size}") },
+                label = {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        EmojiGlyph(name, 18.dp)
+                        Text(reactions.size.toString())
+                    }
+                },
             )
         }
-        androidx.compose.foundation.layout.Box {
-            TextButton(onClick = { choose = true }) { Text("React") }
-            DropdownMenu(expanded = choose, onDismissRequest = { choose = false }) {
-                for ((name, glyph) in emoji) {
-                    DropdownMenuItem(text = { Text("$glyph :$name:") }, onClick = {
-                        choose = false
-                        chat.react(post, name)
-                    })
-                }
-            }
-        }
+        TextButton(onClick = { choose = true }) { Text("React") }
         actions()
+    }
+    if (choose) EmojiPicker(chat.recentEmoji, onDismiss = { choose = false }) {
+        choose = false
+        chat.react(post, it)
     }
 }
