@@ -587,22 +587,22 @@ private fun MessageRow(
         .padding(
             start = if (mine) 56.dp else 12.dp,
             end = if (mine) 12.dp else 40.dp,
-            top = if (showAuthor) 8.dp else 2.dp,
-            bottom = 2.dp,
+            top = if (showAuthor) 6.dp else 1.dp,
+            bottom = 1.dp,
         ),
         horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
         if (!mine && !oneToOne) {
-            if (showAuthor) Avatar(post.author, post.authorId, 34.dp, picture = !post.webhook)
-            else Spacer(Modifier.width(34.dp))
-            Spacer(Modifier.width(8.dp))
+            if (showAuthor) Avatar(post.author, post.authorId, 30.dp, picture = !post.webhook)
+            else Spacer(Modifier.width(30.dp))
+            Spacer(Modifier.width(6.dp))
         }
         Column(
             Modifier.weight(1f, fill = false),
             horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             // The corner by the author's picture is squared off on the first message of a run.
-            val corner = 18.dp
+            val corner = 16.dp
             val tail = if (showAuthor) 4.dp else corner
             Surface(
                 shape = if (mine) RoundedCornerShape(corner, tail, corner, corner)
@@ -610,17 +610,20 @@ private fun MessageRow(
                 color = if (mine) MaterialTheme.colorScheme.ownBubble else MaterialTheme.colorScheme.bubble,
             ) {
                 Column(
-                    Modifier.padding(start = 12.dp, end = 12.dp, top = 7.dp, bottom = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    Modifier.padding(start = 10.dp, end = 10.dp, top = 5.dp, bottom = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     if (showAuthor && !mine && !oneToOne) Text(
                         post.author,
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelMedium,
                         color = personColor(post.authorId),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    BesideOrBelow(footer = { MessageFooter(post) }) {
+                    // The time can only share the last line of the text if nothing comes after it.
+                    val endsInText = post.preview == null && post.cards.isEmpty() && post.files.isEmpty()
+                    val lastLine = remember(post.message, endsInText) { LastLine().takeIf { endsInText } }
+                    BesideOrBelow(footer = { MessageFooter(post) }, lastLine) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (post.message.isNotEmpty()) {
                                 val showImage = remember(post.images) {
@@ -630,7 +633,7 @@ private fun MessageRow(
                                     }
                                 }
                                 CompositionLocalProvider(LocalMessageImage provides showImage) {
-                                    MarkdownMessage(post.message, selectable = false)
+                                    MarkdownMessage(post.message, selectable = false, lastLine = lastLine)
                                 }
                             }
                             post.preview?.let { LinkPreviewCard(chat, it, chat::openImage) }
@@ -659,20 +662,26 @@ private fun MessageRow(
 }
 
 /**
- * Places [footer] at the bottom right of [content]: beside it if there is room, as after a short message, or on a
- * line of its own below it.
+ * Places [footer] at the bottom right of [content], like chat apps: beside a short message, at the end of the last
+ * line of a longer one if there is room after it, and otherwise on a line of its own below it.
  */
 @Composable
-private fun BesideOrBelow(footer: @Composable () -> Unit, content: @Composable () -> Unit) {
+private fun BesideOrBelow(footer: @Composable () -> Unit, lastLine: LastLine?, content: @Composable () -> Unit) {
     val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
     Layout(contents = listOf(content, footer)) { (contentMeasurables, footerMeasurables), constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val main = contentMeasurables.first().measure(loose)
         val end = footerMeasurables.first().measure(loose)
+        // Read after measuring the content, which is when its text reports where its last line ends.
+        val lineEnd = lastLine?.end ?: -1
         val beside = main.width + gap + end.width <= constraints.maxWidth
-        val width = (if (beside) main.width + gap + end.width else maxOf(main.width, end.width))
-            .coerceIn(constraints.minWidth, constraints.maxWidth)
-        val height = if (beside) maxOf(main.height, end.height) else main.height + end.height
+        val onLastLine = !beside && lineEnd >= 0 && lineEnd + gap + end.width <= constraints.maxWidth
+        val width = when {
+            beside -> main.width + gap + end.width
+            onLastLine -> maxOf(main.width, lineEnd + gap + end.width)
+            else -> maxOf(main.width, end.width)
+        }.coerceIn(constraints.minWidth, constraints.maxWidth)
+        val height = if (beside || onLastLine) maxOf(main.height, end.height) else main.height + end.height
         layout(width, height) {
             main.place(0, 0)
             end.place(width - end.width, height - end.height)

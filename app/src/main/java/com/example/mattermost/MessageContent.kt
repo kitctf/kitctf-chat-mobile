@@ -80,6 +80,8 @@ import org.commonmark.node.HardLineBreak
 import org.commonmark.node.Heading
 import org.commonmark.node.HtmlBlock
 import org.commonmark.node.HtmlInline
+import kotlin.math.ceil
+import androidx.compose.ui.unit.sp
 import org.commonmark.node.Image
 import org.commonmark.node.IndentedCodeBlock
 import org.commonmark.node.Link
@@ -113,19 +115,29 @@ private class Links(val inApp: (String) -> Boolean, val browser: UriHandler) {
     }
 }
 
+/** Where the last line of a message's text ends, to put the time beside it; -1 if the message doesn't end in text. */
+internal class LastLine {
+    var end = -1
+}
+
+/** Message text: a little smaller and tighter than body text, to fit more of a conversation on the screen. */
+internal val messageTextStyle: TextStyle
+    @Composable get() = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 20.sp)
+
 @Composable
-internal fun MarkdownMessage(message: String, selectable: Boolean = true) {
+internal fun MarkdownMessage(message: String, selectable: Boolean = true, lastLine: LastLine? = null) {
     val document = remember(message) { markdown.parse(message) }
     // Selection takes over long presses, which the timeline needs for its message actions.
-    if (selectable) SelectionContainer { Blocks(document) } else Blocks(document)
+    if (selectable) SelectionContainer { Blocks(document, lastLine) } else Blocks(document, lastLine)
 }
 
 @Composable
-private fun Blocks(node: Node) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+private fun Blocks(node: Node, lastLine: LastLine? = null) {
+    if (lastLine != null && node.lastChild !is Paragraph) lastLine.end = -1
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         for (block in node.children()) {
             when (block) {
-                is Paragraph -> ParagraphBlock(block)
+                is Paragraph -> ParagraphBlock(block, lastLine.takeIf { block === node.lastChild })
                 is Heading -> InlineText(remember(block) { block.children().toList() }, MaterialTheme.typography.titleMedium)
                 is FencedCodeBlock -> CodeBlock(block.literal, block.info.orEmpty())
                 is IndentedCodeBlock -> CodeBlock(block.literal, "")
@@ -163,14 +175,15 @@ internal val LocalMessageImage = staticCompositionLocalOf<(@Composable (url: Str
 
 /** A paragraph's text, with its images as pictures between the lines of text around them. */
 @Composable
-private fun ParagraphBlock(paragraph: Paragraph) {
+private fun ParagraphBlock(paragraph: Paragraph, lastLine: LastLine?) {
     val showImage = LocalMessageImage.current
     val parts = remember(paragraph, showImage != null) {
         if (showImage == null) listOf(TextRun(paragraph.children().toList())) else imagesApart(paragraph)
     }
+    if (lastLine != null && parts.lastOrNull() !is TextRun) lastLine.end = -1
     for (part in parts) when (part) {
         is Image -> showImage?.invoke(part.destination, plainText(part).ifBlank { "Image" })
-        is TextRun -> InlineText(part.nodes, MaterialTheme.typography.bodyLarge)
+        is TextRun -> InlineText(part.nodes, messageTextStyle, lastLine.takeIf { part === parts.last() })
     }
 }
 
@@ -237,7 +250,7 @@ private fun CodeBlock(code: String, language: String) {
 }
 
 @Composable
-private fun InlineText(nodes: List<Node>, style: TextStyle) {
+private fun InlineText(nodes: List<Node>, style: TextStyle, lastLine: LastLine? = null) {
     val color = MaterialTheme.colorScheme.primary
     val links = Links(LocalLinkHandler.current, LocalUriHandler.current)
     val emojis = LocalEmojis.current
@@ -258,7 +271,9 @@ private fun InlineText(nodes: List<Node>, style: TextStyle) {
             ) { CustomEmojiImage(emoji, modifier = Modifier.fillMaxSize()) }
         }
     }
-    Text(text, style = style, inlineContent = inline)
+    Text(text, style = style, inlineContent = inline, onTextLayout = { layout ->
+        if (lastLine != null) lastLine.end = ceil(layout.getLineRight(layout.lineCount - 1)).toInt()
+    })
 }
 
 /** How to show `@mentions`: mentions of [username] or the whole channel stand out. */
