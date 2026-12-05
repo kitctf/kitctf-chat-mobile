@@ -21,8 +21,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 
 internal data class DirectSearch(
     val query: String = "",
@@ -787,24 +785,6 @@ internal class ChatController(
         }
     }
 
-    // The latest message of each channel the chat list showed, by channel id, with the channel's last activity
-    // when it loaded.
-    private val previews = mutableStateMapOf<String, Pair<Long, Post?>>()
-    private val previewLoads = Semaphore(4)
-
-    /** The latest message in [channel] as far as the app knows; see [loadPreview]. */
-    fun preview(channel: Channel): Post? = previews[channel.id]?.second
-
-    /** Loads the latest message in [channel] unless it is already known. Failures leave the last one known. */
-    suspend fun loadPreview(channel: Channel) {
-        fun current() = (previews[channel.id]?.first ?: -1L) >= channel.lastPost
-        if (channel.lastPost == 0L || current()) return
-        previewLoads.withPermit {
-            if (current()) return
-            io { api.latestPost(session, channel) }.onSuccess { previews[channel.id] = channel.lastPost to it }
-        }
-    }
-
     private val avatarLoads = mutableMapOf<String, Deferred<Bitmap?>>()
     private val missingAvatars = mutableSetOf<String>()
 
@@ -1524,7 +1504,6 @@ internal class ChatController(
         ephemeral.clear()
         drafts.clear()
         timelines.clear()
-        previews.clear()
         images.evictAll()
     }
 

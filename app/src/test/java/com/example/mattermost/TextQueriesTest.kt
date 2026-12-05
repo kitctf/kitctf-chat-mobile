@@ -109,15 +109,6 @@ class TextQueriesTest {
     }
 
     @Test
-    fun previewLinesFitOnOneLine() {
-        assertEquals("Alice: first second", previewLine("  first\n\n second ", emptyList(), "Alice"))
-        assertEquals("hi", previewLine("hi", emptyList(), null))
-        assertEquals("You: 📎 notes.txt", previewLine("", listOf("notes.txt"), "You"))
-        assertEquals("📎 2 files", previewLine(" ", listOf("a.png", "b.png"), null))
-        assertEquals("", previewLine("", emptyList(), "Alice"))
-    }
-
-    @Test
     fun plainTextKeepsCode() {
         assertEquals("see x = 1", plainText("see\n```py\nx = 1\n```"))
         assertEquals("x", plainText("    x"))

@@ -79,7 +79,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -379,67 +378,38 @@ private fun DirectoryRow(
     }
 }
 
-/** A conversation in the list: its picture, its name and latest message, when that was sent, and what's unread. */
+/** A conversation in the list, on one line: its picture and name, when it was last active, and what's unread. */
 @Composable
 private fun DirectoryItem(channel: Channel, chat: ChatController?, modifier: Modifier) {
     val strong = channel.unread || channel.mentions > 0
-    if (chat != null) LaunchedEffect(channel.id, channel.lastPost) { chat.loadPreview(channel) }
-    val latest = chat?.preview(channel)
-    val emojis = LocalEmojis.current
-    val line = remember(latest, emojis) {
-        latest?.let { post ->
-            // In a direct message, the other person's messages need no name.
-            val sender = when {
-                post.system -> null
-                chat.owns(post) -> "You"
-                channel.type == "D" -> null
-                else -> post.author.substringBefore(' ')
-            }
-            previewLine(emojis.replaceCodes(plainText(post.message)), post.files.map { it.name }, sender)
-        }.orEmpty()
-    }
     Row(
-        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp),
+        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ConversationIcon(channel, chat?.peerId(channel), 46.dp)
-        Column(Modifier.weight(1f)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        channel.name,
-                        Modifier.weight(1f, fill = false),
-                        style = MaterialTheme.typography.titleMedium.copy(lineHeight = 22.sp),
-                        fontWeight = if (strong) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (channel.muted) Icon(AppIcons.Muted, "Muted", Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (channel.lastPost > 0) Text(
-                    activityLabel(channel.lastPost, is24Hour = DateFormat.is24HourFormat(LocalContext.current)),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (strong && !channel.muted) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    line,
-                    Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 18.sp),
-                    color = if (strong) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (channel.favorite) Icon(AppIcons.Favorite, "Favourite", Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                UnreadBadge(channel.mentions, channel.unread, channel.muted)
-            }
+        ConversationIcon(channel, chat?.peerId(channel), 36.dp)
+        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                channel.name,
+                Modifier.weight(1f, fill = false),
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = if (strong) FontWeight.Bold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (channel.muted) Icon(AppIcons.Muted, "Muted", Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        if (channel.favorite) Icon(AppIcons.Favorite, "Favourite", Modifier.size(16.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (channel.lastPost > 0) Text(
+            activityLabel(channel.lastPost, is24Hour = DateFormat.is24HourFormat(LocalContext.current)),
+            style = MaterialTheme.typography.labelMedium,
+            color = if (strong && !channel.muted) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        UnreadBadge(channel.mentions, channel.unread, channel.muted)
     }
 }
 

@@ -413,11 +413,6 @@ internal class MattermostApi {
         )
     }
 
-    /** The channel's latest message, replies included, or null if it has none or it was deleted. */
-    fun latestPost(session: Session, channel: Channel): Post? =
-        parsePosts(session, JSONObject(request(session, "/channels/${Uri.encode(channel.id)}/posts?per_page=1")))
-            .firstOrNull()?.second
-
     /** Loads the channel's root posts around [postId], which must be a root post of [channel]. */
     fun around(session: Session, channel: Channel, postId: String): TimelinePage {
         val focus = post(session, postId)

@@ -152,17 +152,3 @@ internal fun parseServerLink(url: String, server: String): ServerLink? {
 internal fun commandInput(text: String, cursor: Int): String? =
     text.takeIf { it.startsWith("/") && cursor == it.length && '\n' !in it }
 
-/**
- * The chat list's line about a conversation's latest message: its plain [text] on one line, or its files if it has
- * no text, after the [sender]'s name unless that is null.
- */
-internal fun previewLine(text: String, files: List<String>, sender: String?): String {
-    val body = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ").ifEmpty {
-        when (files.size) {
-            0 -> ""
-            1 -> "📎 ${files[0]}"
-            else -> "📎 ${files.size} files"
-        }
-    }
-    return if (sender == null || body.isEmpty()) body else "$sender: $body"
-}
