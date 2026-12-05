@@ -39,6 +39,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.painter.Painter
@@ -101,8 +102,9 @@ internal fun Avatar(name: String, key: String, size: Dp = 36.dp, modifier: Modif
     val dark = isSystemInDarkTheme()
     val tones = if (dark) darkAvatars else lightAvatars
     val color = Color(tones[Math.floorMod(key.hashCode(), tones.size)])
+    // The initial only repeats the name beside it, so screen readers skip it.
     Box(
-        modifier.size(size).background(color, CircleShape),
+        modifier.size(size).background(color, CircleShape).clearAndSetSemantics {},
         contentAlignment = Alignment.Center,
     ) {
         Text(
