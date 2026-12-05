@@ -433,7 +433,10 @@ internal fun MediaViewer(chat: ChatController, media: ChatMedia) {
     }
 }
 
-/** Who sent the pictures and when, and what they wrote with them: a few lines, or all of it once tapped. */
+/**
+ * The message the pictures came with, like in the conversation: who sent it, with their picture, and when, what
+ * they wrote, a few lines of it or all once tapped, and the reactions and replies it has.
+ */
 @Composable
 private fun MediaCaption(post: Post, modifier: Modifier) {
     val emojis = LocalEmojis.current
@@ -443,22 +446,46 @@ private fun MediaCaption(post: Post, modifier: Modifier) {
     val sent = remember(post.created) {
         DateUtils.formatDateTime(context, post.created, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME)
     }
-    Column(
+    val dim = Color.White.copy(alpha = 0.7f)
+    Row(
         modifier.then(if (text.isEmpty()) Modifier else Modifier.clickable(
             onClickLabel = if (expanded) "Show less" else "Show all",
-        ) { expanded = !expanded }).padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) { expanded = !expanded }).padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("${post.author} · $sent", color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.labelMedium,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (text.isNotEmpty()) Text(
-            text,
-            Modifier.then(if (expanded) Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState()) else Modifier),
-            color = Color.White,
-            style = MaterialTheme.typography.bodyMedium,
-            maxLines = if (expanded) Int.MAX_VALUE else 3,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Avatar(post.author, post.authorId, 40.dp, picture = !post.webhook)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(post.author, Modifier.weight(1f, fill = false), color = Color.White,
+                    style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(sent, color = dim, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+            }
+            if (text.isNotEmpty()) Text(
+                text,
+                Modifier.then(if (expanded) Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState()) else Modifier),
+                color = Color.White,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = if (expanded) Int.MAX_VALUE else 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val reactions = remember(post.reactions) { post.reactions.groupingBy { it.emoji }.eachCount().toList() }
+            if (reactions.isNotEmpty() || post.replies > 0) Row(
+                Modifier.padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                reactions.take(6).forEach { (emoji, count) ->
+                    Row(Modifier.semantics(mergeDescendants = true) { contentDescription = ":$emoji:, $count" },
+                        horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                        EmojiGlyph(emoji, 16.dp)
+                        Text(count.toString(), color = dim, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                if (reactions.size > 6) Text("+${reactions.size - 6}", color = dim, style = MaterialTheme.typography.labelMedium)
+                if (post.replies > 0) Text(if (post.replies == 1) "1 reply" else "${post.replies} replies",
+                    color = dim, style = MaterialTheme.typography.labelMedium)
+            }
+        }
     }
 }
 
