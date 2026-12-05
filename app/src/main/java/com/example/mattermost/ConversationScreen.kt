@@ -1,5 +1,7 @@
 package com.example.mattermost
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.text.format.DateUtils
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -265,6 +267,7 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
                                 MessageRow(
                                     post = post,
                                     chat = chat,
+                                    target = target,
                                     showAuthor = older == null || newDay || older.authorId != post.authorId ||
                                         older.author != post.author || older.system ||
                                         post.created - older.created > 5 * 60_000,
@@ -281,7 +284,7 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
                                     color = MaterialTheme.colorScheme.primary,
                                     style = MaterialTheme.typography.labelLarge,
                                 )
-                                MessageRow(root, chat, showAuthor = true, highlighted = root.id == timeline.focus)
+                                MessageRow(root, chat, target, showAuthor = true, highlighted = root.id == timeline.focus)
                                 HorizontalDivider(Modifier.padding(top = 8.dp))
                                 if (posts.isEmpty() && !timeline.loading && timeline.error == null) {
                                     Text("No replies yet.", Modifier.padding(16.dp))
@@ -359,6 +362,7 @@ private fun NewMessagesDivider() {
 private fun MessageRow(
     post: Post,
     chat: ChatController,
+    target: ChatTarget,
     showAuthor: Boolean,
     openThread: (() -> Unit)? = null,
     highlighted: Boolean = false,
@@ -413,26 +417,44 @@ private fun MessageRow(
                         else -> "${post.replies} replies"
                     })
                 }
-                if (chat.owns(post)) PostMenu(post, chat)
+                if (!post.system) PostMenu(post, chat, target)
             }
         }
     }
 }
 
 @Composable
-private fun PostMenu(post: Post, chat: ChatController) {
+private fun PostMenu(post: Post, chat: ChatController, target: ChatTarget) {
     var expanded by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    fun copy(label: String, text: String) {
+        context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label, text))
+    }
     Box {
         TextButton(onClick = { expanded = true }) { Text("More") }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            DropdownMenuItem(text = { Text("Edit message") }, onClick = {
+            if (chat.canMarkUnread(target, post)) DropdownMenuItem(text = { Text("Mark as unread") }, onClick = {
                 expanded = false
-                chat.startPostAction(post, deleting = false)
+                chat.markUnread(target, post)
             })
-            DropdownMenuItem(text = { Text("Delete message") }, onClick = {
+            DropdownMenuItem(text = { Text("Copy link") }, onClick = {
                 expanded = false
-                chat.startPostAction(post, deleting = true)
+                copy("Message link", chat.permalink(post))
             })
+            if (post.message.isNotBlank()) DropdownMenuItem(text = { Text("Copy text") }, onClick = {
+                expanded = false
+                copy("Message", post.message)
+            })
+            if (chat.owns(post)) {
+                DropdownMenuItem(text = { Text("Edit message") }, onClick = {
+                    expanded = false
+                    chat.startPostAction(post, deleting = false)
+                })
+                DropdownMenuItem(text = { Text("Delete message") }, onClick = {
+                    expanded = false
+                    chat.startPostAction(post, deleting = true)
+                })
+            }
         }
     }
 }

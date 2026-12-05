@@ -326,6 +326,18 @@ internal class MattermostApi {
         return page to member.optLong("last_viewed_at")
     }
 
+    /** Marks the channel unread from [postId] on, as if the user had last read the post before it. */
+    fun markUnread(session: Session, me: Person, postId: String) {
+        request(session, "/users/${Uri.encode(me.id)}/posts/${Uri.encode(postId)}/set_unread",
+            JSONObject().put("collapsed_threads_supported", true))
+    }
+
+    /** Marks the followed thread unread from the reply [postId] on. */
+    fun markThreadUnread(session: Session, teamId: String, rootId: String, postId: String) {
+        val path = "/users/me/teams/${Uri.encode(teamId)}/threads/${Uri.encode(rootId)}/set_unread/${Uri.encode(postId)}"
+        request(session.server.address, path, session.token, body = ByteArray(0).toRequestBody())
+    }
+
     fun send(session: Session, target: ChatTarget, draft: Draft, me: Person): Post {
         val payload = JSONObject()
             .put("channel_id", target.channel.id)

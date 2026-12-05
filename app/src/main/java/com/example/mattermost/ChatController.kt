@@ -79,6 +79,8 @@ internal class ChatController(
     private val reconcileAgain = mutableSetOf<String>()
     private val seen = mutableMapOf<String, Long>()
     private val reading = mutableSetOf<String>()
+    // Conversations the user marked unread: they stay unread until the user leaves them.
+    private val heldUnread = mutableSetOf<String>()
     private var draftRevision = 0L
     private var inboxTeam: String? = null
     private var inboxAgain = false
@@ -107,6 +109,7 @@ internal class ChatController(
 
     fun openChannel(channel: Channel, teamId: String? = inboxTeam) {
         val target = ChatTarget(channel, teamId = teamId)
+        heldUnread -= target.key
         if (channel.unread && !closed && target.key !in anchoring) {
             openUnread(target)
             return
@@ -155,10 +158,44 @@ internal class ChatController(
 
     /** Shows a thread, and scrolls to its first unread reply if [followed] has unread replies. */
     private fun showThread(target: ChatTarget, newPath: List<ChatTarget>, followed: FollowedThread?) {
+        heldUnread -= target.key
         val since = followed?.takeIf { it.unreadReplies > 0 }?.lastViewedAt
         timelines[target.key] = (timelines[target.key] ?: ChatTimeline(target))
             .copy(unreadFrom = null, unreadSince = since, focusUnread = false)
         show(target, newPath)
+    }
+
+    /** A link to [post] that opens it in Mattermost, including this app. */
+    fun permalink(post: Post): String = "${session.server.address.url}/_redirect/pl/${post.id}"
+
+    /** Whether [post] can be marked unread in [target]: any post in a channel, or a reply in a followed thread. */
+    fun canMarkUnread(target: ChatTarget, post: Post): Boolean {
+        if (post.system) return false
+        val root = target.root ?: return true
+        return post.id == root.id || (target.teamId != null && timeline(target).root?.following == true)
+    }
+
+    /** Marks [target] unread from [post] on, and keeps it unread while it stays open. */
+    fun markUnread(target: ChatTarget, post: Post) {
+        val team = target.teamId
+        val inThread = target.root != null && post.id != target.root.id
+        if (closed || (inThread && team == null)) return
+        scope.launch {
+            io {
+                if (inThread) api.markThreadUnread(session, team!!, target.root!!.id, post.id)
+                else api.markUnread(session, me, post.id)
+            }.onSuccess {
+                val held = if (inThread) target.key else target.channel.id
+                heldUnread += held
+                if (held != target.key) heldUnread += target.key
+                seen.remove(held)
+                timelines[held]?.let { update(it.target) { timeline -> timeline.copy(unreadFrom = post.id) } }
+                if (inThread) reloadInbox() else onDirectoryChanged()
+                notice = "Marked as unread"
+            }.onFailure {
+                if (!handleExpired(it)) notice = "Couldn’t mark this message unread. Try again."
+            }
+        }
     }
 
     fun setTeam(teamId: String?) {
@@ -247,6 +284,7 @@ internal class ChatController(
             media != null -> media = null
             directorySearch != null -> closeSearch()
             path.isNotEmpty() -> {
+                heldUnread -= path.last().key
                 path = path.dropLast(1)
                 val revealed = target
                 when {
@@ -921,7 +959,7 @@ internal class ChatController(
 
     fun markVisible(target: ChatTarget, time: Long) {
         if (closed || media != null || this.target?.key != target.key || time <= (seen[target.key] ?: 0L)) return
-        if (timeline(target).newer != null) return
+        if (timeline(target).newer != null || target.key in heldUnread) return
         val root = timeline(target).root
         val team = target.teamId
         if (target.root != null && (team == null || root?.following != true)) return
