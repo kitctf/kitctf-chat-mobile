@@ -84,6 +84,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -245,6 +246,25 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
     }
     val windowed = timeline.newer != null
     val leading = if (windowed) 1 else 0 // The "Load newer messages" item comes first in the reversed list.
+    // A window around older messages, like the first unread one, loads newer ones as the list nears its newest
+    // loaded message, until it reaches the latest, from where new messages come in live.
+    LaunchedEffect(list, timeline.newer, timeline.loading, timeline.loadingNewer, timeline.newerError) {
+        if (timeline.newer == null || timeline.loading || timeline.loadingNewer || timeline.newerError) return@LaunchedEffect
+        snapshotFlow { list.firstVisibleItemIndex <= 5 }.first { it }
+        chat.loadNewer(target)
+    }
+    // Newer messages load in below the ones on screen. While the list is at its bottom edge, it would stay there and
+    // skip past them; keep the message that was the newest where it was instead, so that the new ones follow it.
+    val newest = posts.firstOrNull()?.id
+    val shownNewest = remember(target.key) { arrayOfNulls<String>(1) }
+    SideEffect {
+        val before = shownNewest[0]
+        shownNewest[0] = newest
+        if (before == null || before == newest) return@SideEffect
+        val bottom = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == list.firstVisibleItemIndex }?.key
+        val index = posts.indexOfFirst { it.id == before }
+        if (bottom == NEWER_ITEM && index >= 0) list.requestScrollToItem(index + leading)
+    }
     var shownFocus by rememberSaveable(target.key) { mutableIntStateOf(0) }
     LaunchedEffect(timeline.focusRequest, timeline.focus, timeline.loading, posts.size) {
         val focus = timeline.focus ?: return@LaunchedEffect
@@ -334,7 +354,7 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(vertical = 8.dp),
                     ) {
-                        if (windowed) item(key = "newer") {
+                        if (windowed) item(key = NEWER_ITEM) {
                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                                 if (timeline.loadingNewer) LinearProgressIndicator(Modifier.fillMaxWidth())
                                 else TextButton(onClick = { chat.loadNewer(target) }) {
@@ -547,6 +567,8 @@ private fun LabelledDivider(label: String, line: Color, text: Color) {
         HorizontalDivider(Modifier.weight(1f), color = line)
     }
 }
+
+private const val NEWER_ITEM = "newer"
 
 @Composable
 private fun MessageRow(
