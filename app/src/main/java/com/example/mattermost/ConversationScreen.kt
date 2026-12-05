@@ -2,6 +2,8 @@ package com.example.mattermost
 
 import android.text.format.DateUtils
 import android.widget.Toast
+import android.net.Uri
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
@@ -828,9 +830,49 @@ private fun PostActionDialog(action: PostAction, chat: ChatController) {
 @Composable
 private fun Composer(chat: ChatController, target: ChatTarget) {
     val draft = chat.draft(target)
+    // The pickers live here rather than in the attach sheet, which closes while they're open.
+    val context = LocalContext.current
+    var attaching by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
         chat.attach(target, it)
     }
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(5)) {
+        chat.attach(target, it)
+    }
+    var photo by rememberSaveable { mutableStateOf<String?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+        val uri = photo?.let(Uri::parse)
+        photo = null
+        if (uri != null) {
+            if (taken) chat.attach(target, listOf(uri)) else context.contentResolver.delete(uri, null, null)
+        }
+    }
+    if (attaching) AttachSheet(
+        limit = 5 - draft.files.size,
+        onDismiss = { attaching = false },
+        onAttach = {
+            attaching = false
+            chat.attach(target, it)
+        },
+        onGallery = {
+            attaching = false
+            gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+        },
+        onCamera = {
+            attaching = false
+            val uri = Shares.newPhoto(context)
+            photo = uri.toString()
+            runCatching { camera.launch(uri) }.onFailure {
+                photo = null
+                context.contentResolver.delete(uri, null, null)
+                Toast.makeText(context, "No camera app found.", Toast.LENGTH_SHORT).show()
+            }
+        },
+        onFiles = {
+            attaching = false
+            picker.launch(arrayOf("*/*"))
+        },
+    )
     // The field keeps the cursor; the draft stays the source of truth for the text (it changes after sending
     // and when a saved draft is restored).
     var field by remember(target.key) { mutableStateOf(TextFieldValue(draft.message, TextRange(draft.message.length))) }
@@ -926,7 +968,7 @@ private fun Composer(chat: ChatController, target: ChatTarget) {
                             ),
                         )
                         if (chat.attachmentsAllowed) IconButton(
-                            onClick = { picker.launch(arrayOf("*/*")) },
+                            onClick = { attaching = true },
                             enabled = !draft.sending && draft.files.size < 5,
                             modifier = Modifier.padding(bottom = 4.dp, end = 4.dp),
                         ) { Icon(AppIcons.Attach, "Attach files", tint = MaterialTheme.colorScheme.onSurfaceVariant) }

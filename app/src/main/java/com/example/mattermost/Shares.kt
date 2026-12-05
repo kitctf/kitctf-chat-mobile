@@ -54,6 +54,13 @@ internal object Shares {
         return FileProvider.getUriForFile(context, authority(context), file)
     }
 
+    /** A new file for the camera to save a photo to, kept like a shared file until its message is sent. */
+    fun newPhoto(context: Context): Uri {
+        val dir = File(File(context.filesDir, DIR), UUID.randomUUID().toString()).apply { mkdirs() }
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.ROOT).format(java.util.Date())
+        return FileProvider.getUriForFile(context, authority(context), File(dir, "IMG_$stamp.jpg"))
+    }
+
     /** Removes copies that no draft can still need: empty folders and anything older than a week. */
     fun sweep(context: Context, all: Boolean = false) {
         val cutoff = System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000

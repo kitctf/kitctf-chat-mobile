@@ -73,6 +73,9 @@ internal object AppIcons {
     val AddFavorite: Painter @Composable get() = painterResource(R.drawable.ic_star)
     val Muted: Painter @Composable get() = painterResource(R.drawable.ic_notifications_off)
     val Unmute: Painter @Composable get() = painterResource(R.drawable.ic_notifications)
+    val Gallery: Painter @Composable get() = painterResource(R.drawable.ic_image)
+    val Camera: Painter @Composable get() = painterResource(R.drawable.ic_photo_camera)
+    val Play: Painter @Composable get() = painterResource(R.drawable.ic_play_arrow)
 }
 
 @Composable
