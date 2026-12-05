@@ -364,9 +364,15 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
                         }
                         itemsIndexed(posts, key = { _, post -> post.id }) { index, post ->
                             val older = posts.getOrNull(index + 1)
+                            val newer = posts.getOrNull(index - 1)
                             // The first loaded reply follows the root, unless older replies are still unloaded.
                             val previousTime = older?.created ?: root?.created?.takeIf { timeline.older == null }
                             val newDay = previousTime == null || !sameDay(previousTime, post.created)
+                            // Runs of messages by one person, which share a bubble outline. What hangs below a
+                            // message, or the line above the first unread one, ends a run.
+                            val endsRun = newer == null || startsRun(post, newer, !sameDay(post.created, newer.created)) ||
+                                newer.id == timeline.unreadFrom || post.reactions.isNotEmpty() ||
+                                !isThread && post.replies > 0 || post.ephemeral
                             // One child per item: a reversed LazyColumn would also reverse the item's own children.
                             Column {
                                 if (newDay) DayDivider(post.created)
@@ -375,9 +381,10 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
                                     post = post,
                                     chat = chat,
                                     target = target,
-                                    showAuthor = older == null || newDay || older.authorId != post.authorId ||
-                                        older.author != post.author || older.system ||
-                                        post.created - older.created > 5 * 60_000,
+                                    showAuthor = startsRun(older, post, newDay),
+                                    firstInRun = startsRun(older, post, newDay) || post.id == timeline.unreadFrom ||
+                                        older?.let { it.reactions.isNotEmpty() || !isThread && it.replies > 0 || it.ephemeral } == true,
+                                    lastInRun = endsRun,
                                     openThread = if (!isThread && !post.system) ({ chat.openThread(target, post) }) else null,
                                     highlighted = post.id == timeline.focus && !timeline.focusUnread,
                                     onLongPress = { showActions(post) },
@@ -570,12 +577,20 @@ private fun LabelledDivider(label: String, line: Color, text: Color) {
 
 private const val NEWER_ITEM = "newer"
 
+/** Whether [post] starts a new run of messages after [older]: another author, another day, or after a while. */
+private fun startsRun(older: Post?, post: Post, newDay: Boolean): Boolean =
+    older == null || newDay || older.authorId != post.authorId || older.author != post.author || older.system ||
+        post.system || post.created - older.created > 5 * 60_000
+
 @Composable
 private fun MessageRow(
     post: Post,
     chat: ChatController,
     target: ChatTarget,
     showAuthor: Boolean,
+    // Where the message sits in a run by its author, which rounds the bubble's corners on the author's side.
+    firstInRun: Boolean = true,
+    lastInRun: Boolean = true,
     openThread: (() -> Unit)? = null,
     highlighted: Boolean = false,
     onLongPress: () -> Unit = {},
@@ -624,12 +639,15 @@ private fun MessageRow(
             horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            // The corner by the author's picture is squared off on the first message of a run.
-            val corner = 14.dp
-            val tail = if (showAuthor) 4.dp else corner
+            // A run of messages reads as one group, like in chat apps: on the author's side, only its first message
+            // has a round top corner and only its last a round bottom one.
+            val round = 16.dp
+            val tight = 4.dp
+            val top = if (firstInRun) round else tight
+            val bottom = if (lastInRun) round else tight
             Surface(
-                shape = if (mine) RoundedCornerShape(corner, tail, corner, corner)
-                else RoundedCornerShape(tail, corner, corner, corner),
+                shape = if (mine) RoundedCornerShape(round, top, bottom, round)
+                else RoundedCornerShape(top, round, round, bottom),
                 color = if (mine) MaterialTheme.colorScheme.ownBubble else MaterialTheme.colorScheme.bubble,
             ) {
                 Column(
