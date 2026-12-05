@@ -1,0 +1,423 @@
+package com.example.mattermost
+
+import android.text.format.DateUtils
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
+import java.util.Calendar
+import kotlinx.coroutines.launch
+
+@Composable
+internal fun SignedInScreen(workspace: Screen.Channels, model: AppViewModel) {
+    val chat = model.chat
+    if (chat == null) {
+        DirectoryScreen(workspace, model, null)
+        return
+    }
+
+    LifecycleStartEffect(chat) {
+        chat.startLive()
+        onStopOrDispose { chat.stopLive() }
+    }
+    val target = chat.target
+    val media = chat.media
+    val stateHolder = rememberSaveableStateHolder()
+    BackHandler(enabled = target != null || media != null || chat.directorySearch != null) { chat.back() }
+    when {
+        media != null -> MediaViewer(chat, media)
+        target != null -> stateHolder.SaveableStateProvider(target.key) {
+            ConversationScreen(chat, target)
+        }
+        else -> stateHolder.SaveableStateProvider("directory") {
+            DirectoryScreen(workspace, model, chat)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
+    val timeline = chat.timeline(target)
+    val posts = timeline.posts
+    val list = rememberLazyListState()
+    val atLatest by remember(list) { derivedStateOf { list.firstVisibleItemIndex == 0 } }
+    var lastSeenLatest by rememberSaveable(target.key) { mutableStateOf<String?>(null) }
+    var lastJump by rememberSaveable(target.key) { mutableIntStateOf(timeline.jumpToLatest) }
+    val latest = posts.firstOrNull()?.id
+    val isThread = target.root != null
+    var offline by remember { mutableStateOf(false) }
+
+    LaunchedEffect(chat.liveConnected) {
+        if (!chat.liveConnected) kotlinx.coroutines.delay(2_000)
+        offline = !chat.liveConnected
+    }
+    LaunchedEffect(atLatest, latest) {
+        if (atLatest || lastSeenLatest == null) lastSeenLatest = latest
+    }
+    LaunchedEffect(timeline.jumpToLatest) {
+        if (timeline.jumpToLatest != lastJump) {
+            lastJump = timeline.jumpToLatest
+            list.scrollToItem(0)
+        }
+    }
+
+    Scaffold(
+        modifier = Modifier.imePadding(),
+        topBar = {
+            TopAppBar(
+                navigationIcon = { TextButton(onClick = chat::back) { Text("Back") } },
+                title = {
+                    Column {
+                        Text(if (isThread) "Thread" else target.channel.title,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (isThread) Text(
+                            target.channel.title,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                },
+                actions = {
+                    TextButton(onClick = { chat.refresh(target) }, enabled = !timeline.loading) { Text("Refresh") }
+                },
+            )
+        },
+        bottomBar = { Composer(chat, target) },
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            if (offline) {
+                Text(
+                    "Live updates reconnecting…",
+                    modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+            if (timeline.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            timeline.error?.let {
+                ErrorMessage(it, Modifier.padding(horizontal = 16.dp), retry = { chat.refresh(target) })
+            }
+            val root = timeline.root
+            if (posts.isEmpty() && root == null && !timeline.loading && timeline.error == null) {
+                Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                    Text("No messages yet. Send the first one.")
+                }
+            } else {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    LazyColumn(
+                        state = list,
+                        reverseLayout = true,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(vertical = 8.dp),
+                    ) {
+                        itemsIndexed(posts, key = { _, post -> post.id }) { index, post ->
+                            val older = posts.getOrNull(index + 1)
+                            val newDay = older == null || !sameDay(older.created, post.created)
+                            if (newDay) DayDivider(post.created)
+                            MessageRow(
+                                post = post,
+                                chat = chat,
+                                showAuthor = newDay || older.authorId != post.authorId || older.system ||
+                                    post.created - older.created > 5 * 60_000,
+                                openThread = if (!isThread && !post.system) ({ chat.openThread(target, post) }) else null,
+                            )
+                        }
+                        if (root != null) item(key = "root-${root.id}") {
+                            Column {
+                                Text(
+                                    "Original message",
+                                    Modifier.padding(start = 16.dp, top = 8.dp, bottom = 2.dp),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                                MessageRow(root, chat, showAuthor = true)
+                                HorizontalDivider(Modifier.padding(top = 8.dp))
+                                if (posts.isEmpty() && !timeline.loading && timeline.error == null) {
+                                    Text("No replies yet.", Modifier.padding(16.dp))
+                                }
+                            }
+                        }
+                        if (timeline.older != null) item(key = "older") {
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                if (timeline.loadingOlder) LinearProgressIndicator(Modifier.fillMaxWidth())
+                                else TextButton(onClick = { chat.loadOlder(target) }) {
+                                    Text(if (timeline.olderError) "Retry loading older messages" else "Load older messages")
+                                }
+                            }
+                        }
+                    }
+                    if (latest != lastSeenLatest && latest != null && !atLatest) {
+                        val scope = androidx.compose.runtime.rememberCoroutineScope()
+                        Surface(
+                            modifier = Modifier.align(Alignment.BottomCenter).padding(10.dp),
+                            shape = MaterialTheme.shapes.extraLarge,
+                            tonalElevation = 6.dp,
+                        ) {
+                            TextButton(onClick = {
+                                scope.launch { list.animateScrollToItem(0) }
+                            }) { Text("New messages ↓") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    chat.postAction?.let { PostActionDialog(it, chat) }
+}
+
+@Composable
+private fun DayDivider(time: Long) {
+    val label = DateUtils.getRelativeTimeSpanString(time, System.currentTimeMillis(), DateUtils.DAY_IN_MILLIS)
+    val day = DateUtils.formatDateTime(LocalContext.current, time, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_YEAR)
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        HorizontalDivider(Modifier.weight(1f))
+        Text(if (label.toString() == "Today" || label.toString() == "Yesterday") label.toString() else day,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        HorizontalDivider(Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun MessageRow(
+    post: Post,
+    chat: ChatController,
+    showAuthor: Boolean,
+    openThread: (() -> Unit)? = null,
+) {
+    if (post.system) {
+        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+            Text(post.message, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        }
+        return
+    }
+
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = if (showAuthor) 8.dp else 1.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(
+            modifier = Modifier.size(34.dp).then(if (showAuthor) {
+                Modifier.background(MaterialTheme.colorScheme.secondaryContainer, CircleShape)
+            } else Modifier),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (showAuthor) Text(post.author.take(1).uppercase(), style = MaterialTheme.typography.labelLarge)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (showAuthor) Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(post.author, Modifier.weight(1f, fill = false), fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    DateUtils.formatDateTime(LocalContext.current, post.created, DateUtils.FORMAT_SHOW_TIME),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (post.message.isNotEmpty()) MessageText(post.message)
+            post.files.forEach { file -> AttachmentTile(chat, file) { chat.openMedia(post.files, file) } }
+            if (post.edited) Text("edited", style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (openThread != null || chat.owns(post)) Row {
+                if (openThread != null) TextButton(onClick = openThread, contentPadding = PaddingValues(horizontal = 4.dp)) {
+                    Text(when (post.replies) {
+                        0 -> "Reply in thread"
+                        1 -> "1 reply"
+                        else -> "${post.replies} replies"
+                    })
+                }
+                if (chat.owns(post)) PostMenu(post, chat)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PostMenu(post: Post, chat: ChatController) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { expanded = true }) { Text("More") }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(text = { Text("Edit message") }, onClick = {
+                expanded = false
+                chat.startPostAction(post, deleting = false)
+            })
+            DropdownMenuItem(text = { Text("Delete message") }, onClick = {
+                expanded = false
+                chat.startPostAction(post, deleting = true)
+            })
+        }
+    }
+}
+
+@Composable
+private fun PostActionDialog(action: PostAction, chat: ChatController) {
+    AlertDialog(
+        onDismissRequest = chat::closePostAction,
+        title = { Text(if (action.deleting) "Delete message?" else "Edit message") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (action.deleting) {
+                    Text("This removes the message for everyone.")
+                } else {
+                    OutlinedTextField(
+                        value = action.text,
+                        onValueChange = chat::editPostAction,
+                        label = { Text("Message") },
+                        enabled = !action.busy,
+                        modifier = Modifier.fillMaxWidth(),
+                        maxLines = 6,
+                    )
+                }
+                if (action.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                action.error?.let { ErrorMessage(it) }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = chat::confirmPostAction,
+                enabled = !action.busy && (action.deleting || action.text.isNotBlank() || action.post.files.isNotEmpty()),
+            ) { Text(if (action.deleting) "Delete" else "Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = chat::closePostAction, enabled = !action.busy) { Text("Cancel") }
+        },
+    )
+}
+
+private val webLink = Regex("""https?://[^\s<>]+""")
+
+@Composable
+private fun MessageText(text: String) {
+    val linkColor = MaterialTheme.colorScheme.primary
+    val annotated = remember(text, linkColor) {
+        buildAnnotatedString {
+            append(text)
+            for (match in webLink.findAll(text)) {
+                val url = match.value.trimEnd('.', ',', ')', ']', '!', '?')
+                addLink(
+                    LinkAnnotation.Url(url, TextLinkStyles(style = SpanStyle(
+                        color = linkColor, textDecoration = TextDecoration.Underline,
+                    ))),
+                    match.range.first,
+                    match.range.first + url.length,
+                )
+            }
+        }
+    }
+    SelectionContainer { Text(annotated, style = MaterialTheme.typography.bodyLarge) }
+}
+
+@Composable
+private fun Composer(chat: ChatController, target: ChatTarget) {
+    val draft = chat.draft(target)
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
+        chat.attach(target, it)
+    }
+    Surface(tonalElevation = 2.dp) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+            draft.files.forEach { file ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        file.name,
+                        Modifier.weight(1f).padding(start = 4.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    TextButton(onClick = { chat.removeAttachment(target, file.uri) }, enabled = !draft.sending) {
+                        Text("Remove")
+                    }
+                }
+            }
+            draft.error?.let { ErrorMessage(it, Modifier.padding(bottom = 6.dp)) }
+            draft.progress?.let {
+                Text(it, Modifier.padding(bottom = 4.dp), style = MaterialTheme.typography.labelMedium)
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (chat.attachmentsAllowed) TextButton(
+                    onClick = { picker.launch(arrayOf("image/*", "video/*")) },
+                    enabled = !draft.sending && draft.files.size < 5,
+                ) { Text("Attach") }
+                OutlinedTextField(
+                    value = draft.message,
+                    onValueChange = { chat.edit(target, it) },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text(if (target.root == null) "Message" else "Reply") },
+                    maxLines = 5,
+                    enabled = !draft.sending,
+                )
+                Button(
+                    onClick = { chat.send(target) },
+                    enabled = !draft.sending && (draft.message.isNotBlank() || draft.files.isNotEmpty()),
+                ) { Text("Send") }
+            }
+        }
+    }
+}
+
+private fun sameDay(first: Long, second: Long): Boolean {
+    val a = Calendar.getInstance().apply { timeInMillis = first }
+    val b = Calendar.getInstance().apply { timeInMillis = second }
+    return a.get(Calendar.YEAR) == b.get(Calendar.YEAR) && a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
+}

@@ -8,10 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 internal sealed interface Screen {
     data class Connecting(val address: String, val busy: Boolean = false, val error: String? = null) : Screen
@@ -32,13 +29,18 @@ internal class AppViewModel(application: Application) : AndroidViewModel(applica
     private val api = MattermostApi()
     private val store = SessionStore(application, BuildConfig.DEBUG)
     private var session: Session? = null
+    private var person: Person? = null
+    private var workspaceLoading = false
+    private var expiring = false
+    var chat: ChatController? by mutableStateOf(null)
+        private set
 
     var screen: Screen by mutableStateOf(Screen.Progress("Opening Mattermost…"))
         private set
 
     init {
         viewModelScope.launch {
-            val saved = task { store.load() }.getOrNull()
+            val saved = io { store.load() }.getOrNull()
             if (saved == null) {
                 screen = Screen.Connecting(BuildConfig.DEFAULT_SERVER)
             } else {
@@ -63,7 +65,7 @@ internal class AppViewModel(application: Application) : AndroidViewModel(applica
         }
         screen = current.copy(busy = true, error = null)
         viewModelScope.launch {
-            screen = task { api.connect(address) }.fold(
+            screen = io { api.connect(address) }.fold(
                 onSuccess = { Screen.SignIn(it) },
                 onFailure = {
                     current.copy(error = if (it is UnsupportedSignIn) {
@@ -109,10 +111,10 @@ internal class AppViewModel(application: Application) : AndroidViewModel(applica
         val candidate = Session(current.server, token)
         screen = Screen.Progress("Signing in…")
         viewModelScope.launch {
-            task {
-                val username = api.username(candidate)
+            io {
+                val user = api.me(candidate)
                 store.save(candidate)
-                username
+                user
             }.onSuccess {
                 session = candidate
                 loadWorkspace(candidate, it)
@@ -125,14 +127,14 @@ internal class AppViewModel(application: Application) : AndroidViewModel(applica
     fun refresh() {
         val active = session ?: return
         val current = screen as? Screen.Channels ?: return
-        if (current.busy) return
+        if (workspaceLoading) return
         viewModelScope.launch { loadWorkspace(active, current = current) }
     }
 
     fun selectTeam(team: Team) {
         val active = session ?: return
         val current = screen as? Screen.Channels ?: return
-        if (current.busy || team == current.team) return
+        if (workspaceLoading || team == current.team) return
         viewModelScope.launch { loadWorkspace(active, current = current, selected = team) }
     }
 
@@ -140,6 +142,7 @@ internal class AppViewModel(application: Application) : AndroidViewModel(applica
         val active = session ?: return
         val current = screen as? Screen.Channels ?: return
         if (current.busy) return
+        expiring = true
         screen = Screen.Progress("Signing out…")
         viewModelScope.launch {
             endSession(active, previous = current)
@@ -148,26 +151,54 @@ internal class AppViewModel(application: Application) : AndroidViewModel(applica
 
     private suspend fun loadWorkspace(
         active: Session,
-        username: String = "",
-        current: Screen.Channels = Screen.Channels(username),
+        knownPerson: Person? = person,
+        current: Screen.Channels = Screen.Channels(knownPerson?.username.orEmpty()),
         selected: Team? = current.team,
+        quiet: Boolean = false,
     ) {
+        if (workspaceLoading) return
+        workspaceLoading = true
         val previous = if (selected == current.team) current else current.copy(team = selected, channels = emptyList())
-        screen = previous.copy(busy = true, error = null)
-        task {
-            val name = current.username.ifBlank { api.username(active) }
-            val teams = api.teams(active)
-            val team = teams.firstOrNull { it.id == selected?.id } ?: teams.firstOrNull()
-            Screen.Channels(name, teams, team, team?.let { api.channels(active, it) }.orEmpty())
-        }.onSuccess {
-            screen = it
-        }.onFailure {
-            if (it is HttpError && it.status == 401) {
-                endSession(active, expired = true)
-            } else {
-                screen = previous.copy(busy = false, error = "Couldn’t load channels. Try again.")
+        if (!quiet) screen = previous.copy(busy = true, error = null)
+        try {
+            io {
+                val user = knownPerson ?: api.me(active)
+                val teams = api.teams(active)
+                val team = teams.firstOrNull { it.id == selected?.id } ?: teams.firstOrNull()
+                user to Screen.Channels(user.username, teams, team, api.channels(active, team, user))
+            }.onSuccess { (user, workspace) ->
+                if (session !== active || expiring) return@onSuccess
+                person = user
+                if (chat == null) {
+                    chat = ChatController(
+                        api, active, user, getApplication<Application>().contentResolver, viewModelScope,
+                        onUnauthorized = { expire(active) },
+                        onDirectoryChanged = {
+                            val state = screen as? Screen.Channels
+                            if (session === active && state != null && !workspaceLoading && !expiring) {
+                                viewModelScope.launch { loadWorkspace(active, current = state, quiet = true) }
+                            }
+                        },
+                    )
+                }
+                screen = workspace
+            }.onFailure {
+                if (session !== active || expiring) return@onFailure
+                if (it is HttpError && it.status == 401) {
+                    expire(active)
+                } else if (!quiet) {
+                    screen = previous.copy(busy = false, error = "Couldn’t load channels. Try again.")
+                }
             }
+        } finally {
+            workspaceLoading = false
         }
+    }
+
+    private fun expire(active: Session) {
+        if (session !== active || expiring) return
+        expiring = true
+        viewModelScope.launch { endSession(active, expired = true) }
     }
 
     private suspend fun endSession(
@@ -175,24 +206,19 @@ internal class AppViewModel(application: Application) : AndroidViewModel(applica
         previous: Screen.Channels? = null,
         expired: Boolean = false,
     ) {
-        val cleared = task { store.clear() }
+        val cleared = io { store.clear() }
         if (cleared.isFailure && previous != null) {
+            expiring = false
             screen = previous.copy(error = "Couldn’t clear this session. Try signing out again.")
             return
         }
+        chat?.close()
+        chat = null
+        person = null
         session = null
         CookieManager.getInstance().removeAllCookies(null)
-        if (!expired) task { api.logout(active) }
+        if (!expired) io { api.logout(active) }
+        expiring = false
         screen = Screen.SignIn(active.server, if (expired) "Your session expired. Sign in again." else null)
-    }
-
-    private suspend fun <T> task(block: () -> T): Result<T> = withContext(Dispatchers.IO) {
-        try {
-            Result.success(block())
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
     }
 }

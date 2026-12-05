@@ -1,6 +1,6 @@
 # Mattermost Native
 
-A native Android starter app written in Kotlin with Jetpack Compose and Material 3. Connect to the KITCTF server, sign in with SSO, and browse your joined team channels.
+A native Android client for KITCTF Mattermost, written in Kotlin with Jetpack Compose and Material 3. Sign in with KITCTF SSO, open a channel or direct message, and post messages or threaded replies. Attach images and videos from Android's document picker. Tap an image to zoom or a video to play it. Messages update live while the app is in the foreground.
 
 ## Build
 

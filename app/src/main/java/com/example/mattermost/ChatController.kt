@@ -1,0 +1,468 @@
+package com.example.mattermost
+
+import android.content.ContentResolver
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.util.LruCache
+import android.graphics.Bitmap
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal data class DirectSearch(
+    val query: String = "",
+    val people: List<Person> = emptyList(),
+    val loading: Boolean = false,
+    val creating: Boolean = false,
+    val error: String? = null,
+)
+
+internal data class PostAction(
+    val post: Post,
+    val deleting: Boolean,
+    val text: String = post.message,
+    val busy: Boolean = false,
+    val error: String? = null,
+)
+
+internal class ChatController(
+    val api: MattermostApi,
+    val session: Session,
+    private val me: Person,
+    private val content: ContentResolver,
+    private val scope: CoroutineScope,
+    private val onUnauthorized: () -> Unit,
+    private val onDirectoryChanged: () -> Unit,
+) {
+    var path: List<ChatTarget> by mutableStateOf(emptyList())
+        private set
+    var media: ChatMedia? by mutableStateOf(null)
+        private set
+    var directorySearch: DirectSearch? by mutableStateOf(null)
+        private set
+    var postAction: PostAction? by mutableStateOf(null)
+        private set
+    var liveConnected: Boolean by mutableStateOf(false)
+        private set
+    private val timelines = mutableStateMapOf<String, ChatTimeline>()
+    private val drafts = mutableStateMapOf<String, Draft>()
+    private val fetches = mutableSetOf<String>()
+    private val fetchAgain = mutableSetOf<String>()
+    private var liveJob: Job? = null
+    private var syncJob: Job? = null
+    private var searchJob: Job? = null
+    private var dirtyDirectory = false
+    private var dirtyChannel = false
+    private var viewChannel = false
+    private var closed = false
+    val images = object : LruCache<String, Bitmap>(20 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+    }
+
+    val target: ChatTarget? get() = path.lastOrNull()
+    val attachmentsAllowed: Boolean get() = session.server.attachments
+    fun timeline(target: ChatTarget): ChatTimeline = timelines.getValue(target.key)
+    fun draft(target: ChatTarget): Draft = drafts[target.key] ?: Draft()
+
+    fun openChannel(channel: Channel) {
+        val target = ChatTarget(channel)
+        show(target, listOf(target))
+        markViewed(channel)
+    }
+
+    fun openThread(target: ChatTarget, post: Post) {
+        val thread = ChatTarget(target.channel, post)
+        show(thread, listOf(target, thread))
+    }
+
+    private fun show(target: ChatTarget, newPath: List<ChatTarget>) {
+        if (closed) return
+        timelines[target.key] = timelines[target.key] ?: ChatTimeline(target)
+        path = newPath
+        refresh(target)
+    }
+
+    fun back() {
+        when {
+            media != null -> media = null
+            directorySearch != null -> closeSearch()
+            path.isNotEmpty() -> {
+                path = path.dropLast(1)
+                target?.let { refresh(it) } ?: onDirectoryChanged()
+            }
+        }
+    }
+
+    fun openMedia(files: List<FileInfo>, file: FileInfo) {
+        val visual = files.filter { it.isVideo || it.isImage }
+        val index = visual.indexOf(file)
+        if (index >= 0) media = ChatMedia(visual, index)
+    }
+
+    fun owns(post: Post): Boolean = !post.system && post.authorId == me.id
+
+    fun startPostAction(post: Post, deleting: Boolean) {
+        if (owns(post)) postAction = PostAction(post, deleting)
+    }
+
+    fun editPostAction(text: String) {
+        val action = postAction ?: return
+        if (!action.busy) postAction = action.copy(text = text, error = null)
+    }
+
+    fun closePostAction() {
+        if (postAction?.busy == false) postAction = null
+    }
+
+    fun confirmPostAction() {
+        val action = postAction ?: return
+        if (action.busy || (!action.deleting && action.text.isBlank() && action.post.files.isEmpty())) return
+        postAction = action.copy(busy = true, error = null)
+        scope.launch {
+            io {
+                if (action.deleting) {
+                    api.delete(session, action.post)
+                    null
+                } else {
+                    api.edit(session, action.post, action.text)
+                }
+            }.onSuccess { edited ->
+                if (closed) return@onSuccess
+                postAction = null
+                for (active in path) {
+                    update(active) {
+                        it.copy(
+                            posts = it.posts.mapNotNull { post -> if (post.id == action.post.id) edited else post },
+                            root = if (it.root?.id == action.post.id) edited else it.root,
+                        )
+                    }
+                }
+                if (action.deleting && target?.root?.id == action.post.id) back()
+                target?.let { refresh(it, quiet = true) }
+            }.onFailure {
+                if (!handleExpired(it)) {
+                    postAction = action.copy(error = "Couldn’t save this change. Try again.")
+                }
+            }
+        }
+    }
+
+    fun startSearch() {
+        directorySearch = DirectSearch()
+    }
+
+    fun closeSearch() {
+        searchJob?.cancel()
+        directorySearch = null
+    }
+
+    fun search(query: String) {
+        if (directorySearch?.creating != false) return
+        searchJob?.cancel()
+        val term = query.trim()
+        directorySearch = DirectSearch(query, loading = term.isNotEmpty())
+        if (term.isEmpty()) return
+        searchJob = scope.launch {
+            delay(300)
+            io { api.searchUsers(session, term).filterNot { it.id == me.id } }
+                .onSuccess { directorySearch = DirectSearch(query, people = it) }
+                .onFailure {
+                    if (!handleExpired(it)) directorySearch = DirectSearch(query, error = "Couldn’t search for people.")
+                }
+        }
+    }
+
+    fun startDirect(peer: Person) {
+        val search = directorySearch ?: return
+        if (search.creating) return
+        directorySearch = search.copy(creating = true, error = null)
+        scope.launch {
+            io { api.direct(session, me, peer) }.onSuccess {
+                if (closed) return@onSuccess
+                onDirectoryChanged()
+                if (directorySearch != null) {
+                    directorySearch = null
+                    openChannel(it)
+                }
+            }.onFailure {
+                if (!handleExpired(it) && directorySearch != null) {
+                    directorySearch = search.copy(error = "Couldn’t open this direct message. Try again.")
+                }
+            }
+        }
+    }
+
+    fun refresh(target: ChatTarget, quiet: Boolean = false) {
+        if (closed) return
+        if (!fetches.add(target.key)) {
+            fetchAgain.add(target.key)
+            return
+        }
+        if (!quiet) update(target) { it.copy(loading = true, error = null) }
+        scope.launch {
+            try {
+                io {
+                    val root = target.root
+                    if (root == null) api.posts(session, target.channel) else api.thread(session, root)
+                }.onSuccess { page ->
+                    update(target) { current ->
+                        val root = page.posts.firstOrNull { it.id == target.root?.id }
+                        val latest = page.posts.filterNot { it.id == root?.id }
+                        val boundary = latest.minOfOrNull { it.created }
+                        val existingIds = current.posts.mapTo(HashSet()) { it.id }
+                        val overlaps = latest.any { it.id in existingIds }
+                        val kept = if (target.root == null && page.older != null && boundary != null && overlaps) {
+                            current.posts.filter { it.created < boundary }
+                        } else emptyList()
+                        current.copy(
+                            posts = ordered(kept + latest),
+                            root = root ?: current.root,
+                            older = if (kept.isEmpty()) page.older else current.older,
+                            loading = false,
+                            error = null,
+                        )
+                    }
+                }.onFailure {
+                    if (!handleExpired(it)) update(target) {
+                        it.copy(
+                            loading = false,
+                            error = if (quiet && it.posts.isNotEmpty()) it.error else
+                                "Couldn’t load messages. Try again.",
+                        )
+                    }
+                }
+            } finally {
+                fetches.remove(target.key)
+                if (fetchAgain.remove(target.key)) refresh(target, quiet = true)
+            }
+        }
+    }
+
+    fun loadOlder(target: ChatTarget) {
+        val current = timeline(target)
+        val cursor = current.older ?: return
+        if (current.loading || current.loadingOlder || !fetches.add(target.key)) return
+        update(target) { it.copy(loadingOlder = true, olderError = false) }
+        scope.launch {
+            try {
+                io { api.posts(session, target.channel, cursor) }.onSuccess { page ->
+                    update(target) {
+                        it.copy(posts = ordered(page.posts + it.posts), older = page.older, loadingOlder = false)
+                    }
+                }.onFailure {
+                    if (!handleExpired(it)) update(target) { it.copy(loadingOlder = false, olderError = true) }
+                }
+            } finally {
+                fetches.remove(target.key)
+                if (fetchAgain.remove(target.key)) refresh(target, quiet = true)
+            }
+        }
+    }
+
+    fun edit(target: ChatTarget, message: String) {
+        val draft = draft(target)
+        if (!draft.sending) {
+            drafts[target.key] = draft.copy(message = message, error = null)
+                .let { if (draft.error != null) it.copy(pendingId = Draft().pendingId) else it }
+        }
+    }
+
+    fun attach(target: ChatTarget, uris: List<Uri>) {
+        if (uris.isEmpty() || !attachmentsAllowed) return
+        scope.launch {
+            io { uris.map(::readAttachment) }.onSuccess { files ->
+                if (closed) return@onSuccess
+                val draft = draft(target)
+                if (draft.sending) return@onSuccess
+                val combined = (draft.files + files).distinctBy { it.uri }
+                drafts[target.key] = draft.copy(
+                    files = combined.take(5),
+                    error = if (combined.size > 5) "You can attach up to five files." else null,
+                    pendingId = if (draft.error != null && combined.take(5) != draft.files) Draft().pendingId else draft.pendingId,
+                )
+            }.onFailure {
+                if (!closed) drafts[target.key] = draft(target).copy(
+                    error = when (it) {
+                        is FileTooLarge -> "This attachment exceeds the server’s file size limit."
+                        is FileUnavailable -> "Choose an image or a video."
+                        else -> "Couldn’t open this attachment."
+                    },
+                )
+            }
+        }
+    }
+
+    fun removeAttachment(target: ChatTarget, uri: Uri) {
+        val draft = draft(target)
+        if (!draft.sending) drafts[target.key] = draft.copy(
+            files = draft.files.filterNot { it.uri == uri },
+            error = null,
+            pendingId = if (draft.error != null) Draft().pendingId else draft.pendingId,
+        )
+    }
+
+    fun send(target: ChatTarget) {
+        var draft = draft(target)
+        if (closed || draft.sending || (draft.message.isBlank() && draft.files.isEmpty())) return
+        draft = draft.copy(sending = true, progress = "Sending…", error = null)
+        drafts[target.key] = draft
+        scope.launch {
+            try {
+                val files = draft.files.toMutableList()
+                for (index in files.indices) {
+                    val file = files[index]
+                    if (file.uploaded != null) continue
+                    draft = draft.copy(progress = "Uploading ${index + 1} of ${files.size}…")
+                    drafts[target.key] = draft
+                    val uploaded = withContext(Dispatchers.IO) { api.upload(session, target.channel, file, content) }
+                    if (closed) return@launch
+                    files[index] = file.copy(uploaded = uploaded)
+                    draft = draft.copy(files = files.toList())
+                    drafts[target.key] = draft
+                }
+                draft = draft.copy(progress = "Sending…")
+                drafts[target.key] = draft
+                val posted = withContext(Dispatchers.IO) { api.send(session, target, draft, me) }
+                if (closed) return@launch
+                drafts.remove(target.key)
+                update(target) {
+                    it.copy(posts = ordered(it.posts + posted), jumpToLatest = it.jumpToLatest + 1)
+                }
+                refresh(target, quiet = true)
+                markViewed(target.channel)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (closed || handleExpired(e)) return@launch
+                val message = when {
+                    e is FileTooLarge || e is HttpError && e.status == 413 -> "This message or attachment is too large."
+                    e is HttpError && e.status == 403 -> "You don’t have permission to post here."
+                    else -> "Couldn’t send. Your draft is still here."
+                }
+                drafts[target.key] = draft.copy(sending = false, progress = null, error = message)
+            }
+        }
+    }
+
+    fun startLive() {
+        if (closed || liveJob?.isActive == true) return
+        liveJob = scope.launch {
+            var backoff = 1_000L
+            while (isActive) {
+                api.live(session).collect { event ->
+                    when (event) {
+                        LiveEvent.Connected -> {
+                            liveConnected = true
+                            backoff = 1_000L
+                            scheduleSync(directory = true, channel = true, viewed = true)
+                        }
+                        is LiveEvent.Failure -> {
+                            liveConnected = false
+                            if (event.status == 401) onUnauthorized()
+                        }
+                        is LiveEvent.Changed -> scheduleSync(
+                            directory = event.workspace,
+                            channel = event.channelId == target?.channel?.id && event.channelId != null,
+                            viewed = event.channelId == target?.channel?.id && event.channelId != null,
+                        )
+                    }
+                }
+                delay(backoff)
+                backoff = (backoff * 2).coerceAtMost(30_000L)
+            }
+        }
+    }
+
+    fun stopLive() {
+        liveJob?.cancel()
+        liveJob = null
+        syncJob?.cancel()
+        syncJob = null
+        liveConnected = false
+    }
+
+    fun close() {
+        closed = true
+        stopLive()
+        searchJob?.cancel()
+        drafts.clear()
+        timelines.clear()
+        images.evictAll()
+    }
+
+    private fun scheduleSync(directory: Boolean, channel: Boolean, viewed: Boolean) {
+        dirtyDirectory = dirtyDirectory || directory
+        dirtyChannel = dirtyChannel || channel
+        viewChannel = viewChannel || viewed
+        if (syncJob?.isActive == true) return
+        syncJob = scope.launch {
+            delay(300)
+            if (dirtyChannel) target?.let { refresh(it, quiet = true) }
+            if (viewChannel) target?.let { markViewed(it.channel) }
+            if (dirtyDirectory) onDirectoryChanged()
+            dirtyDirectory = false
+            dirtyChannel = false
+            viewChannel = false
+        }
+    }
+
+    private fun markViewed(channel: Channel) {
+        scope.launch {
+            io { api.markViewed(session, channel) }.onFailure { handleExpired(it) }
+        }
+    }
+
+    fun reportMediaError(error: Throwable) {
+        handleExpired(error)
+    }
+
+    private fun handleExpired(error: Throwable): Boolean {
+        if (closed) return true
+        if (error is HttpError && error.status == 401) {
+            onUnauthorized()
+            return true
+        }
+        return false
+    }
+
+    private fun update(target: ChatTarget, change: (ChatTimeline) -> ChatTimeline) {
+        if (!closed) timelines[target.key]?.let { timelines[target.key] = change(it) }
+    }
+
+    private fun ordered(posts: List<Post>): List<Post> =
+        posts.distinctBy { it.id }.sortedWith(compareByDescending<Post> { it.created }.thenByDescending { it.id })
+
+    private fun readAttachment(uri: Uri): Attachment {
+        val (name, size) = content.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
+            ?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    cursor.getString(0) to if (cursor.isNull(1)) -1L else cursor.getLong(1)
+                } else null
+            } ?: (null to -1L)
+        val mime = content.getType(uri).orEmpty()
+        if (!mime.startsWith("image/") && !mime.startsWith("video/")) throw FileUnavailable()
+        if (size == 0L) throw FileUnavailable()
+        if (size > session.server.maxFileSize) throw FileTooLarge()
+        val extension = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+        return Attachment(uri, name ?: "attachment.${extension ?: "bin"}", mime, size)
+    }
+}
+
+internal suspend fun <T> io(block: () -> T): Result<T> = withContext(Dispatchers.IO) {
+    try {
+        Result.success(block())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+}

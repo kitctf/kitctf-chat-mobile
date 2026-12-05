@@ -1,8 +1,24 @@
 package com.example.mattermost
 
+import android.content.ContentResolver
 import android.net.Uri
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
+import okhttp3.Call
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.BufferedSink
+import okio.source
 import java.io.IOException
-import java.net.HttpURLConnection
 import java.net.URI
 import java.util.Locale
 import org.json.JSONArray
@@ -34,15 +50,44 @@ internal class ServerAddress private constructor(val url: String) {
     }
 }
 
-internal data class Server(val address: ServerAddress, val name: String)
+internal data class Server(
+    val address: ServerAddress,
+    val name: String,
+    val attachments: Boolean = true,
+    val maxFileSize: Long = 50L * 1024 * 1024,
+)
+
 internal class Session(val server: Server, val token: String)
 internal data class Team(val id: String, val name: String)
-internal data class Channel(val id: String, val name: String, val isPrivate: Boolean)
+internal data class Channel(
+    val id: String,
+    val name: String,
+    val type: String,
+    val lastPost: Long,
+    val unread: Boolean = false,
+    val mentions: Int = 0,
+) {
+    val isPrivate: Boolean get() = type == "P"
+    val isDirect: Boolean get() = type == "D" || type == "G"
+    val title: String get() = if (isDirect) name else "#$name"
+}
 
 internal class HttpError(val status: Int) : IOException()
 internal class UnsupportedSignIn : IOException()
+internal class FileTooLarge : IOException()
+internal class FileUnavailable : IOException()
 
 internal class MattermostApi {
+    private val http = OkHttpClient.Builder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .pingInterval(25, TimeUnit.SECONDS)
+        .build()
+    private val mediaHttp = http.newBuilder().readTimeout(45, TimeUnit.SECONDS).build()
+    private val json = "application/json; charset=utf-8".toMediaType()
+
     fun connect(address: ServerAddress): Server {
         val ping = JSONObject(request(address, "/system/ping"))
         if (ping.optString("status") != "OK") throw IOException()
@@ -50,55 +95,264 @@ internal class MattermostApi {
         if (!config.optString("EnableSignUpWithOpenId").equals("true", ignoreCase = true)) {
             throw UnsupportedSignIn()
         }
-        return Server(address, config.optString("SiteName").ifBlank { address.host })
+        return Server(
+            address,
+            config.optString("SiteName").ifBlank { address.host },
+            config.optString("EnableFileAttachments", "true").equals("true", ignoreCase = true),
+            config.optLong("MaxFileSize", 50L * 1024 * 1024),
+        )
     }
 
-    fun username(session: Session): String =
-        JSONObject(request(session, "/users/me")).getString("username")
+    fun me(session: Session): Person = person(JSONObject(request(session, "/users/me")))
 
-    fun teams(session: Session): List<Team> = JSONArray(request(session, "/users/me/teams")).map {
-        Team(it.getString("id"), it.optString("display_name").ifBlank { it.getString("name") })
+    fun teams(session: Session): List<Team> = JSONArray(request(session, "/users/me/teams")).objects { team ->
+        Team(team.getString("id"), team.optString("display_name").ifBlank { team.getString("name") })
     }.sortedBy { it.name.lowercase(Locale.ROOT) }
 
-    fun channels(session: Session, team: Team): List<Channel> =
-        JSONArray(request(session, "/users/me/teams/${Uri.encode(team.id)}/channels")).map {
-            val type = it.getString("type")
-            if ((type == "O" || type == "P") && it.optLong("delete_at") == 0L) {
-                Channel(it.getString("id"), it.optString("display_name").ifBlank { it.getString("name") }, type == "P")
-            } else {
-                null
-            }
-        }.filterNotNull().sortedBy { it.name.lowercase(Locale.ROOT) }
-
-    fun logout(session: Session) {
-        request(session, "/users/logout", method = "POST")
+    fun channels(session: Session, team: Team?, me: Person): List<Channel> {
+        val prefix = if (team == null) "/users/me" else "/users/me/teams/${Uri.encode(team.id)}"
+        val rows = try {
+            JSONArray(request(session, "$prefix/channels")).objects { it }
+        } catch (e: HttpError) {
+            if (e.status == 404) return emptyList()
+            throw e
+        }
+        val members = if (team == null || rows.isEmpty()) emptyMap() else {
+            JSONArray(request(session, "$prefix/channels/members")).objects { it }
+                .associateBy { it.getString("channel_id") }
+        }
+        val peerIds = rows.filter { it.optString("type") == "D" }
+            .mapNotNull { peerId(it, me.id) }.toSet()
+        val peers = users(session, peerIds)
+        return rows.filter {
+            it.optLong("delete_at") == 0L && it.optString("type") in setOf("O", "P", "D", "G") &&
+                (team != null || it.optString("type") in setOf("D", "G"))
+        }.map { row ->
+            val id = row.getString("id")
+            val channel = channel(row, peers[peerId(row, me.id)])
+            val member = members[id] ?: return@map channel
+            val muted = member.optJSONObject("notify_props")?.optString("mark_unread") == "mention"
+            channel.copy(
+                unread = !muted && row.optLong("total_msg_count_root") > member.optLong("msg_count_root"),
+                mentions = member.optInt("mention_count_root"),
+            )
+        }.sortedWith(compareBy<Channel> { it.isDirect }.thenByDescending { if (it.isDirect) it.lastPost else 0 }
+            .thenBy { it.name.lowercase(Locale.ROOT) })
     }
 
-    private fun request(session: Session, path: String, method: String = "GET"): String =
-        request(session.server.address, path, session.token, method)
+    fun searchUsers(session: Session, query: String): List<Person> =
+        JSONArray(request(session, "/users/search", JSONObject().put("term", query).put("limit", 20)))
+            .objects(::person)
+
+    fun direct(session: Session, me: Person, peer: Person): Channel {
+        val body = JSONArray(listOf(me.id, peer.id)).toString().toRequestBody(json)
+        return channel(JSONObject(request(session, "/channels/direct", body)), peer)
+    }
+
+    fun posts(session: Session, channel: Channel, before: String? = null): TimelinePage {
+        val cursor = before?.let { "&before=${Uri.encode(it)}" }.orEmpty()
+        val response = JSONObject(request(session,
+            "/channels/${Uri.encode(channel.id)}/posts?per_page=50&collapsedThreads=true$cursor"))
+        return TimelinePage(
+            parsePosts(session, response).filter { it.first.isBlank() }.map { it.second },
+            response.optString("prev_post_id").takeIf { it.isNotBlank() && it != before },
+        )
+    }
+
+    fun thread(session: Session, root: Post): TimelinePage {
+        val response = JSONObject(request(session, "/posts/${Uri.encode(root.id)}/thread"))
+        return TimelinePage(parsePosts(session, response).map { it.second })
+    }
+
+    fun markViewed(session: Session, channel: Channel) {
+        request(session, "/channels/members/me/view",
+            JSONObject().put("channel_id", channel.id).put("collapsed_threads_supported", true))
+    }
+
+    fun send(session: Session, target: ChatTarget, draft: Draft, me: Person): Post {
+        val payload = JSONObject()
+            .put("channel_id", target.channel.id)
+            .put("root_id", target.root?.id.orEmpty())
+            .put("message", draft.message)
+            .put("file_ids", JSONArray(draft.files.map { checkNotNull(it.uploaded).id }))
+            .put("pending_post_id", "${me.id}:${draft.pendingId}")
+        val result = JSONObject(request(session, "/posts", payload))
+        return post(result, me.name, draft.files.mapNotNull { it.uploaded })
+    }
+
+    fun edit(session: Session, post: Post, message: String): Post {
+        val body = JSONObject().put("message", message).toString().toRequestBody(json)
+        val response = request(session.server.address, "/posts/${Uri.encode(post.id)}/patch",
+            token = session.token, body = body, method = "PUT")
+        return post(JSONObject(response), post.author, post.files)
+    }
+
+    fun delete(session: Session, post: Post) {
+        request(session.server.address, "/posts/${Uri.encode(post.id)}", token = session.token, method = "DELETE")
+    }
+
+    fun upload(
+        session: Session,
+        channel: Channel,
+        file: Attachment,
+        resolver: ContentResolver,
+    ): FileInfo {
+        val limit = session.server.maxFileSize
+        if (file.size > limit) throw FileTooLarge()
+        val path = "/files?channel_id=${Uri.encode(channel.id)}&filename=${Uri.encode(file.name)}"
+        val body = object : RequestBody() {
+            override fun contentType(): MediaType = "application/octet-stream".toMediaType()
+            override fun contentLength(): Long = file.size
+            override fun isOneShot(): Boolean = true
+            override fun writeTo(sink: BufferedSink) {
+                val input = resolver.openInputStream(file.uri) ?: throw FileUnavailable()
+                input.source().use { source ->
+                    val buffer = okio.Buffer()
+                    var total = 0L
+                    while (true) {
+                        val count = source.read(buffer, 64L * 1024)
+                        if (count < 0) break
+                        total += count
+                        if (total > limit) throw FileTooLarge()
+                        sink.write(buffer, count)
+                    }
+                }
+            }
+        }
+        val result = JSONObject(request(session, path, body, mediaHttp))
+        return file(result.getJSONArray("file_infos").getJSONObject(0))
+    }
+
+    fun fileUrl(session: Session, file: FileInfo, suffix: String = ""): String =
+        "${session.server.address.url}/api/v4/files/${Uri.encode(file.id)}$suffix"
+
+    fun mediaCalls(session: Session): Call.Factory = object : Call.Factory {
+        private val server = session.server.address.url.toHttpUrl()
+        override fun newCall(request: Request): Call {
+            val url = request.url
+            check(url.scheme == server.scheme && url.host == server.host && url.port == server.port &&
+                url.encodedPath.startsWith(server.encodedPath.trimEnd('/') + "/api/v4/files/"))
+            return mediaHttp.newCall(request.newBuilder().header("Authorization", "Bearer ${session.token}").build())
+        }
+    }
+
+    fun live(session: Session) = callbackFlow {
+        val socket = http.newWebSocket(
+            Request.Builder().url("${session.server.address.url}/api/v4/websocket")
+                .header("Authorization", "Bearer ${session.token}").build(),
+            object : WebSocketListener() {
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    val message = runCatching { JSONObject(text) }.getOrNull() ?: return
+                    val event = message.optString("event")
+                    val channel = message.optJSONObject("broadcast")?.optString("channel_id")
+                        ?.takeIf { it.isNotBlank() }
+                    when (event) {
+                        "hello" -> trySend(LiveEvent.Connected)
+                        "posted", "post_edited", "post_deleted" -> trySend(LiveEvent.Changed(channel, true))
+                        "channel_viewed", "multiple_channels_viewed", "channel_created",
+                        "channel_updated", "channel_deleted", "direct_added", "group_added",
+                        "user_added", "user_removed", "added_to_team", "leave_team" ->
+                            trySend(LiveEvent.Changed(null, true))
+                    }
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    trySend(LiveEvent.Failure(response?.code))
+                    close()
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    trySend(LiveEvent.Failure(null))
+                    close()
+                }
+            },
+        )
+        awaitClose { socket.cancel() }
+    }
+
+    fun logout(session: Session) {
+        request(session, "/users/logout", ByteArray(0).toRequestBody())
+    }
+
+    private fun parsePosts(session: Session, response: JSONObject): List<Pair<String, Post>> {
+        val rows = response.getJSONObject("posts")
+        val ordered = response.getJSONArray("order")
+        val ids = List(ordered.length()) { ordered.getString(it) }
+        val posts = ids.mapNotNull { rows.optJSONObject(it) }.filter { it.optLong("delete_at") == 0L }
+        val authors = users(session, posts.mapNotNull { it.optString("user_id").takeIf(String::isNotBlank) }.toSet())
+        return posts.map { row ->
+            val files = row.optJSONObject("metadata")?.optJSONArray("files")?.objects(::file).orEmpty()
+            val author = authors[row.optString("user_id")]?.name.orEmpty()
+            row.optString("root_id") to post(row, author, files)
+        }
+    }
+
+    private fun users(session: Session, ids: Set<String>): Map<String, Person> =
+        if (ids.isEmpty()) emptyMap() else ids.chunked(100).flatMap { batch ->
+            val body = JSONArray(batch).toString().toRequestBody(json)
+            JSONArray(request(session, "/users/ids", body)).objects(::person)
+        }.associateBy { it.id }
+
+    private fun person(row: JSONObject): Person {
+        val username = row.getString("username")
+        val fullName = listOf(row.optString("first_name"), row.optString("last_name"))
+            .filter { it.isNotBlank() }.joinToString(" ")
+        return Person(row.getString("id"), username, row.optString("nickname").ifBlank { fullName.ifBlank { username } })
+    }
+
+    private fun peerId(row: JSONObject, me: String): String? =
+        if (row.optString("type") == "D") row.optString("name").split("__").firstOrNull { it != me } ?: me
+        else null
+
+    private fun channel(row: JSONObject, peer: Person?): Channel {
+        val type = row.getString("type")
+        val name = peer?.name ?: row.optString("display_name").ifBlank {
+            if (type == "D") "Direct message" else row.getString("name")
+        }
+        return Channel(row.getString("id"), name, type, row.optLong("last_post_at"))
+    }
+
+    private fun post(row: JSONObject, author: String, files: List<FileInfo>) = Post(
+        id = row.getString("id"),
+        author = author.ifBlank { "Unknown user" },
+        authorId = row.optString("user_id"),
+        message = row.optString("message"),
+        created = row.optLong("create_at"),
+        edited = row.optLong("edit_at") != 0L,
+        system = row.optString("type").startsWith("system_"),
+        replies = row.optInt("reply_count"),
+        files = files,
+    )
+
+    private fun file(row: JSONObject) = FileInfo(
+        row.getString("id"), row.optString("name", "Attachment"), row.optString("mime_type"),
+        row.optLong("size"), row.optBoolean("has_preview_image"),
+    )
+
+    private fun request(session: Session, path: String, payload: JSONObject): String =
+        request(session, path, payload.toString().toRequestBody(json))
+
+    private fun request(session: Session, path: String, body: RequestBody? = null, client: OkHttpClient = http): String =
+        request(session.server.address, path, session.token, body, client)
 
     private fun request(
         address: ServerAddress,
         path: String,
         token: String? = null,
-        method: String = "GET",
+        body: RequestBody? = null,
+        client: OkHttpClient = http,
+        method: String = if (body == null) "GET" else "POST",
     ): String {
-        val connection = URI("${address.url}/api/v4$path").toURL().openConnection() as HttpURLConnection
-        try {
-            connection.instanceFollowRedirects = false
-            connection.connectTimeout = 12_000
-            connection.readTimeout = 12_000
-            connection.requestMethod = method
-            connection.setRequestProperty("Accept", "application/json")
-            if (token != null) connection.setRequestProperty("Authorization", "Bearer $token")
-            val status = connection.responseCode
-            if (status !in 200..299) throw HttpError(status)
-            return connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-        } finally {
-            connection.disconnect()
+        val request = Request.Builder().url("${address.url}/api/v4$path")
+            .header("Accept", "application/json")
+        if (token != null) request.header("Authorization", "Bearer $token")
+        request.method(method, body)
+        return client.newCall(request.build()).execute().use {
+            if (!it.isSuccessful) throw HttpError(it.code)
+            it.body?.string().orEmpty()
         }
     }
 
-    private fun <T> JSONArray.map(transform: (JSONObject) -> T): List<T> =
+    private fun <T> JSONArray.objects(transform: (JSONObject) -> T): List<T> =
         List(length()) { transform(getJSONObject(it)) }
 }

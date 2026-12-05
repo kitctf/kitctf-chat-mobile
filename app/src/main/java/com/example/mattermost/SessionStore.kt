@@ -21,7 +21,12 @@ internal class SessionStore(context: Context, private val localHttp: Boolean) {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
             val json = JSONObject(String(cipher.doFinal(encrypted), Charsets.UTF_8))
-            val server = Server(ServerAddress.parse(json.getString("url"), localHttp), json.getString("name"))
+            val server = Server(
+                ServerAddress.parse(json.getString("url"), localHttp),
+                json.getString("name"),
+                json.optBoolean("attachments", true),
+                json.optLong("maxFileSize", 50L * 1024 * 1024),
+            )
             Session(server, json.getString("token"))
         } catch (_: Exception) {
             clear()
@@ -33,6 +38,8 @@ internal class SessionStore(context: Context, private val localHttp: Boolean) {
         val json = JSONObject()
             .put("url", session.server.address.url)
             .put("name", session.server.name)
+            .put("attachments", session.server.attachments)
+            .put("maxFileSize", session.server.maxFileSize)
             .put("token", session.token)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())

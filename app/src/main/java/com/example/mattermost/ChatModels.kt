@@ -1,0 +1,69 @@
+package com.example.mattermost
+
+import android.net.Uri
+import java.util.UUID
+
+internal data class Person(val id: String, val username: String, val name: String)
+internal data class FileInfo(
+    val id: String,
+    val name: String,
+    val mime: String,
+    val size: Long,
+    val hasPreview: Boolean,
+) {
+    val isImage: Boolean get() = mime.startsWith("image/") && mime != "image/svg+xml"
+    val isVideo: Boolean get() = mime.startsWith("video/")
+}
+
+internal data class Post(
+    val id: String,
+    val author: String,
+    val authorId: String,
+    val message: String,
+    val created: Long,
+    val edited: Boolean,
+    val system: Boolean,
+    val replies: Int,
+    val files: List<FileInfo>,
+)
+
+internal data class TimelinePage(val posts: List<Post>, val older: String? = null)
+internal data class ChatTarget(val channel: Channel, val root: Post? = null) {
+    val key: String get() = root?.id ?: channel.id
+}
+
+internal data class Attachment(
+    val uri: Uri,
+    val name: String,
+    val mime: String,
+    val size: Long,
+    val uploaded: FileInfo? = null,
+)
+
+internal data class Draft(
+    val message: String = "",
+    val files: List<Attachment> = emptyList(),
+    val pendingId: String = UUID.randomUUID().toString(),
+    val sending: Boolean = false,
+    val progress: String? = null,
+    val error: String? = null,
+)
+
+internal data class ChatTimeline(
+    val target: ChatTarget,
+    val posts: List<Post> = emptyList(), // Newest first for the reversed list.
+    val root: Post? = target.root,
+    val older: String? = null,
+    val loading: Boolean = true,
+    val loadingOlder: Boolean = false,
+    val error: String? = null,
+    val olderError: Boolean = false,
+    val jumpToLatest: Int = 0,
+)
+
+internal data class ChatMedia(val files: List<FileInfo>, val index: Int)
+internal sealed interface LiveEvent {
+    data object Connected : LiveEvent
+    data class Failure(val status: Int?) : LiveEvent
+    data class Changed(val channelId: String?, val workspace: Boolean) : LiveEvent
+}

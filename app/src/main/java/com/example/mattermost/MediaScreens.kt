@@ -1,0 +1,273 @@
+package com.example.mattermost
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.text.format.Formatter
+import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.ui.PlayerView
+import java.io.IOException
+import okhttp3.Request
+import okio.Buffer
+
+@Composable
+internal fun AttachmentTile(chat: ChatController, file: FileInfo, onOpen: () -> Unit) {
+    val visual = file.isImage || file.isVideo
+    Surface(
+        modifier = Modifier.fillMaxWidth().then(if (visual) Modifier.clickable(onClick = onOpen) else Modifier),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = MaterialTheme.shapes.medium,
+    ) {
+        Column {
+            if (file.isImage || file.isVideo && file.hasPreview) {
+                Box(Modifier.fillMaxWidth().height(150.dp), contentAlignment = Alignment.Center) {
+                    AttachmentImage(chat, file, preview = true, modifier = Modifier.fillMaxSize())
+                    if (file.isVideo) Surface(shape = MaterialTheme.shapes.medium, color = Color.Black.copy(alpha = .7f)) {
+                        Text("Play", Modifier.padding(horizontal = 12.dp, vertical = 6.dp), color = Color.White)
+                    }
+                }
+            }
+            val label = when {
+                file.isVideo -> "Video"
+                file.isImage -> "Image"
+                else -> Formatter.formatShortFileSize(LocalContext.current, file.size)
+            }
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                Text(file.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+                Text(label, style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun MediaViewer(chat: ChatController, media: ChatMedia) {
+    val window = LocalActivity.current?.window
+    DisposableEffect(window) {
+        val bars = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+        val lightStatus = bars?.isAppearanceLightStatusBars
+        bars?.isAppearanceLightStatusBars = false
+        onDispose {
+            if (lightStatus != null) bars.isAppearanceLightStatusBars = lightStatus
+        }
+    }
+    val pager = rememberPagerState(initialPage = media.index) { media.files.size }
+    val file = media.files[pager.currentPage]
+    var zoomed by remember(pager.currentPage) { mutableStateOf(false) }
+    Scaffold(
+        containerColor = Color.Black,
+        topBar = {
+            TopAppBar(
+                navigationIcon = { TextButton(onClick = chat::back) { Text("Back", color = Color.White) } },
+                title = {
+                    Column {
+                        Text(file.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (media.files.size > 1) Text(
+                            "${pager.currentPage + 1} of ${media.files.size}",
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Black, titleContentColor = Color.White),
+            )
+        },
+    ) { padding ->
+        HorizontalPager(
+            state = pager,
+            userScrollEnabled = !zoomed,
+            modifier = Modifier.fillMaxSize().padding(padding),
+            key = { media.files[it].id },
+        ) { index ->
+            val item = media.files[index]
+            Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+                if (item.isVideo) {
+                    if (pager.settledPage == index) VideoPlayer(chat, item)
+                } else {
+                    ZoomableImage(chat, item) { if (index == pager.currentPage) zoomed = it }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ZoomableImage(chat: ChatController, file: FileInfo, onZoom: (Boolean) -> Unit) {
+    var scale by remember(file.id) { mutableFloatStateOf(1f) }
+    var translation by remember(file.id) { mutableStateOf(Offset.Zero) }
+    val transform = rememberTransformableState { zoom, pan, _ ->
+        scale = (scale * zoom).coerceIn(1f, 5f)
+        translation = if (scale > 1f) translation + pan else Offset.Zero
+        onZoom(scale > 1f)
+    }
+    Box(Modifier.fillMaxSize().transformable(transform, canPan = { scale > 1f })) {
+        AttachmentImage(
+            chat, file, preview = false,
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                val dx = size.width * (scale - 1f) / 2f
+                val dy = size.height * (scale - 1f) / 2f
+                translationX = translation.x.coerceIn(-dx, dx)
+                translationY = translation.y.coerceIn(-dy, dy)
+            },
+        )
+    }
+}
+
+@Composable
+private fun AttachmentImage(chat: ChatController, file: FileInfo, preview: Boolean, modifier: Modifier) {
+    val key = "${file.id}:$preview"
+    var attempt by remember(key) { mutableIntStateOf(0) }
+    var bitmap by remember(key) { mutableStateOf(chat.images.get(key)?.let { Result.success(it) }) }
+    LaunchedEffect(key, attempt) {
+        chat.images.get(key)?.let {
+            bitmap = Result.success(it)
+            return@LaunchedEffect
+        }
+        bitmap = null
+        bitmap = io {
+            val suffix = if (preview && file.hasPreview) "/preview" else ""
+            val loaded = try {
+                fetchImage(chat, file, suffix, preview)
+            } catch (e: HttpError) {
+                if (e.status != 404 || suffix.isEmpty()) throw e
+                fetchImage(chat, file, "", preview)
+            }
+            chat.images.put(key, loaded)
+            loaded
+        }.onFailure { chat.reportMediaError(it) }
+    }
+    Box(modifier, contentAlignment = Alignment.Center) {
+        val image = bitmap?.getOrNull()
+        when {
+            image != null -> Image(image.asImageBitmap(), file.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            bitmap == null -> CircularProgressIndicator()
+            preview -> Text("Preview unavailable", style = MaterialTheme.typography.bodySmall)
+            else -> TextButton(onClick = { attempt++ }) { Text("Couldn’t load image. Retry", color = Color.White) }
+        }
+    }
+}
+
+private fun fetchImage(chat: ChatController, file: FileInfo, suffix: String, preview: Boolean): Bitmap {
+    val request = Request.Builder().url(chat.api.fileUrl(chat.session, file, suffix)).build()
+    val data = chat.api.mediaCalls(chat.session).newCall(request).execute().use { response ->
+        if (!response.isSuccessful) throw HttpError(response.code)
+        val source = response.body?.source() ?: throw IOException()
+        val limit = 32L * 1024 * 1024
+        val buffer = Buffer()
+        while (buffer.size <= limit) {
+            if (source.read(buffer, minOf(65_536L, limit + 1 - buffer.size)) == -1L) break
+        }
+        if (buffer.size > limit) throw FileTooLarge()
+        buffer.readByteArray()
+    }
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
+    val max = if (preview) 640 else 2_560
+    var sample = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > max) sample *= 2
+    val options = BitmapFactory.Options().apply { inSampleSize = sample }
+    return BitmapFactory.decodeByteArray(data, 0, data.size, options) ?: throw IOException()
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+@Composable
+private fun VideoPlayer(chat: ChatController, file: FileInfo) {
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    var failed by remember(file.id) { mutableStateOf(false) }
+    val player = remember(file.id) {
+        val factory = OkHttpDataSource.Factory(chat.api.mediaCalls(chat.session))
+        val media = MediaItem.fromUri(chat.api.fileUrl(chat.session, file))
+        ExoPlayer.Builder(context).build().apply {
+            setMediaSource(ProgressiveMediaSource.Factory(factory).createMediaSource(media))
+            prepare()
+        }
+    }
+    DisposableEffect(player, owner) {
+        val listener = object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                failed = true
+                val response = error.cause as? HttpDataSource.InvalidResponseCodeException
+                if (response?.responseCode == 401) chat.reportMediaError(HttpError(401))
+            }
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) player.pause()
+        }
+        player.addListener(listener)
+        owner.lifecycle.addObserver(observer)
+        onDispose {
+            owner.lifecycle.removeObserver(observer)
+            player.removeListener(listener)
+            player.release()
+        }
+    }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        AndroidView(
+            factory = { PlayerView(it).apply { this.player = player; controllerShowTimeoutMs = 0 } },
+            modifier = Modifier.fillMaxSize(),
+            onRelease = { it.player = null },
+        )
+        if (failed) TextButton(onClick = {
+            failed = false
+            player.prepare()
+            player.play()
+        }) { Text("Couldn’t play video. Retry", color = Color.White) }
+    }
+}
