@@ -11,6 +11,11 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Tab
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -70,8 +75,15 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
     var menuOpen by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var teamOpen by remember { mutableStateOf(false) }
+    // Channels and direct messages in tabs of their own. Without a team there are only direct messages.
+    val tabbed = state.team != null
+    var tab by rememberSaveable { mutableIntStateOf(CHANNELS) }
+    val shown = remember(state.channels, tabbed, tab) {
+        if (tabbed) state.channels.filter { it.isDirect == (tab == DIRECT) } else state.channels
+    }
+    val lists = listOf(rememberLazyListState(), rememberLazyListState())
     Scaffold(
-        topBar = {
+        topBar = { Column {
             TopAppBar(
                 title = {
                     Box {
@@ -134,7 +146,8 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                     }
                 },
             )
-        },
+            if (tabbed) ConversationTabs(state.channels, tab) { tab = it }
+        } },
         floatingActionButton = {
             if (chat != null && chat.share == null) FloatingActionButton(
                 onClick = chat::startSearch,
@@ -148,7 +161,8 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
             onRefresh = model::refresh,
             modifier = Modifier.fillMaxSize().padding(padding),
         ) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 88.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), lists[if (tabbed) tab else CHANNELS],
+                contentPadding = PaddingValues(bottom = 88.dp)) {
                 chat?.share?.let { share -> item(key = "share") { ShareBanner(share, chat) } }
                 if (chat != null && state.team != null && chat.share == null) item(key = "search") {
                     Surface(
@@ -170,7 +184,15 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                 state.error?.let {
                     item { ErrorMessage(it, Modifier.padding(16.dp), model::refresh) }
                 }
-                if (!state.busy && state.error == null && state.channels.isEmpty()) {
+                if (!state.busy && state.error == null && tabbed && tab == DIRECT && shown.isEmpty()) {
+                    item {
+                        EmptyState(
+                            AppIcons.NewMessage,
+                            "No direct messages yet",
+                            action = if (chat != null && chat.share == null) "New message" to chat::startSearch else null,
+                        )
+                    }
+                } else if (!state.busy && state.error == null && shown.isEmpty()) {
                     item {
                         EmptyState(
                             AppIcons.Channel,
@@ -181,7 +203,7 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                     }
                 }
                 // One list, latest first, like a chat app's.
-                items(state.channels, key = { it.id }) { channel ->
+                items(shown, key = { it.id }) { channel ->
                     // Favourites and muting belong to a team's sidebar, which the list without a team doesn't have.
                     DirectoryRow(channel, chat, Modifier.animateItem(),
                         organize = chat != null && chat.share == null && state.team != null,
@@ -196,6 +218,34 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
 
     chat?.directorySearch?.let { DirectSearchDialog(it, chat) }
     chat?.channelBrowse?.let { ChannelBrowseDialog(it, chat) }
+}
+
+private const val CHANNELS = 0
+private const val DIRECT = 1
+
+/** Tabs for channels and direct messages, each with how many of its conversations are unread. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ConversationTabs(channels: List<Channel>, selected: Int, select: (Int) -> Unit) {
+    val unread = remember(channels) {
+        channels.filter { it.unread || it.mentions > 0 }.partition { !it.isDirect }.let { (a, b) -> listOf(a.size, b.size) }
+    }
+    PrimaryTabRow(selectedTabIndex = selected, containerColor = MaterialTheme.colorScheme.surface) {
+        for ((index, label) in listOf("Channels", "Direct messages").withIndex()) {
+            Tab(
+                selected = selected == index,
+                onClick = { select(index) },
+                text = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, maxLines = 1)
+                        if (unread[index] > 0) Badge(containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary) { Text(unread[index].toString()) }
+                    }
+                },
+                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
 }
 
 @Composable
