@@ -519,6 +519,12 @@ private fun Composer(chat: ChatController, target: ChatTarget) {
     val query = if (draft.sending || !value.selection.collapsed) null else findMention(value.text, value.selection.start)
     LaunchedEffect(target.key, query) { chat.suggestMentions(target, query) }
     val mentions = chat.mentions?.takeIf { it.key == target.key && it.query == query && it.options.isNotEmpty() }
+    val emojiQuery = if (draft.sending || !value.selection.collapsed || query != null) null
+    else findEmoji(value.text, value.selection.start)
+    val emojis = LocalEmojis.current
+    val emojiOptions = remember(emojiQuery?.prefix, emojis, chat.recentEmoji) {
+        emojiQuery?.let { emojiSuggestions(it.prefix, chat.recentEmoji, emojis) }.orEmpty()
+    }
     Surface(tonalElevation = 2.dp) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
             draft.files.forEach { file ->
@@ -550,6 +556,11 @@ private fun Composer(chat: ChatController, target: ChatTarget) {
                     chat.edit(target, edit.text)
                 }
             }
+            if (emojiQuery != null && emojiOptions.isNotEmpty()) EmojiList(emojiOptions) { name ->
+                val edit = completeEmoji(value.text, emojiQuery, name)
+                field = TextFieldValue(edit.text, TextRange(edit.cursor))
+                chat.edit(target, edit.text)
+            }
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (chat.attachmentsAllowed) TextButton(
                     onClick = { picker.launch(arrayOf("*/*")) },
@@ -579,6 +590,25 @@ private fun sameDay(first: Long, second: Long): Boolean {
     val a = Calendar.getInstance().apply { timeInMillis = first }
     val b = Calendar.getInstance().apply { timeInMillis = second }
     return a.get(Calendar.YEAR) == b.get(Calendar.YEAR) && a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
+}
+
+@Composable
+private fun EmojiList(names: List<String>, pick: (String) -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+        shape = MaterialTheme.shapes.medium,
+        tonalElevation = 4.dp,
+    ) {
+        LazyColumn(Modifier.heightIn(max = 220.dp)) {
+            items(names, key = { it }) { name ->
+                ListItem(
+                    modifier = Modifier.clickable { pick(name) },
+                    leadingContent = { EmojiGlyph(name, 24.dp) },
+                    headlineContent = { Text(":$name:", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
+            }
+        }
+    }
 }
 
 @Composable

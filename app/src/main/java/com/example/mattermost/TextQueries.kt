@@ -31,6 +31,33 @@ internal fun completeMention(text: String, query: MentionQuery, handle: String):
     return TextEdit(text.substring(0, query.start) + inserted + rest, query.start + inserted.length)
 }
 
+/** The `:name` being typed: [start] is the index of `:`, [end] the end of the name under the cursor. */
+internal data class EmojiQuery(val start: Int, val end: Int, val prefix: String)
+
+private fun Char.isEmojiChar() = this in 'a'..'z' || this in 'A'..'Z' || this in '0'..'9' || this in "_+-"
+
+/** Returns the emoji name typed directly before [cursor], once it has two characters, like Mattermost. */
+internal fun findEmoji(text: String, cursor: Int): EmojiQuery? {
+    if (cursor !in 0..text.length) return null
+    var at = cursor
+    while (at > 0 && text[at - 1].isEmojiChar()) at--
+    if (at == 0 || text[at - 1] != ':' || cursor - at < 2 || cursor - at > 64) return null
+    val start = at - 1
+    // A colon inside a word (a time, a URL) doesn't start an emoji.
+    if (start > 0 && !text[start - 1].isWhitespace() && text[start - 1] !in "([{\"'") return null
+    var end = cursor
+    while (end < text.length && text[end].isEmojiChar()) end++
+    if (end < text.length && text[end] == ':') end++
+    return EmojiQuery(start, end, text.substring(at, cursor).lowercase(Locale.ROOT))
+}
+
+/** Replaces [query] in [text] with `:name: ` and returns the new text with the cursor after it. */
+internal fun completeEmoji(text: String, query: EmojiQuery, name: String): TextEdit {
+    val inserted = ":$name: "
+    val rest = text.substring(query.end).let { if (it.startsWith(" ")) it.substring(1) else it }
+    return TextEdit(text.substring(0, query.start) + inserted + rest, query.start + inserted.length)
+}
+
 private val searchModifiers = listOf("from:", "in:", "on:", "before:", "after:", "-")
 
 /** The words of a Mattermost search query that match message text, without modifiers like `from:`. */

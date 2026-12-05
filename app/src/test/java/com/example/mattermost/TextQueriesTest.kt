@@ -56,6 +56,17 @@ class TextQueriesTest {
     }
 
     @Test
+    fun findsEmojiBeingTyped() {
+        assertEquals(EmojiQuery(4, 8, "smi"), findEmoji("hey :smi", 8))
+        assertEquals(EmojiQuery(0, 8, "th"), findEmoji(":thumbs: x", 3))
+        assertNull(findEmoji("hey :s", 6))
+        assertNull(findEmoji("at 10:30", 8))
+        assertNull(findEmoji("https://x", 9))
+        val edit = completeEmoji("hey :smi", EmojiQuery(4, 8, "smi"), "smile")
+        assertEquals(TextEdit("hey :smile: ", 12), edit)
+    }
+
+    @Test
     fun recognisesPermalinksToTheServer() {
         val id = "5oausotmgiyfibhq1jsi6pzogo"
         val post = ServerLink.Post(id)

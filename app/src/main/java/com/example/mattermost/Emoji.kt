@@ -109,6 +109,15 @@ internal fun EmojiGlyph(name: String, size: Dp = 22.dp) {
     }
 }
 
+/** Up to [limit] emoji names for the composer: recent ones and names starting with [prefix] first. */
+internal fun emojiSuggestions(prefix: String, recent: List<String>, emojis: Emojis, limit: Int = 8): List<String> {
+    val table = emojis.table ?: return emptyList()
+    val names = table.pickable.flatMap { it.names } + emojis.custom.keys
+    val matches = names.filter { prefix in it }.distinct()
+    return matches.sortedWith(compareBy<String>({ !it.startsWith(prefix) }, { it !in recent }, { recent.indexOf(it) }, { it.length }))
+        .take(limit)
+}
+
 private sealed interface PickerItem {
     data class Header(val label: String) : PickerItem
     data class Choice(val name: String, val section: String) : PickerItem
