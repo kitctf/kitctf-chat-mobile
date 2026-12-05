@@ -36,12 +36,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 
-private val light = lightColorScheme(primary = Color(0xFF4355A9), primaryContainer = Color(0xFFDEE1FF))
-private val dark = darkColorScheme(primary = Color(0xFFBAC3FF), primaryContainer = Color(0xFF32448D))
-
 @Composable
 internal fun MattermostApp(model: AppViewModel) {
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) dark else light) {
+    KitctfTheme {
         when (val screen = model.screen) {
             is Screen.Connecting -> ConnectScreen(screen, model::editAddress, model::connect)
             is Screen.SignIn -> SignInScreen(screen, model::signIn, model::changeServer)
@@ -109,20 +106,6 @@ private fun WelcomeLayout(content: @Composable ColumnScope.() -> Unit) {
                 horizontalAlignment = Alignment.Start,
                 content = content,
             )
-        }
-    }
-}
-
-@Composable
-internal fun ErrorMessage(message: String, modifier: Modifier = Modifier, retry: (() -> Unit)? = null) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.errorContainer,
-    ) {
-        Column(Modifier.padding(12.dp)) {
-            Text(message)
-            if (retry != null) TextButton(onClick = retry) { Text("Retry") }
         }
     }
 }

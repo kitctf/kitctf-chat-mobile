@@ -1,0 +1,144 @@
+package com.example.mattermost
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Badge
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/** Icons that aren't in Material's core set; see `res/drawable/ic_*.xml`. */
+internal object AppIcons {
+    val Attach: Painter @Composable get() = painterResource(R.drawable.ic_attach_file)
+    val Thread: Painter @Composable get() = painterResource(R.drawable.ic_forum)
+    val Copy: Painter @Composable get() = painterResource(R.drawable.ic_content_copy)
+    val Link: Painter @Composable get() = painterResource(R.drawable.ic_link)
+    val Pin: Painter @Composable get() = painterResource(R.drawable.ic_push_pin)
+    val MarkUnread: Painter @Composable get() = painterResource(R.drawable.ic_mark_chat_unread)
+    val AddReaction: Painter @Composable get() = painterResource(R.drawable.ic_add_reaction)
+    val Mention: Painter @Composable get() = painterResource(R.drawable.ic_alternate_email)
+    val Channel: Painter @Composable get() = painterResource(R.drawable.ic_tag)
+    val Download: Painter @Composable get() = painterResource(R.drawable.ic_download)
+    val Logout: Painter @Composable get() = painterResource(R.drawable.ic_logout)
+    val Group: Painter @Composable get() = painterResource(R.drawable.ic_group)
+    val NewMessage: Painter @Composable get() = painterResource(R.drawable.ic_edit_square)
+    val ArrowDown: Painter @Composable get() = painterResource(R.drawable.ic_arrow_downward)
+    val SelectText: Painter @Composable get() = painterResource(R.drawable.ic_select_all)
+    val File: Painter @Composable get() = painterResource(R.drawable.ic_draft)
+    val Emoji: Painter @Composable get() = painterResource(R.drawable.ic_mood)
+}
+
+@Composable
+internal fun BackButton(onClick: () -> Unit, tint: Color = Color.Unspecified) {
+    IconButton(onClick = onClick) {
+        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back",
+            tint = if (tint == Color.Unspecified) MaterialTheme.colorScheme.onSurface else tint)
+    }
+}
+
+private val lightAvatars = listOf(0xFFF4C7C3, 0xFFF9D9B4, 0xFFF3E5AB, 0xFFC8E6C9, 0xFFB2DFDB, 0xFFBBDEFB, 0xFFD1C4E9, 0xFFF8BBD0)
+private val darkAvatars = listOf(0xFF7A2E2A, 0xFF7A4E1E, 0xFF6B5A12, 0xFF2E5E33, 0xFF1F5C57, 0xFF23507A, 0xFF4B3B78, 0xFF7A2A4B)
+
+/** A person's picture: their initial on a colour that stays the same for them. */
+@Composable
+internal fun Avatar(name: String, key: String, size: Dp = 36.dp, modifier: Modifier = Modifier) {
+    val dark = isSystemInDarkTheme()
+    val tones = if (dark) darkAvatars else lightAvatars
+    val color = Color(tones[Math.floorMod(key.hashCode(), tones.size)])
+    Box(
+        modifier.size(size).background(color, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            name.trim().firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "?",
+            color = if (dark) Color(0xFFF2EDED) else Color(0xFF2B2A2A),
+            fontSize = (size.value * 0.42f).sp,
+            style = MaterialTheme.typography.labelLarge,
+        )
+    }
+}
+
+/** A channel's unread state: the number of mentions, a dot for other unread messages, or nothing. */
+@Composable
+internal fun UnreadBadge(mentions: Int, unread: Boolean, muted: Boolean = false) {
+    when {
+        mentions > 0 -> Badge(containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary) { Text(mentions.toString()) }
+        unread -> Box(Modifier.size(8.dp).background(
+            if (muted) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary, CircleShape))
+    }
+}
+
+@Composable
+internal fun EmptyState(
+    icon: Painter,
+    title: String,
+    body: String? = null,
+    modifier: Modifier = Modifier,
+    action: Pair<String, () -> Unit>? = null,
+) {
+    Column(
+        modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 48.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(icon, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+        if (body != null) Text(body, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.bodyMedium)
+        if (action != null) FilledTonalButton(onClick = action.second, modifier = Modifier.padding(top = 8.dp)) {
+            Text(action.first)
+        }
+    }
+}
+
+@Composable
+internal fun SectionHeader(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 6.dp),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.labelLarge,
+    )
+}
+
+@Composable
+internal fun ErrorMessage(message: String, modifier: Modifier = Modifier, retry: (() -> Unit)? = null) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.errorContainer,
+    ) {
+        Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Warning, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onErrorContainer)
+            Text(message, Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.bodyMedium)
+            if (retry != null) TextButton(onClick = retry) { Text("Retry") }
+        }
+    }
+}

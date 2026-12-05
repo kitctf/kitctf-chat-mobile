@@ -10,6 +10,7 @@ A native Android client for KITCTF Mattermost, written in Kotlin with Jetpack Co
 - Unread channels and followed threads open at the first new message. Messages update live while the app is in the foreground, and the open conversation comes back after Android stops the app.
 
 The launcher artwork comes from the [KITCTF Chat Android icon patch](https://github.com/kitctf/kitctf-chat-mobile/blob/824aa490b3e1cda70dee09321e19093a8a66883b/0002-Change-icon.patch).
+The icons in `app/src/main/res/drawable/ic_*.xml` are [Material Symbols](https://github.com/google/material-design-icons) by Google, under the Apache License 2.0.
 
 ## Build
 

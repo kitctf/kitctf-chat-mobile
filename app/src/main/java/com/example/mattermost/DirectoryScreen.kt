@@ -216,11 +216,9 @@ private fun DirectoryItem(channel: Channel, strong: Boolean, modifier: Modifier)
             )
         },
         supportingContent = if (channel.isPrivate) ({ Text("Private channel") }) else null,
-        trailingContent = when {
-            channel.mentions > 0 -> ({ Badge { Text(channel.mentions.toString()) } })
-            channel.unread -> ({ Badge() })
-            else -> null
-        },
+        trailingContent = if (channel.mentions > 0 || channel.unread) ({
+            UnreadBadge(channel.mentions, channel.unread, channel.muted)
+        }) else null,
         leadingContent = {
             val marker = when {
                 channel.isPrivate -> "◆"

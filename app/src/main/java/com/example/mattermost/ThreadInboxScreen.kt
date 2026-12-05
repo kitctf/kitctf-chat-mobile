@@ -71,7 +71,8 @@ internal fun ThreadInboxScreen(chat: ChatController, channels: List<Channel>) {
                             Text("${thread.root.author} · $elapsed")
                         },
                         trailingContent = if (unread) ({
-                            Badge { Text(if (thread.unreadMentions > 0) "@${thread.unreadMentions}" else "${thread.unreadReplies}") }
+                            Badge(containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary) { Text(if (thread.unreadMentions > 0) "@${thread.unreadMentions}" else "${thread.unreadReplies}") }
                         }) else null,
                     )
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp))

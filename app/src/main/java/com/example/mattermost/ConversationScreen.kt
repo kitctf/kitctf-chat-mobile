@@ -330,7 +330,8 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
                         Surface(
                             modifier = Modifier.align(Alignment.BottomCenter).padding(10.dp),
                             shape = MaterialTheme.shapes.extraLarge,
-                            tonalElevation = 6.dp,
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            shadowElevation = 2.dp,
                         ) {
                             TextButton(onClick = { chat.jumpToLatest(target) }) { Text("Jump to latest ↓") }
                         }
@@ -339,7 +340,8 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
                         Surface(
                             modifier = Modifier.align(Alignment.BottomCenter).padding(10.dp),
                             shape = MaterialTheme.shapes.extraLarge,
-                            tonalElevation = 6.dp,
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            shadowElevation = 2.dp,
                         ) {
                             TextButton(onClick = {
                                 scope.launch { list.animateScrollToItem(0) }
@@ -553,7 +555,7 @@ private fun Composer(chat: ChatController, target: ChatTarget) {
     val emojiOptions = remember(emojiQuery?.prefix, emojis, chat.recentEmoji) {
         emojiQuery?.let { emojiSuggestions(it.prefix, chat.recentEmoji, emojis) }.orEmpty()
     }
-    Surface(tonalElevation = 2.dp) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
             draft.files.forEach { file ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -625,7 +627,7 @@ private fun EmojiList(names: List<String>, pick: (String) -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
         shape = MaterialTheme.shapes.medium,
-        tonalElevation = 4.dp,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
         LazyColumn(Modifier.heightIn(max = 220.dp)) {
             items(names, key = { it }) { name ->
@@ -644,7 +646,7 @@ private fun MentionList(options: List<MentionOption>, pick: (MentionOption) -> U
     Surface(
         modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
         shape = MaterialTheme.shapes.medium,
-        tonalElevation = 4.dp,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
         LazyColumn(Modifier.heightIn(max = 220.dp)) {
             items(options, key = { it.handle }) { option ->
