@@ -227,16 +227,22 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
                         }
                         itemsIndexed(posts, key = { _, post -> post.id }) { index, post ->
                             val older = posts.getOrNull(index + 1)
-                            val newDay = older == null || !sameDay(older.created, post.created)
-                            if (newDay) DayDivider(post.created)
-                            MessageRow(
-                                post = post,
-                                chat = chat,
-                                showAuthor = newDay || older.authorId != post.authorId || older.system ||
-                                    post.created - older.created > 5 * 60_000,
-                                openThread = if (!isThread && !post.system) ({ chat.openThread(target, post) }) else null,
-                                highlighted = post.id == timeline.focus,
-                            )
+                            // The first loaded reply follows the root, unless older replies are still unloaded.
+                            val previousTime = older?.created ?: root?.created?.takeIf { timeline.older == null }
+                            val newDay = previousTime == null || !sameDay(previousTime, post.created)
+                            // One child per item: a reversed LazyColumn would also reverse the item's own children.
+                            Column {
+                                if (newDay) DayDivider(post.created)
+                                MessageRow(
+                                    post = post,
+                                    chat = chat,
+                                    showAuthor = older == null || newDay || older.authorId != post.authorId ||
+                                        older.author != post.author || older.system ||
+                                        post.created - older.created > 5 * 60_000,
+                                    openThread = if (!isThread && !post.system) ({ chat.openThread(target, post) }) else null,
+                                    highlighted = post.id == timeline.focus,
+                                )
+                            }
                         }
                         if (root != null) item(key = "root-${root.id}") {
                             Column {
