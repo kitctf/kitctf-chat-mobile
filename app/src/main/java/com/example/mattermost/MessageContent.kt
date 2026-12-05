@@ -1,6 +1,13 @@
 package com.example.mattermost
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -456,37 +463,72 @@ private fun ActionMenu(action: CardAction, enabled: Boolean, pick: (String) -> U
     }
 }
 
+/** How far reaction pills reach up into the bubble they hang off. */
+internal val ReactionOverlap = 9.dp
+
+/**
+ * A message's reactions as small pills, which hang off the bottom edge of its bubble like in Threema. Each has a ring
+ * in the chat's background colour, so it looks cut out of the bubble. Tapping one toggles the user's own reaction.
+ */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-internal fun MessageReactions(post: Post, chat: ChatController, onAdd: () -> Unit) {
+internal fun MessageReactions(post: Post, chat: ChatController, bubble: Color, onAdd: () -> Unit) {
     val groups = post.reactions.groupBy { it.emoji }
-    // Filled like the bubbles, which they hang off.
-    val colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
-        containerColor = MaterialTheme.colorScheme.bubble,
-        selectedContainerColor = MaterialTheme.colorScheme.ownBubble,
-        selectedLabelColor = MaterialTheme.colorScheme.onSurface,
-    )
-    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    androidx.compose.foundation.layout.FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
         for ((name, reactions) in groups) {
-            FilterChip(
-                selected = chat.reacted(reactions),
+            val mine = chat.reacted(reactions)
+            val people = if (reactions.size == 1) "1 person" else "${reactions.size} people"
+            ReactionPill(
+                color = if (mine) MaterialTheme.colorScheme.primaryContainer else bubble,
+                description = ":$name:, $people",
+                selected = mine,
+                onClickLabel = if (mine) "Remove reaction" else "React with :$name:",
                 onClick = { chat.react(post, name) },
-                colors = colors,
-                border = selectedChipBorder(chat.reacted(reactions)),
-                label = {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        EmojiGlyph(name, 18.dp)
-                        Text(reactions.size.toString())
-                    }
-                },
-            )
+            ) {
+                EmojiGlyph(name, 16.dp)
+                if (reactions.size > 1) Text(
+                    reactions.size.toString(),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (mine) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                )
+            }
         }
-        FilterChip(
-            selected = false,
-            onClick = onAdd,
-            colors = colors,
-            border = selectedChipBorder(false),
-            label = { Icon(AppIcons.AddReaction, "Add reaction", Modifier.size(18.dp)) },
-        )
+        ReactionPill(color = bubble, description = "Add reaction", selected = null, onClickLabel = null, onClick = onAdd) {
+            Icon(AppIcons.AddReaction, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
+}
+
+@Composable
+private fun ReactionPill(
+    color: Color,
+    description: String,
+    selected: Boolean?,
+    onClickLabel: String?,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val shape = androidx.compose.foundation.shape.CircleShape
+    Row(
+        Modifier
+            .border(2.dp, MaterialTheme.colorScheme.chatBackground, shape)
+            .padding(2.dp)
+            .clip(shape)
+            .background(color)
+            // The user's own reactions get an outline, since the fill alone looks much like their own bubbles.
+            .then(if (selected == true) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, shape) else Modifier)
+            .clickable(onClickLabel = onClickLabel, onClick = onClick)
+            .clearAndSetSemantics {
+                contentDescription = description
+                role = androidx.compose.ui.semantics.Role.Button
+                if (selected != null) this.selected = selected
+            }
+            .height(22.dp)
+            .padding(horizontal = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) { content() }
 }

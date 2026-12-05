@@ -645,46 +645,53 @@ private fun MessageRow(
             val tight = 4.dp
             val top = if (firstInRun) round else tight
             val bottom = if (lastInRun) round else tight
-            Surface(
-                shape = if (mine) RoundedCornerShape(round, top, bottom, round)
-                else RoundedCornerShape(top, round, round, bottom),
-                color = if (mine) MaterialTheme.colorScheme.ownBubble else MaterialTheme.colorScheme.bubble,
-            ) {
-                Column(
-                    Modifier.padding(start = 9.dp, end = 9.dp, top = 4.dp, bottom = 3.dp),
-                    verticalArrangement = Arrangement.spacedBy(1.dp),
+            val bubbleColor = if (mine) MaterialTheme.colorScheme.ownBubble else MaterialTheme.colorScheme.bubble
+            val reactions = !post.ephemeral && post.reactions.isNotEmpty()
+            HangingBelow(alignEnd = mine, hanging = if (!reactions) null else {
+                { MessageReactions(post, chat, bubbleColor, onAddReaction) }
+            }) {
+                Surface(
+                    shape = if (mine) RoundedCornerShape(round, top, bottom, round)
+                    else RoundedCornerShape(top, round, round, bottom),
+                    color = bubbleColor,
                 ) {
-                    if (showAuthor && !mine && !oneToOne) Text(
-                        post.author,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = personColor(post.authorId),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    // The time can only share the last line of the text if nothing comes after it.
-                    val endsInText = post.preview == null && post.cards.isEmpty() && post.files.isEmpty()
-                    val lastLine = remember(post.message, endsInText) { LastLine().takeIf { endsInText } }
-                    BesideOrBelow(footer = { MessageFooter(post) }, lastLine) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            if (post.message.isNotEmpty()) {
-                                val showImage = remember(post.images) {
-                                    @Composable { url: String, alt: String ->
-                                        val image = (post.images[url] ?: WebImage(url)).copy(name = alt)
-                                        WebImageTile(chat, image) { chat.openImage(image) }
+                    Column(
+                        // Room for the reactions that reach into the bubble.
+                        Modifier.padding(start = 9.dp, end = 9.dp, top = 4.dp, bottom = if (reactions) 3.dp + ReactionOverlap else 3.dp),
+                        verticalArrangement = Arrangement.spacedBy(1.dp),
+                    ) {
+                        if (showAuthor && !mine && !oneToOne) Text(
+                            post.author,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = personColor(post.authorId),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        // The time can only share the last line of the text if nothing comes after it.
+                        val endsInText = post.preview == null && post.cards.isEmpty() && post.files.isEmpty()
+                        val lastLine = remember(post.message, endsInText) { LastLine().takeIf { endsInText } }
+                        BesideOrBelow(footer = { MessageFooter(post) }, lastLine) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (post.message.isNotEmpty()) {
+                                    val showImage = remember(post.images) {
+                                        @Composable { url: String, alt: String ->
+                                            val image = (post.images[url] ?: WebImage(url)).copy(name = alt)
+                                            WebImageTile(chat, image) { chat.openImage(image) }
+                                        }
+                                    }
+                                    CompositionLocalProvider(LocalMessageImage provides showImage) {
+                                        MarkdownMessage(post.message, selectable = false, lastLine = lastLine)
                                     }
                                 }
-                                CompositionLocalProvider(LocalMessageImage provides showImage) {
-                                    MarkdownMessage(post.message, selectable = false, lastLine = lastLine)
+                                post.preview?.let { LinkPreviewCard(chat, it, chat::openImage) }
+                                post.cards.forEach { card ->
+                                    WebhookCard(card, busy = chat.actionRunning == post.id) { action, option ->
+                                        chat.runAction(post, action, option)
+                                    }
                                 }
-                            }
-                            post.preview?.let { LinkPreviewCard(chat, it, chat::openImage) }
-                            post.cards.forEach { card ->
-                                WebhookCard(card, busy = chat.actionRunning == post.id) { action, option ->
-                                    chat.runAction(post, action, option)
+                                post.files.forEach { file ->
+                                    key(file.id) { AttachmentTile(chat, file) { chat.openMedia(post.files, file) } }
                                 }
-                            }
-                            post.files.forEach { file ->
-                                key(file.id) { AttachmentTile(chat, file) { chat.openMedia(post.files, file) } }
                             }
                         }
                     }
@@ -694,10 +701,29 @@ private fun MessageRow(
                 Text("Only visible to you", style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 TextButton(onClick = { chat.dismiss(target, post) }) { Text("Dismiss") }
-            } else {
-                if (post.reactions.isNotEmpty()) MessageReactions(post, chat, onAddReaction)
-                if (openThread != null && post.replies > 0) ThreadLink(post.replies, openThread)
-            }
+            } else if (openThread != null && post.replies > 0) ThreadLink(post.replies, openThread)
+        }
+    }
+}
+
+/**
+ * Hangs [hanging] off the bottom edge of [bubble], reaching [ReactionOverlap] into it, a little in from its start (its
+ * end if [alignEnd]). It may stick out past a narrow bubble.
+ */
+@Composable
+private fun HangingBelow(alignEnd: Boolean, hanging: (@Composable () -> Unit)?, bubble: @Composable () -> Unit) {
+    if (hanging == null) return bubble()
+    val inset = with(LocalDensity.current) { 8.dp.roundToPx() }
+    val overlap = with(LocalDensity.current) { ReactionOverlap.roundToPx() }
+    Layout(contents = listOf(bubble, hanging)) { (bubbleMeasurables, hangingMeasurables), constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val top = bubbleMeasurables.first().measure(loose)
+        val below = hangingMeasurables.first().measure(loose.copy(maxWidth = (loose.maxWidth - inset).coerceAtLeast(0)))
+        val width = maxOf(top.width, inset + below.width).coerceIn(constraints.minWidth, constraints.maxWidth)
+        val height = maxOf(top.height, top.height - overlap + below.height)
+        layout(width, height) {
+            top.place(if (alignEnd) width - top.width else 0, 0)
+            below.place(if (alignEnd) width - inset - below.width else inset, top.height - overlap)
         }
     }
 }
