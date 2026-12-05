@@ -1,6 +1,7 @@
 package com.example.mattermost
 
 import android.text.format.DateUtils
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -41,6 +42,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -86,6 +89,29 @@ internal fun SignedInScreen(workspace: Screen.Channels, model: AppViewModel) {
         messageSearch != null) {
         chat.back()
     }
+    val context = LocalContext.current
+    LaunchedEffect(chat.notice) {
+        chat.notice?.let {
+            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+            chat.clearNotice()
+        }
+    }
+    val openLink = remember(chat) { chat::openLink }
+    CompositionLocalProvider(LocalLinkHandler provides openLink) {
+        SignedInContent(chat, workspace, model, stateHolder)
+    }
+}
+
+@Composable
+private fun SignedInContent(
+    chat: ChatController,
+    workspace: Screen.Channels,
+    model: AppViewModel,
+    stateHolder: SaveableStateHolder,
+) {
+    val target = chat.target
+    val media = chat.media
+    val messageSearch = chat.messageSearch
     when {
         media != null -> MediaViewer(chat, media)
         target != null -> stateHolder.SaveableStateProvider(target.key) {

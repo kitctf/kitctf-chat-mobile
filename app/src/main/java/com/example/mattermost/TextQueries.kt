@@ -74,3 +74,26 @@ internal fun searchSnippet(message: String, terms: List<String>, context: Int = 
     }
     return text to merged
 }
+
+private val postIdPattern = Regex("[a-z0-9]{26}")
+
+private fun java.net.URI.effectivePort(): Int =
+    if (port != -1) port else if (scheme.equals("http", ignoreCase = true)) 80 else 443
+
+/**
+ * The post id of a Mattermost permalink (`<server>/<team>/pl/<post id>`) to [server], or null for any
+ * other link.
+ */
+internal fun permalinkPostId(url: String, server: String): String? {
+    val link = runCatching { java.net.URI(url) }.getOrNull() ?: return null
+    val base = runCatching { java.net.URI(server) }.getOrNull() ?: return null
+    val scheme = link.scheme?.lowercase(Locale.ROOT)
+    if (scheme != "http" && scheme != "https") return null
+    if (!link.host.equals(base.host, ignoreCase = true) || link.effectivePort() != base.effectivePort()) return null
+    val prefix = base.rawPath.orEmpty().trimEnd('/') + "/"
+    val path = link.rawPath.orEmpty()
+    if (!path.startsWith(prefix)) return null
+    val parts = path.removePrefix(prefix).trimEnd('/').split('/')
+    if (parts.size != 3 || parts[0].isEmpty() || parts[1] != "pl") return null
+    return parts[2].takeIf { postIdPattern.matches(it) }
+}

@@ -24,13 +24,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.LinkInteractionListener
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
@@ -67,6 +71,16 @@ private val emoji = mapOf(
 )
 private val shortcode = Regex(":([a-z0-9_+-]+):")
 private val bareLink = Regex("""https?://[^\s<>]+""")
+
+/** Opens a link inside the app and returns true, or returns false to open it in the browser. */
+internal val LocalLinkHandler = staticCompositionLocalOf<(String) -> Boolean> { { false } }
+
+/** Sends links to [LocalLinkHandler] first and to the browser otherwise. */
+private class Links(val inApp: (String) -> Boolean, val browser: UriHandler) {
+    fun open(url: String) {
+        if (!inApp(url)) runCatching { browser.openUri(url) }
+    }
+}
 
 @Composable
 internal fun MarkdownMessage(message: String) {
@@ -141,10 +155,13 @@ private fun CodeBlock(code: String, language: String) {
 @Composable
 private fun inlineText(node: Node): AnnotatedString {
     val color = MaterialTheme.colorScheme.primary
-    return remember(node, color) { buildAnnotatedString { appendInline(node, color) } }
+    val links = Links(LocalLinkHandler.current, LocalUriHandler.current)
+    return remember(node, color, links.inApp, links.browser) {
+        buildAnnotatedString { appendInline(node, color, links) }
+    }
 }
 
-private fun AnnotatedString.Builder.appendInline(node: Node, color: Color, scanUrls: Boolean = true) {
+private fun AnnotatedString.Builder.appendInline(node: Node, color: Color, links: Links, scanUrls: Boolean = true) {
     for (child in node.children()) {
         when (child) {
             is TextNode -> {
@@ -157,30 +174,32 @@ private fun AnnotatedString.Builder.appendInline(node: Node, color: Color, scanU
                 append(text)
                 for (match in bareLink.findAll(text)) {
                     val url = match.value.trimEnd('.', ',', ')', ']', '!', '?')
-                    addWebLink(url, start + match.range.first, start + match.range.first + url.length, color)
+                    addWebLink(url, start + match.range.first, start + match.range.first + url.length, color, links)
                 }
             }
             is Code -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { append(child.literal) }
-            is Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { appendInline(child, color, scanUrls) }
-            is StrongEmphasis -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { appendInline(child, color, scanUrls) }
+            is Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { appendInline(child, color, links, scanUrls) }
+            is StrongEmphasis -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                appendInline(child, color, links, scanUrls)
+            }
             is Link -> {
                 val start = length
-                appendInline(child, color, scanUrls = false)
-                addWebLink(child.destination, start, length, color)
+                appendInline(child, color, links, scanUrls = false)
+                addWebLink(child.destination, start, length, color, links)
             }
             is SoftLineBreak, is HardLineBreak -> append('\n')
             is HtmlInline -> append(child.literal)
-            else -> appendInline(child, color, scanUrls)
+            else -> appendInline(child, color, links, scanUrls)
         }
     }
 }
 
-private fun AnnotatedString.Builder.addWebLink(url: String, start: Int, end: Int, color: Color) {
+private fun AnnotatedString.Builder.addWebLink(url: String, start: Int, end: Int, color: Color, links: Links) {
     val uri = Uri.parse(url)
     if (start >= end || uri.scheme?.lowercase() !in setOf("https", "http") || uri.host.isNullOrBlank()) return
     addLink(LinkAnnotation.Url(url, TextLinkStyles(style = SpanStyle(
         color = color, textDecoration = TextDecoration.Underline,
-    ))), start, end)
+    )), LinkInteractionListener { links.open(url) }), start, end)
 }
 
 private fun Node.children(): Sequence<Node> = generateSequence(firstChild) { it.next }

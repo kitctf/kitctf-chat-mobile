@@ -68,6 +68,9 @@ internal class ChatController(
         private set
     var mentions: MentionSuggestions? by mutableStateOf(null)
         private set
+    /** A short message for a toast, such as why a link didn't open. */
+    var notice: String? by mutableStateOf(null)
+        private set
     private val timelines = mutableStateMapOf<String, ChatTimeline>()
     private val drafts = mutableStateMapOf<String, Draft>().apply { putAll(initialDrafts) }
     private val draftWrites = mutableMapOf<String, Job>()
@@ -84,6 +87,7 @@ internal class ChatController(
     private var searchJob: Job? = null
     private var messageSearchJob: Job? = null
     private var mentionJob: Job? = null
+    private var linkJob: Job? = null
     private val mentionCache = mutableMapOf<String, List<MentionOption>>()
     private val channelMentions = mutableMapOf<String, Boolean>()
     private val anchoring = mutableSetOf<String>()
@@ -285,7 +289,45 @@ internal class ChatController(
         }
     }
 
-    private fun openChannelAt(channel: Channel, postId: String) {
+    /**
+     * Opens a permalink to a post on this server on top of the current screen, so that Back returns to it.
+     * Returns false for links that aren't permalinks; those open in the browser.
+     */
+    fun openLink(url: String): Boolean {
+        val id = permalinkPostId(url, session.server.address.url) ?: return false
+        if (closed || linkJob?.isActive == true) return true
+        linkJob = scope.launch {
+            io {
+                val post = api.post(session, id)
+                val channel = knownChannels().firstOrNull { it.id == post.channelId }
+                    ?: api.channel(session, post.channelId, me)
+                val root = post.rootId.takeIf { it.isNotBlank() }?.let { api.post(session, it) }
+                Triple(post, channel, root)
+            }.onSuccess { (post, channel, root) ->
+                if (closed) return@onSuccess
+                if (root == null) openChannelAt(channel, post.id, stacked = true)
+                else openThreadAt(channel, root, post.id, stacked = true)
+            }.onFailure {
+                if (!handleExpired(it)) notice = if (it is HttpError && it.status in listOf(403, 404)) {
+                    "This message is no longer available."
+                } else "Couldn’t open this link. Try again."
+            }
+        }
+        return true
+    }
+
+    fun clearNotice() {
+        notice = null
+    }
+
+    /** The path after opening [target]: just [target], or on top of the current path without repeating it. */
+    private fun pathTo(target: ChatTarget, stacked: Boolean): List<ChatTarget> {
+        if (!stacked) return listOf(target)
+        val existing = path.indexOfFirst { it.key == target.key }
+        return (if (existing >= 0) path.take(existing) else path) + target
+    }
+
+    private fun openChannelAt(channel: Channel, postId: String, stacked: Boolean = false) {
         val target = ChatTarget(channel, teamId = inboxTeam)
         val previous = timelines[target.key]
         timelines[target.key] = ChatTimeline(
@@ -294,7 +336,7 @@ internal class ChatController(
             focusRequest = (previous?.focusRequest ?: 0) + 1,
             jumpToLatest = previous?.jumpToLatest ?: 0,
         )
-        path = listOf(target)
+        path = pathTo(target, stacked)
         anchoring += target.key
         scope.launch {
             io { api.around(session, channel, postId) }.onSuccess { page ->
@@ -313,14 +355,14 @@ internal class ChatController(
         }
     }
 
-    private fun openThreadAt(channel: Channel, root: Post, focus: String) {
+    private fun openThreadAt(channel: Channel, root: Post, focus: String, stacked: Boolean = false) {
         val target = ChatTarget(channel, root, inboxTeam)
         val previous = timelines[target.key]
         timelines[target.key] = (previous ?: ChatTimeline(target)).copy(
             focus = focus,
             focusRequest = (previous?.focusRequest ?: 0) + 1,
         )
-        path = listOf(target)
+        path = pathTo(target, stacked)
         refresh(target)
     }
 
@@ -803,6 +845,7 @@ internal class ChatController(
         searchJob?.cancel()
         messageSearchJob?.cancel()
         mentionJob?.cancel()
+        linkJob?.cancel()
         mentionCache.clear()
         drafts.clear()
         timelines.clear()

@@ -54,4 +54,28 @@ class TextQueriesTest {
 
         assertEquals(listOf(0..7), searchSnippet("heapheap!!", listOf("heap", "pheap")).second)
     }
+
+    @Test
+    fun recognisesPermalinksToTheServer() {
+        val id = "5oausotmgiyfibhq1jsi6pzogo"
+        assertEquals(id, permalinkPostId("https://chat.kitctf.de/kitctf/pl/$id", "https://chat.kitctf.de"))
+        assertEquals(id, permalinkPostId("https://Chat.KITCTF.de:443/kitctf/pl/$id/", "https://chat.kitctf.de"))
+        assertEquals(id, permalinkPostId("http://localhost:8065/_redirect/pl/$id", "http://localhost:8065"))
+        assertEquals(id, permalinkPostId("https://example.org/mm/kitctf/pl/$id", "https://example.org/mm"))
+    }
+
+    @Test
+    fun ignoresOtherLinks() {
+        val id = "5oausotmgiyfibhq1jsi6pzogo"
+        assertNull(permalinkPostId("https://evil.example/kitctf/pl/$id", "https://chat.kitctf.de"))
+        assertNull(permalinkPostId("https://chat.kitctf.de:8443/kitctf/pl/$id", "https://chat.kitctf.de"))
+        assertNull(permalinkPostId("http://localhost:9000/kitctf/pl/$id", "http://localhost:8065"))
+        assertNull(permalinkPostId("https://chat.kitctf.de/kitctf/channels/off-topic", "https://chat.kitctf.de"))
+        assertNull(permalinkPostId("https://chat.kitctf.de/kitctf/pl/short", "https://chat.kitctf.de"))
+        assertNull(permalinkPostId("https://chat.kitctf.de/pl/$id", "https://chat.kitctf.de"))
+        assertNull(permalinkPostId("https://chat.kitctf.de/a/b/pl/$id", "https://chat.kitctf.de"))
+        assertNull(permalinkPostId("https://example.org/kitctf/pl/$id", "https://example.org/mm"))
+        assertNull(permalinkPostId("ftp://chat.kitctf.de/kitctf/pl/$id", "https://chat.kitctf.de"))
+        assertNull(permalinkPostId("not a url", "https://chat.kitctf.de"))
+    }
 }
