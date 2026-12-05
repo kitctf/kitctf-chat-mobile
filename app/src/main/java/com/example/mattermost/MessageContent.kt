@@ -74,6 +74,12 @@ private const val CUSTOM_EMOJI = "emoji:"
 private val shortcode = Regex(":([a-z0-9_+-]+):")
 private val bareLink = Regex("""https?://[^\s<>]+""")
 
+/** The signed-in user's username, to highlight mentions of them. */
+internal val LocalUsername = staticCompositionLocalOf { "" }
+
+private val mention = Regex("""(?<![\w@.])@([a-z0-9][a-z0-9._-]*[a-z0-9]|[a-z0-9])""", RegexOption.IGNORE_CASE)
+private val everyone = setOf("channel", "all", "here")
+
 /** Opens a link inside the app and returns true, or returns false to open it in the browser. */
 internal val LocalLinkHandler = staticCompositionLocalOf<(String) -> Boolean> { { false } }
 
@@ -159,9 +165,13 @@ private fun InlineText(node: Node, style: TextStyle) {
     val color = MaterialTheme.colorScheme.primary
     val links = Links(LocalLinkHandler.current, LocalUriHandler.current)
     val emojis = LocalEmojis.current
-    val (text, custom) = remember(node, color, links.inApp, links.browser, emojis.table, emojis.custom) {
+    val username = LocalUsername.current
+    val highlight = MaterialTheme.colorScheme.tertiaryContainer
+    val (text, custom) = remember(node, color, links.inApp, links.browser, emojis.table, emojis.custom, username, highlight) {
         val custom = mutableSetOf<CustomEmoji>()
-        buildAnnotatedString { Inline(color, links, emojis, custom).append(this, node) } to custom
+        val mentionStyle = Mentions(username.lowercase(), SpanStyle(color = color, fontWeight = FontWeight.SemiBold),
+            SpanStyle(color = color, fontWeight = FontWeight.SemiBold, background = highlight))
+        buildAnnotatedString { Inline(color, links, emojis, custom, mentionStyle).append(this, node) } to custom
     }
     val inline = remember(custom) {
         custom.associate { emoji ->
@@ -173,8 +183,17 @@ private fun InlineText(node: Node, style: TextStyle) {
     Text(text, style = style, inlineContent = inline)
 }
 
+/** How to show `@mentions`: mentions of [username] or the whole channel stand out. */
+private class Mentions(val username: String, val other: SpanStyle, val own: SpanStyle)
+
 /** Builds a paragraph's text; collects the custom emojis it shows in [custom]. */
-private class Inline(val color: Color, val links: Links, val emojis: Emojis, val custom: MutableSet<CustomEmoji>) {
+private class Inline(
+    val color: Color,
+    val links: Links,
+    val emojis: Emojis,
+    val custom: MutableSet<CustomEmoji>,
+    val mentions: Mentions,
+) {
     fun append(builder: AnnotatedString.Builder, node: Node, scanUrls: Boolean = true) {
         builder.appendInline(node, scanUrls)
     }
@@ -211,6 +230,11 @@ private class Inline(val color: Color, val links: Links, val emojis: Emojis, val
                     }
                     val start = length
                     appendText(child.literal)
+                    for (match in mention.findAll(text)) {
+                        val handle = match.groupValues[1].lowercase()
+                        val own = handle == mentions.username || handle in everyone
+                        addStyle(if (own) mentions.own else mentions.other, start + match.range.first, start + match.range.last + 1)
+                    }
                     for (match in bareLink.findAll(text)) {
                         val url = match.value.trimEnd('.', ',', ')', ']', '!', '?')
                         addWebLink(url, start + match.range.first, start + match.range.first + url.length, color, links)

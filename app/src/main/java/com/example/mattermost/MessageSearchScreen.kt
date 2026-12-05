@@ -56,7 +56,10 @@ internal fun MessageSearchScreen(chat: ChatController, search: MessageSearch) {
         topBar = {
             TopAppBar(
                 navigationIcon = { TextButton(onClick = chat::back) { Text("Back") } },
-                title = { Text("Search messages", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = {
+                    val mentions = search.submitted == "@${chat.username}"
+                    Text(if (mentions) "Recent mentions" else "Search messages", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                },
             )
         },
     ) { padding ->

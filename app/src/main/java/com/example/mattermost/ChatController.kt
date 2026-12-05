@@ -346,6 +346,16 @@ internal class ChatController(
         messageSearch = messageSearch ?: MessageSearch()
     }
 
+    val username: String get() = me.username
+
+    /** Searches for messages that mention the user, like Mattermost's Recent mentions. */
+    fun openRecentMentions() {
+        if (inboxTeam == null || closed) return
+        inboxOpen = false
+        messageSearch = MessageSearch(query = "@${me.username}")
+        submitMessageSearch()
+    }
+
     private fun closeMessageSearch() {
         messageSearchJob?.cancel()
         messageSearch = null

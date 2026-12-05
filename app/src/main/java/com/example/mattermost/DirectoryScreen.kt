@@ -92,6 +92,10 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                 Box {
                     TextButton(onClick = { menuOpen = true }, enabled = !state.busy) { Text("Options") }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        if (chat != null && state.team != null) DropdownMenuItem(text = { Text("Recent mentions") }, onClick = {
+                            menuOpen = false
+                            chat.openRecentMentions()
+                        })
                         if (chat != null && state.team != null) DropdownMenuItem(text = { Text("Browse channels") }, onClick = {
                             menuOpen = false
                             chat.openChannelBrowse()
