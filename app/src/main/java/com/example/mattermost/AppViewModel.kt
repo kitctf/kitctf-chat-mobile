@@ -23,6 +23,7 @@ internal sealed interface Screen {
         val teams: List<Team> = emptyList(),
         val team: Team? = null,
         val channels: List<Channel> = emptyList(),
+        val categories: List<Category> = emptyList(),
         val busy: Boolean = false,
         val error: String? = null,
     ) : Screen
@@ -149,6 +150,20 @@ internal class AppViewModel(
         viewModelScope.launch { loadWorkspace(active, current = current) }
     }
 
+    /** Collapses or expands [category], keeping its unread conversations in view as the web app does. */
+    fun setCollapsed(category: Category, collapsed: Boolean) {
+        val active = session ?: return
+        val me = person ?: return
+        fun apply(value: Boolean) {
+            val state = screen as? Screen.Channels ?: return
+            screen = state.copy(categories = state.categories.map { if (it.id == category.id) it.copy(collapsed = value) else it })
+        }
+        apply(collapsed)
+        viewModelScope.launch {
+            io { api.setCollapsed(active, me, category, collapsed) }.onFailure { apply(category.collapsed) }
+        }
+    }
+
     fun selectTeam(team: Team) {
         val active = session ?: return
         val current = screen as? Screen.Channels ?: return
@@ -192,7 +207,7 @@ internal class AppViewModel(
     ) {
         if (workspaceLoading) return
         workspaceLoading = true
-        val previous = if (selected == current.team) current else current.copy(team = selected, channels = emptyList())
+        val previous = if (selected == current.team) current else current.copy(team = selected, channels = emptyList(), categories = emptyList())
         if (!quiet) screen = previous.copy(busy = true, error = null)
         val initialLoad = chat == null
         val context = getApplication<Application>()
@@ -202,7 +217,10 @@ internal class AppViewModel(
                 val teams = api.teams(active)
                 val team = teams.firstOrNull { it.id == selected?.id } ?: teams.firstOrNull()
                 val drafts = if (initialLoad) DraftStore(context, active.server, user) else null
-                WorkspaceLoad(user, Screen.Channels(user.username, teams, team, api.channels(active, team, user)),
+                // Without categories, as on an older server, the list still shows, in one piece.
+                val categories = team?.let { runCatching { api.categories(active, user, it) }.getOrNull() }.orEmpty()
+                val channels = api.channels(active, team, user, categories)
+                WorkspaceLoad(user, Screen.Channels(user.username, teams, team, channels, categories),
                     drafts, drafts?.read().orEmpty())
             }.onSuccess { (user, workspace, draftStore, drafts) ->
                 if (session !== active || expiring) return@onSuccess

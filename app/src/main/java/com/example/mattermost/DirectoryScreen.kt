@@ -21,6 +21,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -76,12 +77,13 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
     var menuOpen by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var teamOpen by remember { mutableStateOf(false) }
-    // Channels and direct messages in tabs of their own. Without a team there are only direct messages.
+    // Channels and direct messages in tabs of their own, in the categories of the user's sidebar. Without a team
+    // there are only direct messages.
     val tabbed = state.team != null
-    var tab by rememberSaveable { mutableIntStateOf(CHANNELS) }
-    val shown = remember(state.channels, tabbed, tab) {
-        if (tabbed) state.channels.filter { it.isDirect == (tab == DIRECT) } else state.channels
-    }
+    var tab by rememberSaveable { mutableIntStateOf(CHANNEL_TAB) }
+    val sections = remember(state.channels, state.categories) { sidebar(state.channels, state.categories) }
+    val tabs = remember(sections) { listOf(inTab(sections, direct = false), inTab(sections, direct = true)) }
+    val shown = if (tabbed) tabs[tab] else sections
     val lists = listOf(rememberLazyListState(), rememberLazyListState())
     Scaffold(
         topBar = { Column {
@@ -148,7 +150,7 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                     }
                 },
             )
-            if (tabbed) ConversationTabs(state.channels, tab) { tab = it }
+            if (tabbed) ConversationTabs(tabs, tab) { tab = it }
         } },
         floatingActionButton = {
             if (chat != null && chat.share == null) FloatingActionButton(
@@ -163,7 +165,7 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
             onRefresh = model::refresh,
             modifier = Modifier.fillMaxSize().padding(padding),
         ) {
-            LazyColumn(Modifier.fillMaxSize(), lists[if (tabbed) tab else CHANNELS],
+            LazyColumn(Modifier.fillMaxSize(), lists[if (tabbed) tab else CHANNEL_TAB],
                 contentPadding = PaddingValues(bottom = 88.dp)) {
                 chat?.share?.let { share -> item(key = "share") { ShareBanner(share, chat) } }
                 if (chat != null && state.team != null && chat.share == null) item(key = "search") {
@@ -186,7 +188,7 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                 state.error?.let {
                     item { ErrorMessage(it, Modifier.padding(16.dp), model::refresh) }
                 }
-                if (!state.busy && state.error == null && tabbed && tab == DIRECT && shown.isEmpty()) {
+                if (!state.busy && state.error == null && tabbed && tab == DIRECT_TAB && shown.isEmpty()) {
                     item {
                         EmptyState(
                             AppIcons.NewMessage,
@@ -204,14 +206,24 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                         )
                     }
                 }
-                // One list, latest first, like a chat app's.
-                items(shown, key = { it.id }) { channel ->
-                    // Favourites and muting belong to a team's sidebar, which the list without a team doesn't have.
-                    DirectoryRow(channel, chat, Modifier.animateItem(),
-                        organize = chat != null && chat.share == null && state.team != null,
-                        leave = chat?.takeIf { it.share == null }?.let { { it.leave(channel) } }) {
-                        if (chat?.share != null) chat.shareTo(channel, state.team?.id)
-                        else chat?.openChannel(channel, state.team?.id)
+                // A tab with a single category needs no heading for it.
+                val headings = shown.size > 1
+                for (section in shown) {
+                    val category = section.category
+                    if (headings && category != null) item(key = "category:${category.id}") {
+                        CategoryHeading(category, Modifier.animateItem()) { model.setCollapsed(category, !category.collapsed) }
+                    }
+                    // A collapsed category still shows what's unread in it, like in the web app.
+                    val rows = if (headings && category?.collapsed == true) section.channels.filter { it.unread || it.mentions > 0 }
+                    else section.channels
+                    items(rows, key = { it.id }) { channel ->
+                        // Favourites and muting belong to a team's sidebar, which the list without a team doesn't have.
+                        DirectoryRow(channel, chat, Modifier.animateItem(),
+                            organize = chat != null && chat.share == null && state.team != null,
+                            leave = chat?.takeIf { it.share == null }?.let { { it.leave(channel) } }) {
+                            if (chat?.share != null) chat.shareTo(channel, state.team?.id)
+                            else chat?.openChannel(channel, state.team?.id)
+                        }
                     }
                 }
             }
@@ -222,15 +234,51 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
     chat?.channelBrowse?.let { ChannelBrowseDialog(it, chat) }
 }
 
-private const val CHANNELS = 0
-private const val DIRECT = 1
+private const val CHANNEL_TAB = 0
+private const val DIRECT_TAB = 1
+
+/**
+ * The sections of the channels tab or of the direct messages tab: the direct messages category goes in the one,
+ * all others in the other, so that favourites and the user's own categories may hold direct messages too.
+ */
+private fun inTab(sections: List<SidebarSection>, direct: Boolean): List<SidebarSection> = sections.mapNotNull { section ->
+    val channels = section.category?.let { if (it.isDirect == direct) section.channels else emptyList() }
+        ?: section.channels.filter { it.isDirect == direct }
+    if (channels.isEmpty()) null else section.copy(channels = channels)
+}
+
+/** A category's name, which collapses or expands it. */
+@Composable
+private fun CategoryHeading(category: Category, modifier: Modifier, toggle: () -> Unit) {
+    Row(
+        modifier.fillMaxWidth()
+            .clickable(onClickLabel = if (category.collapsed) "Expand" else "Collapse", onClick = toggle)
+            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(
+            Icons.Filled.ArrowDropDown,
+            null,
+            Modifier.size(20.dp).rotate(if (category.collapsed) -90f else 0f),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            category.name.uppercase(),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
 
 /** Tabs for channels and direct messages, each with how many of its conversations are unread. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ConversationTabs(channels: List<Channel>, selected: Int, select: (Int) -> Unit) {
-    val unread = remember(channels) {
-        channels.filter { it.unread || it.mentions > 0 }.partition { !it.isDirect }.let { (a, b) -> listOf(a.size, b.size) }
+private fun ConversationTabs(tabs: List<List<SidebarSection>>, selected: Int, select: (Int) -> Unit) {
+    val unread = remember(tabs) {
+        tabs.map { sections -> sections.sumOf { section -> section.channels.count { it.unread || it.mentions > 0 } } }
     }
     PrimaryTabRow(selectedTabIndex = selected, containerColor = MaterialTheme.colorScheme.surface) {
         for ((index, label) in listOf("Channels", "Direct messages").withIndex()) {

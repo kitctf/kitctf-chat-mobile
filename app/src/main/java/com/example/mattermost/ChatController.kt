@@ -1124,7 +1124,8 @@ internal class ChatController(
         if (closed) return
         updateChannel(channel.id) { it.copy(favorite = favorite) }
         scope.launch {
-            io { api.setFavorite(session, me, channel, favorite) }.onFailure {
+            // The server moves it to or from the favourites category; show where it went.
+            io { api.setFavorite(session, me, channel, favorite) }.onSuccess { onDirectoryChanged() }.onFailure {
                 if (handleExpired(it)) return@onFailure
                 updateChannel(channel.id) { current -> current.copy(favorite = channel.favorite) }
                 notice = if (favorite) "Couldn’t add ${channel.title} to favourites. Try again."

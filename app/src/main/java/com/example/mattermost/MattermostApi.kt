@@ -66,6 +66,60 @@ internal val channelOrder: Comparator<Channel> = compareByDescending<Channel> { 
     .thenBy { it.name.lowercase(Locale.ROOT) }
 
 internal data class Team(val id: String, val name: String, val slug: String = "")
+
+/**
+ * A sidebar category as the web app shows it: [type] is "favorites", "channels", "direct_messages" or "custom", and
+ * [sorting] "alpha", "recent", "manual" or empty for the default. [json] is the server's copy, for updating it.
+ */
+internal data class Category(
+    val id: String,
+    val name: String,
+    val type: String,
+    val sorting: String,
+    val collapsed: Boolean,
+    val channelIds: List<String>,
+    val json: String = "{}",
+) {
+    val isDirect: Boolean get() = type == DIRECT_MESSAGES
+}
+
+/** A category with its conversations, in its order; without a category for those the server didn't place. */
+internal data class SidebarSection(val category: Category?, val channels: List<Channel>)
+
+/**
+ * Groups [channels] into [categories] in the server's order and sorts each like the web app: by the user's order,
+ * by latest message, or by name, which is the default except for direct messages. Conversations in no category,
+ * such as one joined a moment ago, join the default category for their kind.
+ */
+internal fun sidebar(channels: List<Channel>, categories: List<Category>): List<SidebarSection> {
+    if (categories.isEmpty()) return listOf(SidebarSection(null, channels.sortedWith(channelOrder)))
+    val byId = channels.associateBy { it.id }
+    val placed = categories.flatMap { it.channelIds }.toSet()
+    val unplaced = channels.filter { it.id !in placed }.groupBy { it.isDirect }
+    val sections = categories.map { category ->
+        val default = when (category.type) {
+            CHANNELS -> unplaced[false].orEmpty()
+            DIRECT_MESSAGES -> unplaced[true].orEmpty()
+            else -> emptyList()
+        }
+        val members = category.channelIds.distinct().mapNotNull { byId[it] } + default
+        val byName = compareBy<Channel> { it.name.lowercase(Locale.ROOT) }
+        SidebarSection(category, when (category.sorting.ifEmpty { if (category.isDirect) "recent" else "alpha" }) {
+            "manual" -> members
+            "recent" -> members.sortedWith(compareByDescending<Channel> { it.lastPost }.then(byName))
+            else -> members.sortedWith(byName)
+        })
+    }
+    // Without a default category for them, they would be missing.
+    val homeless = listOf(false, true).filter { direct ->
+        categories.none { it.type == if (direct) DIRECT_MESSAGES else CHANNELS }
+    }.flatMap { unplaced[it].orEmpty() }
+    return sections + if (homeless.isEmpty()) emptyList() else listOf(SidebarSection(null, homeless.sortedWith(channelOrder)))
+}
+
+internal const val FAVORITES = "favorites"
+internal const val CHANNELS = "channels"
+internal const val DIRECT_MESSAGES = "direct_messages"
 internal data class Channel(
     val id: String,
     val name: String,
@@ -137,7 +191,37 @@ internal class MattermostApi {
         )
     }.sortedBy { it.name.lowercase(Locale.ROOT) }
 
-    fun channels(session: Session, team: Team?, me: Person): List<Channel> {
+    /** The user's sidebar categories in [team], in their order: favourites, their own, channels and direct messages. */
+    fun categories(session: Session, me: Person, team: Team): List<Category> {
+        val path = "/users/${Uri.encode(me.id)}/teams/${Uri.encode(team.id)}/channels/categories"
+        val response = JSONObject(request(session, path))
+        val categories = response.optJSONArray("categories")?.objects { it }.orEmpty().associateBy { it.optString("id") }
+        val order = response.optJSONArray("order")?.let { ids -> List(ids.length()) { ids.getString(it) } }
+            ?: categories.keys.toList()
+        return order.mapNotNull { categories[it] }.map { row ->
+            Category(
+                id = row.getString("id"),
+                name = row.optString("display_name"),
+                type = row.optString("type"),
+                sorting = row.optString("sorting"),
+                collapsed = row.optBoolean("collapsed"),
+                channelIds = row.optJSONArray("channel_ids")?.let { ids -> List(ids.length()) { ids.getString(it) } }
+                    .orEmpty(),
+                json = row.toString(),
+            )
+        }
+    }
+
+    /** Collapses or expands [category] in the sidebar, here and in the web app. */
+    fun setCollapsed(session: Session, me: Person, category: Category, collapsed: Boolean) {
+        val row = JSONObject(category.json).put("collapsed", collapsed)
+        val team = row.optString("team_id")
+        request(session.server.address,
+            "/users/${Uri.encode(me.id)}/teams/${Uri.encode(team)}/channels/categories/${Uri.encode(category.id)}",
+            session.token, row.toString().toRequestBody(json), method = "PUT")
+    }
+
+    fun channels(session: Session, team: Team?, me: Person, categories: List<Category> = emptyList()): List<Channel> {
         val prefix = if (team == null) "/users/me" else "/users/me/teams/${Uri.encode(team.id)}"
         val rows = try {
             JSONArray(request(session, "$prefix/channels")).objects { it }
@@ -153,7 +237,7 @@ internal class MattermostApi {
             .mapNotNull { peerId(it, me.id) }.toSet()
         val peers = users(session, peerIds)
         val closed = closedConversations(session)
-        val favorites = if (team == null || rows.isEmpty()) emptySet() else favorites(session, me, team)
+        val favorites = categories.filter { it.type == FAVORITES }.flatMap { it.channelIds }.toSet()
         return rows.filter {
             it.optLong("delete_at") == 0L && it.optString("type") in setOf("O", "P", "D", "G") &&
                 (team != null || it.optString("type") in setOf("D", "G"))
@@ -175,14 +259,6 @@ internal class MattermostApi {
                 else -> null
             }
         }.sortedWith(channelOrder)
-    }
-
-    /** The user's favourite channels in [team], from the web app's sidebar, where they are a category. */
-    private fun favorites(session: Session, me: Person, team: Team): Set<String> {
-        val path = "/users/${Uri.encode(me.id)}/teams/${Uri.encode(team.id)}/channels/categories"
-        val categories = JSONObject(request(session, path)).optJSONArray("categories") ?: return emptySet()
-        val favorites = categories.objects { it }.firstOrNull { it.optString("type") == "favorites" } ?: return emptySet()
-        return favorites.optJSONArray("channel_ids")?.let { ids -> List(ids.length()) { ids.getString(it) } }.orEmpty().toSet()
     }
 
     /** Adds [channel] to the user's favourites, or takes it out; the server moves it in the sidebar categories too. */
