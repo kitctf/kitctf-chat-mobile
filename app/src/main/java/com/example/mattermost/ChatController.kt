@@ -205,6 +205,28 @@ internal class ChatController(
 
     fun owns(post: Post): Boolean = !post.system && post.authorId == me.id
 
+    fun reacted(reactions: List<Reaction>): Boolean = reactions.any { it.userId == me.id }
+
+    fun react(post: Post, emoji: String) {
+        val target = target ?: return
+        val mine = Reaction(me.id, emoji)
+        val remove = mine in post.reactions
+        scope.launch {
+            io { api.react(session, me, post, emoji, remove) }.onSuccess {
+                update(target) { current ->
+                    fun withReaction(item: Post): Post {
+                        if (item.id != post.id) return item
+                        val reactions = if (remove) item.reactions - mine else (item.reactions + mine).distinct()
+                        return item.copy(reactions = reactions)
+                    }
+                    current.copy(posts = current.posts.map(::withReaction), root = current.root?.let(::withReaction))
+                }
+            }.onFailure {
+                if (!handleExpired(it)) update(target) { it.copy(error = "Couldn’t update this reaction.") }
+            }
+        }
+    }
+
     fun startPostAction(post: Post, deleting: Boolean) {
         if (owns(post)) postAction = PostAction(post, deleting)
     }

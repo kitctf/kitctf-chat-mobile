@@ -1,0 +1,228 @@
+package com.example.mattermost
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.net.Uri
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import org.commonmark.node.BlockQuote
+import org.commonmark.node.BulletList
+import org.commonmark.node.Code
+import org.commonmark.node.Emphasis
+import org.commonmark.node.FencedCodeBlock
+import org.commonmark.node.HardLineBreak
+import org.commonmark.node.Heading
+import org.commonmark.node.HtmlBlock
+import org.commonmark.node.HtmlInline
+import org.commonmark.node.IndentedCodeBlock
+import org.commonmark.node.Link
+import org.commonmark.node.Node
+import org.commonmark.node.OrderedList
+import org.commonmark.node.Paragraph
+import org.commonmark.node.SoftLineBreak
+import org.commonmark.node.StrongEmphasis
+import org.commonmark.node.Text as TextNode
+import org.commonmark.node.ThematicBreak
+import org.commonmark.parser.Parser
+
+private val markdown = Parser.builder().build()
+private val emoji = mapOf(
+    "+1" to "👍", "-1" to "👎", "hand" to "✋", "wave" to "👋", "smile" to "😄",
+    "heart" to "❤️", "eyes" to "👀", "tada" to "🎉", "fire" to "🔥", "white_check_mark" to "✅",
+)
+private val shortcode = Regex(":([a-z0-9_+-]+):")
+private val bareLink = Regex("""https?://[^\s<>]+""")
+
+@Composable
+internal fun MarkdownMessage(message: String) {
+    val document = remember(message) { markdown.parse(message) }
+    SelectionContainer {
+        Blocks(document)
+    }
+}
+
+@Composable
+private fun Blocks(node: Node) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (block in node.children()) {
+            when (block) {
+                is Paragraph -> Text(inlineText(block), style = MaterialTheme.typography.bodyLarge)
+                is Heading -> Text(inlineText(block), style = MaterialTheme.typography.titleMedium)
+                is FencedCodeBlock -> CodeBlock(block.literal, block.info.orEmpty())
+                is IndentedCodeBlock -> CodeBlock(block.literal, "")
+                is ThematicBreak -> HorizontalDivider()
+                is HtmlBlock -> Text(block.literal, style = MaterialTheme.typography.bodyMedium)
+                is BlockQuote -> Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = MaterialTheme.shapes.small,
+                ) {
+                    Column(Modifier.padding(8.dp)) { Blocks(block) }
+                }
+                is BulletList, is OrderedList -> {
+                    val start = (block as? OrderedList)?.markerStartNumber ?: 1
+                    for ((index, item) in block.children().withIndex()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(if (block is OrderedList) "${start + index}." else "•")
+                            Column(Modifier.weight(1f)) { Blocks(item) }
+                        }
+                    }
+                }
+                else -> Blocks(block)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CodeBlock(code: String, language: String) {
+    val context = LocalContext.current
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = MaterialTheme.shapes.small,
+    ) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(language.substringBefore(' ').ifBlank { "Code" }, style = MaterialTheme.typography.labelMedium)
+                TextButton(onClick = {
+                    context.getSystemService(ClipboardManager::class.java)
+                        ?.setPrimaryClip(ClipData.newPlainText("Code", code))
+                }) { Text("Copy code") }
+            }
+            Text(
+                code.removeSuffix("\n"),
+                Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 8.dp),
+                fontFamily = FontFamily.Monospace,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+@Composable
+private fun inlineText(node: Node): AnnotatedString {
+    val color = MaterialTheme.colorScheme.primary
+    return remember(node, color) { buildAnnotatedString { appendInline(node, color) } }
+}
+
+private fun AnnotatedString.Builder.appendInline(node: Node, color: Color, scanUrls: Boolean = true) {
+    for (child in node.children()) {
+        when (child) {
+            is TextNode -> {
+                val text = shortcode.replace(child.literal) { emoji[it.groupValues[1]] ?: it.value }
+                if (!scanUrls) {
+                    append(text)
+                    continue
+                }
+                val start = length
+                append(text)
+                for (match in bareLink.findAll(text)) {
+                    val url = match.value.trimEnd('.', ',', ')', ']', '!', '?')
+                    addWebLink(url, start + match.range.first, start + match.range.first + url.length, color)
+                }
+            }
+            is Code -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { append(child.literal) }
+            is Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { appendInline(child, color, scanUrls) }
+            is StrongEmphasis -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { appendInline(child, color, scanUrls) }
+            is Link -> {
+                val start = length
+                appendInline(child, color, scanUrls = false)
+                addWebLink(child.destination, start, length, color)
+            }
+            is SoftLineBreak, is HardLineBreak -> append('\n')
+            is HtmlInline -> append(child.literal)
+            else -> appendInline(child, color, scanUrls)
+        }
+    }
+}
+
+private fun AnnotatedString.Builder.addWebLink(url: String, start: Int, end: Int, color: Color) {
+    val uri = Uri.parse(url)
+    if (start >= end || uri.scheme?.lowercase() !in setOf("https", "http") || uri.host.isNullOrBlank()) return
+    addLink(LinkAnnotation.Url(url, TextLinkStyles(style = SpanStyle(
+        color = color, textDecoration = TextDecoration.Underline,
+    ))), start, end)
+}
+
+private fun Node.children(): Sequence<Node> = generateSequence(firstChild) { it.next }
+
+@Composable
+internal fun WebhookCard(card: MessageCard) {
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small) {
+        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (card.title.isNotBlank()) Text(card.title, style = MaterialTheme.typography.titleSmall)
+            if (card.text.isNotBlank()) MarkdownMessage(card.text)
+            for ((title, value) in card.fields) {
+                if (title.isNotBlank()) Text(title, style = MaterialTheme.typography.labelLarge)
+                if (value.isNotBlank()) MarkdownMessage(value)
+            }
+        }
+    }
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+internal fun MessageReactions(post: Post, chat: ChatController, actions: @Composable () -> Unit) {
+    val groups = post.reactions.groupBy { it.emoji }
+    var choose by remember { mutableStateOf(false) }
+    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for ((name, reactions) in groups) {
+            FilterChip(
+                selected = chat.reacted(reactions),
+                onClick = { chat.react(post, name) },
+                label = { Text("${emoji[name] ?: ":$name:"} ${reactions.size}") },
+            )
+        }
+        androidx.compose.foundation.layout.Box {
+            TextButton(onClick = { choose = true }) { Text("React") }
+            DropdownMenu(expanded = choose, onDismissRequest = { choose = false }) {
+                for ((name, glyph) in emoji) {
+                    DropdownMenuItem(text = { Text("$glyph :$name:") }, onClick = {
+                        choose = false
+                        chat.react(post, name)
+                    })
+                }
+            }
+        }
+        actions()
+    }
+}

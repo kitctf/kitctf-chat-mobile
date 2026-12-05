@@ -19,7 +19,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -38,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,12 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.LinkAnnotation
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -296,11 +291,14 @@ private fun MessageRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (post.message.isNotEmpty()) MessageText(post.message)
-            post.files.forEach { file -> AttachmentTile(chat, file) { chat.openMedia(post.files, file) } }
+            if (post.message.isNotEmpty()) MarkdownMessage(post.message)
+            post.cards.forEach { WebhookCard(it) }
+            post.files.forEach { file ->
+                key(file.id) { AttachmentTile(chat, file) { chat.openMedia(post.files, file) } }
+            }
             if (post.edited) Text("edited", style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (openThread != null || chat.owns(post)) Row {
+            MessageReactions(post, chat) {
                 if (openThread != null) TextButton(onClick = openThread, contentPadding = PaddingValues(horizontal = 4.dp)) {
                     Text(when (post.replies) {
                         0 -> "Reply in thread"
@@ -365,29 +363,6 @@ private fun PostActionDialog(action: PostAction, chat: ChatController) {
             TextButton(onClick = chat::closePostAction, enabled = !action.busy) { Text("Cancel") }
         },
     )
-}
-
-private val webLink = Regex("""https?://[^\s<>]+""")
-
-@Composable
-private fun MessageText(text: String) {
-    val linkColor = MaterialTheme.colorScheme.primary
-    val annotated = remember(text, linkColor) {
-        buildAnnotatedString {
-            append(text)
-            for (match in webLink.findAll(text)) {
-                val url = match.value.trimEnd('.', ',', ')', ']', '!', '?')
-                addLink(
-                    LinkAnnotation.Url(url, TextLinkStyles(style = SpanStyle(
-                        color = linkColor, textDecoration = TextDecoration.Underline,
-                    ))),
-                    match.range.first,
-                    match.range.first + url.length,
-                )
-            }
-        }
-    }
-    SelectionContainer { Text(annotated, style = MaterialTheme.typography.bodyLarge) }
 }
 
 @Composable

@@ -26,9 +26,15 @@ internal data class Post(
     val replies: Int,
     val files: List<FileInfo>,
     val following: Boolean = false,
+    val reactions: List<Reaction> = emptyList(),
+    val cards: List<MessageCard> = emptyList(),
 )
 
+internal data class Reaction(val userId: String, val emoji: String)
+internal data class MessageCard(val title: String, val text: String, val fields: List<Pair<String, String>>)
+
 internal data class TimelinePage(val posts: List<Post>, val older: String? = null)
+
 internal data class ChatTarget(val channel: Channel, val root: Post? = null, val teamId: String? = null) {
     val key: String get() = root?.id ?: channel.id
 }

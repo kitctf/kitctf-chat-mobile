@@ -227,6 +227,16 @@ internal class MattermostApi {
         request(session.server.address, "/posts/${Uri.encode(post.id)}", token = session.token, method = "DELETE")
     }
 
+    fun react(session: Session, me: Person, post: Post, emoji: String, remove: Boolean) {
+        if (remove) {
+            val path = "/users/me/posts/${Uri.encode(post.id)}/reactions/${Uri.encode(emoji)}"
+            request(session.server.address, path, token = session.token, method = "DELETE")
+        } else {
+            request(session, "/reactions", JSONObject().put("user_id", me.id)
+                .put("post_id", post.id).put("emoji_name", emoji))
+        }
+    }
+
     fun upload(
         session: Session,
         channel: Channel,
@@ -286,6 +296,7 @@ internal class MattermostApi {
                         "hello" -> trySend(LiveEvent.Connected)
                         "posted" -> trySend(LiveEvent.Changed(channel, true))
                         "post_edited", "post_deleted" -> trySend(LiveEvent.Changed(channel, true, reconcile = true))
+                        "reaction_added", "reaction_removed" -> trySend(LiveEvent.Changed(channel, false))
                         "thread_updated", "thread_read_changed", "thread_follow_changed" -> {
                             val root = message.optJSONObject("data")?.optString("thread_id")
                             trySend(LiveEvent.ThreadChanged(root?.takeIf(String::isNotBlank)))
@@ -352,18 +363,34 @@ internal class MattermostApi {
         return Channel(row.getString("id"), name, type, row.optLong("last_post_at"))
     }
 
-    private fun post(row: JSONObject, author: String, files: List<FileInfo>) = Post(
-        id = row.getString("id"),
-        author = author.ifBlank { "Unknown user" },
-        authorId = row.optString("user_id"),
-        message = row.optString("message"),
-        created = row.optLong("create_at"),
-        edited = row.optLong("edit_at") != 0L,
-        system = row.optString("type").startsWith("system_"),
-        replies = row.optInt("reply_count"),
-        files = files,
-        following = row.optBoolean("is_following"),
-    )
+    private fun post(row: JSONObject, author: String, files: List<FileInfo>): Post {
+        val props = row.optJSONObject("props")
+        val override = props?.optString("override_username").orEmpty().takeIf { props?.optBoolean("from_webhook") == true }
+        val cards = props?.optJSONArray("attachments")?.objects { card ->
+            val fields = card.optJSONArray("fields")?.objects {
+                it.optString("title") to it.optString("value")
+            }.orEmpty()
+            MessageCard(card.optString("title"), card.optString("text", card.optString("fallback")), fields)
+        }.orEmpty()
+        val reactions = row.optJSONObject("metadata")?.optJSONArray("reactions")?.objects {
+            Reaction(it.getString("user_id"), it.getString("emoji_name"))
+        }.orEmpty()
+        val type = row.optString("type")
+        return Post(
+            id = row.getString("id"),
+            author = override?.takeIf { it.isNotBlank() } ?: author.ifBlank { "Unknown user" },
+            authorId = row.optString("user_id"),
+            message = row.optString("message").ifBlank { if (type == "custom_calls") "Call started" else "" },
+            created = row.optLong("create_at"),
+            edited = row.optLong("edit_at") != 0L,
+            system = type.startsWith("system_"),
+            replies = row.optInt("reply_count"),
+            files = files,
+            following = row.optBoolean("is_following"),
+            reactions = reactions,
+            cards = cards,
+        )
+    }
 
     private fun files(row: JSONObject): List<FileInfo> =
         row.optJSONObject("metadata")?.optJSONArray("files")?.objects(::file).orEmpty()
