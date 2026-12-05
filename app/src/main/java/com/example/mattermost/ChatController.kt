@@ -660,6 +660,7 @@ internal class ChatController(
                 member -> "@${person.username}"
                 else -> "@${person.username} · not in this channel"
             },
+            person.id,
         )
         val special = if (!everyone) emptyList() else listOf(
             MentionOption("here", "@here", "Notifies everyone online in this channel"),

@@ -2,6 +2,20 @@ package com.example.mattermost
 
 import android.text.format.DateUtils
 import android.widget.Toast
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -592,19 +606,22 @@ private fun Composer(chat: ChatController, target: ChatTarget) {
         emojiQuery?.let { emojiSuggestions(it.prefix, chat.recentEmoji, emojis) }.orEmpty()
     }
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
-            draft.files.forEach { file ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        file.name,
-                        Modifier.weight(1f).padding(start = 4.dp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodySmall,
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp)) {
+            if (draft.files.isNotEmpty()) FlowRow(
+                Modifier.padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                draft.files.forEach { file ->
+                    InputChip(
+                        selected = false,
+                        onClick = { chat.removeAttachment(target, file.uri) },
+                        enabled = !draft.sending,
+                        label = {
+                            Text(file.name, Modifier.widthIn(max = 200.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        },
+                        leadingIcon = { Icon(AppIcons.File, null, Modifier.size(18.dp)) },
+                        trailingIcon = { Icon(Icons.Filled.Close, "Remove ${file.name}", Modifier.size(18.dp)) },
                     )
-                    TextButton(onClick = { chat.removeAttachment(target, file.uri) }, enabled = !draft.sending) {
-                        Text("Remove")
-                    }
                 }
             }
             draft.error?.let { ErrorMessage(it, Modifier.padding(bottom = 6.dp)) }
@@ -612,8 +629,9 @@ private fun Composer(chat: ChatController, target: ChatTarget) {
                 Text("Send as a message")
             }
             draft.progress?.let {
-                Text(it, Modifier.padding(bottom = 4.dp), style = MaterialTheme.typography.labelMedium)
-                LinearProgressIndicator(Modifier.fillMaxWidth())
+                Text(it, Modifier.padding(start = 4.dp, bottom = 4.dp), style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 6.dp))
             }
             mentions?.let { suggestions ->
                 MentionList(suggestions.options) { option ->
@@ -627,26 +645,46 @@ private fun Composer(chat: ChatController, target: ChatTarget) {
                 field = TextFieldValue(edit.text, TextRange(edit.cursor))
                 chat.edit(target, edit.text)
             }
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (chat.attachmentsAllowed) TextButton(
+            val canSend = !draft.sending && (draft.message.isNotBlank() || draft.files.isNotEmpty())
+            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (chat.attachmentsAllowed) IconButton(
                     onClick = { picker.launch(arrayOf("*/*")) },
                     enabled = !draft.sending && draft.files.size < 5,
-                ) { Text("Attach") }
-                OutlinedTextField(
+                    modifier = Modifier.padding(bottom = 4.dp),
+                ) { Icon(AppIcons.Attach, "Attach files", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                TextField(
                     value = value,
                     onValueChange = {
                         field = it
                         if (it.text != draft.message) chat.edit(target, it.text)
                     },
-                    modifier = Modifier.weight(1f),
-                    placeholder = { Text(if (target.root == null) "Message" else "Reply") },
-                    maxLines = 5,
-                    enabled = !draft.sending,
+                    modifier = Modifier.weight(1f).padding(start = if (chat.attachmentsAllowed) 0.dp else 4.dp),
+                    placeholder = {
+                        Text(if (target.root == null) "Message ${target.channel.title}" else "Reply",
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    },
+                    maxLines = 6,
+                    // Read-only rather than disabled while sending, so that the keyboard stays open.
+                    readOnly = draft.sending,
+                    shape = RoundedCornerShape(24.dp),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                        disabledIndicatorColor = Color.Transparent,
+                    ),
                 )
-                Button(
+                FilledIconButton(
                     onClick = { chat.send(target) },
-                    enabled = !draft.sending && (draft.message.isNotBlank() || draft.files.isNotEmpty()),
-                ) { Text("Send") }
+                    enabled = canSend,
+                    modifier = Modifier.padding(start = 2.dp, bottom = 4.dp).size(48.dp),
+                ) {
+                    if (draft.sending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    else Icon(Icons.AutoMirrored.Filled.Send, "Send")
+                }
             }
         }
     }
@@ -662,6 +700,7 @@ private fun EmojiList(names: List<String>, pick: (String) -> Unit) {
         LazyColumn(Modifier.heightIn(max = 220.dp)) {
             items(names, key = { it }) { name ->
                 ListItem(
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = Modifier.clickable { pick(name) },
                     leadingContent = { EmojiGlyph(name, 24.dp) },
                     headlineContent = { Text(":$name:", maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -681,6 +720,14 @@ private fun MentionList(options: List<MentionOption>, pick: (MentionOption) -> U
         LazyColumn(Modifier.heightIn(max = 220.dp)) {
             items(options, key = { it.handle }) { option ->
                 ListItem(
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    leadingContent = {
+                        if (option.userId.isEmpty()) Box(
+                            Modifier.size(36.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(AppIcons.Mention, null, Modifier.size(20.dp)) }
+                        else Avatar(option.label, option.userId, 36.dp)
+                    },
                     modifier = Modifier.clickable { pick(option) },
                     headlineContent = { Text(option.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     supportingContent = {
