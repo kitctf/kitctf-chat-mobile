@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -19,11 +21,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
@@ -91,11 +90,10 @@ private class Links(val inApp: (String) -> Boolean, val browser: UriHandler) {
 }
 
 @Composable
-internal fun MarkdownMessage(message: String) {
+internal fun MarkdownMessage(message: String, selectable: Boolean = true) {
     val document = remember(message) { markdown.parse(message) }
-    SelectionContainer {
-        Blocks(document)
-    }
+    // Selection takes over long presses, which the timeline needs for its message actions.
+    if (selectable) SelectionContainer { Blocks(document) } else Blocks(document)
 }
 
 @Composable
@@ -290,10 +288,10 @@ internal fun WebhookCard(card: MessageCard) {
     Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small) {
         Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (card.title.isNotBlank()) Text(card.title, style = MaterialTheme.typography.titleSmall)
-            if (card.text.isNotBlank()) MarkdownMessage(card.text)
+            if (card.text.isNotBlank()) MarkdownMessage(card.text, selectable = false)
             for ((title, value) in card.fields) {
                 if (title.isNotBlank()) Text(title, style = MaterialTheme.typography.labelLarge)
-                if (value.isNotBlank()) MarkdownMessage(value)
+                if (value.isNotBlank()) MarkdownMessage(value, selectable = false)
             }
         }
     }
@@ -301,14 +299,18 @@ internal fun WebhookCard(card: MessageCard) {
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-internal fun MessageReactions(post: Post, chat: ChatController, actions: @Composable () -> Unit) {
+internal fun MessageReactions(post: Post, chat: ChatController, onAdd: () -> Unit) {
     val groups = post.reactions.groupBy { it.emoji }
-    var choose by remember { mutableStateOf(false) }
-    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         for ((name, reactions) in groups) {
             FilterChip(
                 selected = chat.reacted(reactions),
                 onClick = { chat.react(post, name) },
+                // Own reactions in the accent colour, like the quick reactions in the message actions.
+                colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ),
                 label = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         EmojiGlyph(name, 18.dp)
@@ -317,11 +319,10 @@ internal fun MessageReactions(post: Post, chat: ChatController, actions: @Compos
                 },
             )
         }
-        TextButton(onClick = { choose = true }) { Text("React") }
-        actions()
-    }
-    if (choose) EmojiPicker(chat.recentEmoji, onDismiss = { choose = false }) {
-        choose = false
-        chat.react(post, it)
+        FilterChip(
+            selected = false,
+            onClick = onAdd,
+            label = { Icon(AppIcons.AddReaction, "Add reaction", Modifier.size(18.dp)) },
+        )
     }
 }

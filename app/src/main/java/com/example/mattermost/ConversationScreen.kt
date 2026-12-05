@@ -1,7 +1,5 @@
 package com.example.mattermost
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.text.format.DateUtils
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -10,6 +8,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,8 +34,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
@@ -198,6 +200,21 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
             chat.clearFocus(target, shownFocus)
         }
     }
+    // Message actions and the emoji picker live here rather than in the list items, which come and go as they scroll.
+    var actionsFor by remember(target.key) { mutableStateOf<Post?>(null) }
+    var reactingTo by remember(target.key) { mutableStateOf<Post?>(null) }
+    var selecting by remember(target.key) { mutableStateOf<Post?>(null) }
+    val haptics = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
+    val showActions = { post: Post ->
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        focusManager.clearFocus()
+        actionsFor = post
+    }
+    // The current version of a post, whose reactions may have changed since the sheet opened.
+    fun current(post: Post): Post? = posts.firstOrNull { it.id == post.id } ?: timeline.root?.takeIf { it.id == post.id }
+        ?: post.takeIf { it.ephemeral }
+
     val latestTime = timeline.posts.firstOrNull()?.created ?: timeline.root?.created ?: 0L
     LaunchedEffect(resumed, atLatest, latestTime, timeline.loading, timeline.root?.following, chat.visiblyAdvanced,
         windowed) {
@@ -299,6 +316,8 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
                                         post.created - older.created > 5 * 60_000,
                                     openThread = if (!isThread && !post.system) ({ chat.openThread(target, post) }) else null,
                                     highlighted = post.id == timeline.focus && !timeline.focusUnread,
+                                    onLongPress = { showActions(post) },
+                                    onAddReaction = { reactingTo = post },
                                 )
                             }
                         }
@@ -310,7 +329,8 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
                                     color = MaterialTheme.colorScheme.primary,
                                     style = MaterialTheme.typography.labelLarge,
                                 )
-                                MessageRow(root, chat, target, showAuthor = true, highlighted = root.id == timeline.focus)
+                                MessageRow(root, chat, target, showAuthor = true, highlighted = root.id == timeline.focus,
+                                    onLongPress = { showActions(root) }, onAddReaction = { reactingTo = root })
                                 HorizontalDivider(Modifier.padding(top = 8.dp))
                                 if (posts.isEmpty() && !timeline.loading && timeline.error == null) {
                                     Text("No replies yet.", Modifier.padding(16.dp))
@@ -353,6 +373,24 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
         }
     }
     chat.postAction?.let { PostActionDialog(it, chat) }
+    actionsFor?.let { shown ->
+        val post = current(shown)
+        if (post == null) actionsFor = null
+        else MessageActionSheet(
+            post, chat, target,
+            canReply = !isThread,
+            onDismiss = { actionsFor = null },
+            onPickReaction = { reactingTo = post },
+            onSelectText = { selecting = post },
+        )
+    }
+    reactingTo?.let { shown ->
+        EmojiPicker(chat.recentEmoji, onDismiss = { reactingTo = null }) { emoji ->
+            reactingTo = null
+            current(shown)?.let { chat.react(it, emoji) }
+        }
+    }
+    selecting?.let { SelectTextDialog(it.message) { selecting = null } }
 }
 
 @Composable
@@ -394,6 +432,8 @@ private fun MessageRow(
     showAuthor: Boolean,
     openThread: (() -> Unit)? = null,
     highlighted: Boolean = false,
+    onLongPress: () -> Unit = {},
+    onAddReaction: () -> Unit = {},
 ) {
     val highlight by animateColorAsState(
         if (highlighted) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
@@ -407,6 +447,7 @@ private fun MessageRow(
     }
 
     Row(Modifier.fillMaxWidth().background(highlight)
+        .messageLongPress(onLongPress)
         .padding(start = 16.dp, end = 16.dp, top = if (showAuthor) 8.dp else 1.dp, bottom = if (highlighted) 4.dp else 0.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(
@@ -430,7 +471,7 @@ private fun MessageRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (post.message.isNotEmpty()) MarkdownMessage(post.message)
+            if (post.message.isNotEmpty()) MarkdownMessage(post.message, selectable = false)
             post.cards.forEach { WebhookCard(it) }
             post.files.forEach { file ->
                 key(file.id) { AttachmentTile(chat, file) { chat.openMedia(post.files, file) } }
@@ -444,60 +485,26 @@ private fun MessageRow(
                 Text("Only visible to you", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 TextButton(onClick = { chat.dismiss(target, post) }) { Text("Dismiss") }
-            } else MessageReactions(post, chat) {
-                if (openThread != null) TextButton(onClick = openThread, contentPadding = PaddingValues(horizontal = 4.dp)) {
-                    Text(when (post.replies) {
-                        0 -> "Reply in thread"
-                        1 -> "1 reply"
-                        else -> "${post.replies} replies"
-                    })
-                }
-                if (!post.system) PostMenu(post, chat, target)
+            } else {
+                if (post.reactions.isNotEmpty()) MessageReactions(post, chat, onAddReaction)
+                if (openThread != null && post.replies > 0) ThreadLink(post.replies, openThread)
             }
         }
     }
 }
 
+/** Opens a message's thread, which has [replies] replies. */
 @Composable
-private fun PostMenu(post: Post, chat: ChatController, target: ChatTarget) {
-    var expanded by remember { mutableStateOf(false) }
-    val context = LocalContext.current
-    fun copy(label: String, text: String) {
-        context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label, text))
-    }
-    Box {
-        TextButton(onClick = { expanded = true }) { Text("More") }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            if (chat.canMarkUnread(target, post)) DropdownMenuItem(text = { Text("Mark as unread") }, onClick = {
-                expanded = false
-                chat.markUnread(target, post)
-            })
-            if (!post.ephemeral) DropdownMenuItem(
-                text = { Text(if (post.pinned) "Unpin from channel" else "Pin to channel") },
-                onClick = {
-                    expanded = false
-                    chat.pin(target, post)
-                },
-            )
-            DropdownMenuItem(text = { Text("Copy link") }, onClick = {
-                expanded = false
-                copy("Message link", chat.permalink(post))
-            })
-            if (post.message.isNotBlank()) DropdownMenuItem(text = { Text("Copy text") }, onClick = {
-                expanded = false
-                copy("Message", post.message)
-            })
-            if (chat.owns(post)) {
-                DropdownMenuItem(text = { Text("Edit message") }, onClick = {
-                    expanded = false
-                    chat.startPostAction(post, deleting = false)
-                })
-                DropdownMenuItem(text = { Text("Delete message") }, onClick = {
-                    expanded = false
-                    chat.startPostAction(post, deleting = true)
-                })
-            }
-        }
+private fun ThreadLink(replies: Int, open: () -> Unit) {
+    Row(
+        Modifier.minimumInteractiveComponentSize().clip(MaterialTheme.shapes.small)
+            .clickable(onClickLabel = "Open thread", onClick = open).padding(horizontal = 2.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(AppIcons.Thread, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+        Text(if (replies == 1) "1 reply" else "$replies replies", style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary)
     }
 }
 

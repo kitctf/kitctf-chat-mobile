@@ -101,4 +101,10 @@ class TextQueriesTest {
         assertNull(parseServerLink("https://chat.kitctf.de/kitctf/emoji", "https://chat.kitctf.de"))
         assertNull(parseServerLink("not a url", "https://chat.kitctf.de"))
     }
+
+    @Test
+    fun quickReactionsPutRecentOnesFirst() {
+        assertEquals(listOf("+1", "heart", "joy", "eyes", "tada", "white_check_mark"), quickReactions(emptyList()))
+        assertEquals(listOf("rocket", "heart", "+1", "joy", "eyes", "tada"), quickReactions(listOf("rocket", "heart")))
+    }
 }
