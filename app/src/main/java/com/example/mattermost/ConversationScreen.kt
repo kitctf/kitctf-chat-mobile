@@ -4,7 +4,9 @@ import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,6 +48,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,7 +74,9 @@ internal fun SignedInScreen(workspace: Screen.Channels, model: AppViewModel) {
     val target = chat.target
     val media = chat.media
     val stateHolder = rememberSaveableStateHolder()
-    BackHandler(enabled = target != null || media != null || chat.directorySearch != null || chat.inboxOpen) {
+    val messageSearch = chat.messageSearch
+    BackHandler(enabled = target != null || media != null || chat.directorySearch != null || chat.inboxOpen ||
+        messageSearch != null) {
         chat.back()
     }
     when {
@@ -81,6 +86,9 @@ internal fun SignedInScreen(workspace: Screen.Channels, model: AppViewModel) {
         }
         chat.inboxOpen -> stateHolder.SaveableStateProvider("threads") {
             ThreadInboxScreen(chat, workspace.channels)
+        }
+        messageSearch != null -> stateHolder.SaveableStateProvider("search") {
+            MessageSearchScreen(chat, messageSearch)
         }
         else -> stateHolder.SaveableStateProvider("directory") {
             DirectoryScreen(workspace, model, chat)
@@ -119,9 +127,29 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
             list.scrollToItem(0)
         }
     }
+    val windowed = timeline.newer != null
+    val leading = if (windowed) 1 else 0 // The "Load newer messages" item comes first in the reversed list.
+    var shownFocus by rememberSaveable(target.key) { mutableIntStateOf(0) }
+    LaunchedEffect(timeline.focusRequest, timeline.focus, timeline.loading, posts.size) {
+        val focus = timeline.focus ?: return@LaunchedEffect
+        if (timeline.loading || shownFocus == timeline.focusRequest) return@LaunchedEffect
+        val index = posts.indexOfFirst { it.id == focus }.takeIf { it >= 0 }?.plus(leading)
+            ?: if (timeline.root?.id == focus) posts.size + leading else return@LaunchedEffect
+        shownFocus = timeline.focusRequest
+        list.scrollToItem(index)
+        // Lift the post from the bottom edge so that the context below it shows too.
+        list.scrollBy(-list.layoutInfo.viewportSize.height / 3f)
+    }
+    LaunchedEffect(shownFocus) {
+        if (shownFocus != 0) {
+            kotlinx.coroutines.delay(4_000)
+            chat.clearFocus(target, shownFocus)
+        }
+    }
     val latestTime = posts.firstOrNull()?.created ?: timeline.root?.created ?: 0L
-    LaunchedEffect(resumed, atLatest, latestTime, timeline.loading, timeline.root?.following, chat.visiblyAdvanced) {
-        if (resumed && atLatest && !timeline.loading && timeline.error == null && latestTime != 0L) {
+    LaunchedEffect(resumed, atLatest, latestTime, timeline.loading, timeline.root?.following, chat.visiblyAdvanced,
+        windowed) {
+        if (resumed && atLatest && !windowed && !timeline.loading && timeline.error == null && latestTime != 0L) {
             chat.markVisible(target, latestTime)
         }
     }
@@ -182,6 +210,14 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(vertical = 8.dp),
                     ) {
+                        if (windowed) item(key = "newer") {
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                if (timeline.loadingNewer) LinearProgressIndicator(Modifier.fillMaxWidth())
+                                else TextButton(onClick = { chat.loadNewer(target) }) {
+                                    Text(if (timeline.newerError) "Retry loading newer messages" else "Load newer messages")
+                                }
+                            }
+                        }
                         itemsIndexed(posts, key = { _, post -> post.id }) { index, post ->
                             val older = posts.getOrNull(index + 1)
                             val newDay = older == null || !sameDay(older.created, post.created)
@@ -192,6 +228,7 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
                                 showAuthor = newDay || older.authorId != post.authorId || older.system ||
                                     post.created - older.created > 5 * 60_000,
                                 openThread = if (!isThread && !post.system) ({ chat.openThread(target, post) }) else null,
+                                highlighted = post.id == timeline.focus,
                             )
                         }
                         if (root != null) item(key = "root-${root.id}") {
@@ -202,7 +239,7 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
                                     color = MaterialTheme.colorScheme.primary,
                                     style = MaterialTheme.typography.labelLarge,
                                 )
-                                MessageRow(root, chat, showAuthor = true)
+                                MessageRow(root, chat, showAuthor = true, highlighted = root.id == timeline.focus)
                                 HorizontalDivider(Modifier.padding(top = 8.dp))
                                 if (posts.isEmpty() && !timeline.loading && timeline.error == null) {
                                     Text("No replies yet.", Modifier.padding(16.dp))
@@ -218,7 +255,15 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
                             }
                         }
                     }
-                    if (latest != lastSeenLatest && latest != null && !atLatest) {
+                    if (windowed) {
+                        Surface(
+                            modifier = Modifier.align(Alignment.BottomCenter).padding(10.dp),
+                            shape = MaterialTheme.shapes.extraLarge,
+                            tonalElevation = 6.dp,
+                        ) {
+                            TextButton(onClick = { chat.jumpToLatest(target) }) { Text("Jump to latest ↓") }
+                        }
+                    } else if (latest != lastSeenLatest && latest != null && !atLatest) {
                         val scope = androidx.compose.runtime.rememberCoroutineScope()
                         Surface(
                             modifier = Modifier.align(Alignment.BottomCenter).padding(10.dp),
@@ -260,7 +305,12 @@ private fun MessageRow(
     chat: ChatController,
     showAuthor: Boolean,
     openThread: (() -> Unit)? = null,
+    highlighted: Boolean = false,
 ) {
+    val highlight by animateColorAsState(
+        if (highlighted) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        label = "highlight",
+    )
     if (post.system) {
         Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
             Text(post.message, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
@@ -268,7 +318,8 @@ private fun MessageRow(
         return
     }
 
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = if (showAuthor) 8.dp else 1.dp),
+    Row(Modifier.fillMaxWidth().background(highlight)
+        .padding(start = 16.dp, end = 16.dp, top = if (showAuthor) 8.dp else 1.dp, bottom = if (highlighted) 4.dp else 0.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(
             modifier = Modifier.size(34.dp).then(if (showAuthor) {

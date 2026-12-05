@@ -42,6 +42,7 @@ internal class ChatController(
     private val scope: CoroutineScope,
     private val draftStore: DraftStore,
     initialDrafts: Map<String, Draft>,
+    private val knownChannels: () -> List<Channel>,
     private val onUnauthorized: () -> Unit,
     private val onDirectoryChanged: () -> Unit,
 ) {
@@ -63,6 +64,8 @@ internal class ChatController(
         private set
     var visiblyAdvanced: Int by mutableStateOf(0)
         private set
+    var messageSearch: MessageSearch? by mutableStateOf(null)
+        private set
     private val timelines = mutableStateMapOf<String, ChatTimeline>()
     private val drafts = mutableStateMapOf<String, Draft>().apply { putAll(initialDrafts) }
     private val draftWrites = mutableMapOf<String, Job>()
@@ -77,6 +80,8 @@ internal class ChatController(
     private var liveJob: Job? = null
     private var syncJob: Job? = null
     private var searchJob: Job? = null
+    private var messageSearchJob: Job? = null
+    private val anchoring = mutableSetOf<String>()
     private var dirtyDirectory = false
     private var dirtyChannel = false
     private var reconcileChannel = false
@@ -105,6 +110,8 @@ internal class ChatController(
         if (inboxTeam == teamId) return
         inboxTeam = teamId
         inbox = ThreadInbox()
+        messageSearchJob?.cancel()
+        if (messageSearch != null) messageSearch = if (teamId == null) null else MessageSearch()
         reloadInbox()
     }
 
@@ -188,12 +195,162 @@ internal class ChatController(
                 path = path.dropLast(1)
                 val revealed = target
                 when {
-                    revealed != null -> refresh(revealed)
+                    // Keep a window around a search result; its Refresh button returns to the latest messages.
+                    revealed != null -> if (timeline(revealed).newer == null) refresh(revealed)
                     inboxOpen -> reloadInbox()
-                    else -> onDirectoryChanged()
+                    messageSearch == null -> onDirectoryChanged()
                 }
             }
             inboxOpen -> inboxOpen = false
+            messageSearch != null -> closeMessageSearch()
+        }
+    }
+
+    fun openMessageSearch() {
+        if (inboxTeam == null || closed) return
+        inboxOpen = false
+        messageSearch = messageSearch ?: MessageSearch()
+    }
+
+    private fun closeMessageSearch() {
+        messageSearchJob?.cancel()
+        messageSearch = null
+        onDirectoryChanged()
+    }
+
+    fun editMessageSearch(query: String) {
+        val search = messageSearch ?: return
+        messageSearch = search.copy(query = query)
+    }
+
+    fun submitMessageSearch(more: Boolean = false) {
+        val search = messageSearch ?: return
+        val team = inboxTeam ?: return
+        val terms = if (more) search.submitted else search.query.trim()
+        if (terms.isEmpty() || (more && (!search.more || search.loading))) return
+        val page = if (more) search.page + 1 else 0
+        messageSearchJob?.cancel()
+        val start = if (more) search.copy(loading = true, error = null) else
+            search.copy(submitted = terms, results = emptyList(), page = 0, more = false, loading = true, error = null)
+        messageSearch = start
+        val known = knownChannels().associateBy { it.id }
+        messageSearchJob = scope.launch {
+            io { api.searchPosts(session, team, terms, page, me, known) }.onSuccess { result ->
+                if (messageSearch?.submitted != terms || inboxTeam != team) return@onSuccess
+                messageSearch = messageSearch?.copy(
+                    results = (start.results + result.results).distinctBy { it.post.id },
+                    page = page,
+                    more = result.more,
+                    loading = false,
+                )
+            }.onFailure {
+                if (!handleExpired(it) && messageSearch?.submitted == terms) {
+                    messageSearch = messageSearch?.copy(loading = false, error = when {
+                        it is HttpError && it.status == 400 -> "Mattermost couldn’t understand this search."
+                        else -> "Couldn’t search messages. Try again."
+                    })
+                }
+            }
+        }
+    }
+
+    /** Opens a search result at the matching post: in its channel for root posts, or in its thread. */
+    fun openSearchResult(result: SearchResult) {
+        val search = messageSearch ?: return
+        if (search.opening != null || closed) return
+        val post = result.post
+        if (post.rootId.isBlank()) {
+            openChannelAt(result.channel, post.id)
+            return
+        }
+        messageSearch = search.copy(opening = post.id, error = null)
+        scope.launch {
+            io { api.post(session, post.rootId) }.onSuccess { root ->
+                val current = messageSearch ?: return@onSuccess
+                messageSearch = current.copy(opening = null)
+                openThreadAt(result.channel, root, post.id)
+            }.onFailure {
+                if (!handleExpired(it)) messageSearch = messageSearch?.copy(
+                    opening = null,
+                    error = if (it is HttpError && it.status in listOf(403, 404)) {
+                        "This message is no longer available."
+                    } else "Couldn’t open this message. Try again.",
+                )
+            }
+        }
+    }
+
+    private fun openChannelAt(channel: Channel, postId: String) {
+        val target = ChatTarget(channel, teamId = inboxTeam)
+        val previous = timelines[target.key]
+        timelines[target.key] = ChatTimeline(
+            target,
+            focus = postId,
+            focusRequest = (previous?.focusRequest ?: 0) + 1,
+            jumpToLatest = previous?.jumpToLatest ?: 0,
+        )
+        path = listOf(target)
+        anchoring += target.key
+        scope.launch {
+            io { api.around(session, channel, postId) }.onSuccess { page ->
+                anchoring -= target.key
+                update(target) {
+                    it.copy(posts = ordered(page.posts), older = page.older, newer = page.newer, loading = false, error = null)
+                }
+            }.onFailure { error ->
+                anchoring -= target.key
+                if (!handleExpired(error)) update(target) {
+                    it.copy(loading = false, focus = null, error = if (error is HttpError && error.status in listOf(403, 404)) {
+                        "This message is no longer available."
+                    } else "Couldn’t load this message. Try again.")
+                }
+            }
+        }
+    }
+
+    private fun openThreadAt(channel: Channel, root: Post, focus: String) {
+        val target = ChatTarget(channel, root, inboxTeam)
+        val previous = timelines[target.key]
+        timelines[target.key] = (previous ?: ChatTimeline(target)).copy(
+            focus = focus,
+            focusRequest = (previous?.focusRequest ?: 0) + 1,
+        )
+        path = listOf(target)
+        refresh(target)
+    }
+
+    fun clearFocus(target: ChatTarget, request: Int) {
+        update(target) { if (it.focusRequest == request) it.copy(focus = null) else it }
+    }
+
+    /** Leaves a window around an older post and shows the channel's latest messages. */
+    fun jumpToLatest(target: ChatTarget) {
+        val current = timelines[target.key] ?: return
+        if (current.newer == null || target.key in anchoring) return
+        timelines[target.key] = ChatTimeline(target, jumpToLatest = current.jumpToLatest + 1,
+            focusRequest = current.focusRequest)
+        refresh(target, reconcile = false)
+    }
+
+    fun loadNewer(target: ChatTarget) {
+        val current = timeline(target)
+        val cursor = current.newer ?: return
+        if (current.loading || current.loadingNewer || !fetches.add(target.key)) return
+        update(target) { it.copy(loadingNewer = true, newerError = false) }
+        scope.launch {
+            try {
+                io { api.posts(session, target.channel, after = cursor) }.onSuccess { page ->
+                    update(target) {
+                        if (it.newer != cursor) it.copy(loadingNewer = false)
+                        else it.copy(posts = ordered(page.posts + it.posts), newer = page.newer, loadingNewer = false)
+                    }
+                }.onFailure {
+                    if (!handleExpired(it)) update(target) { it.copy(loadingNewer = false, newerError = true) }
+                }
+            } finally {
+                fetches.remove(target.key)
+                if (fetchAgain.remove(target.key)) refresh(target, quiet = true, reconcile = reconcileAgain.remove(target.key))
+            }
         }
     }
 
@@ -319,7 +476,12 @@ internal class ChatController(
     }
 
     fun refresh(target: ChatTarget, quiet: Boolean = false, reconcile: Boolean = !quiet) {
-        if (closed) return
+        if (closed || target.key in anchoring) return
+        if (timelines[target.key]?.newer != null) {
+            // A window around an older post: live updates leave it alone, a full refresh shows the latest.
+            if (!quiet) jumpToLatest(target)
+            return
+        }
         if (!fetches.add(target.key)) {
             fetchAgain.add(target.key)
             if (reconcile) reconcileAgain.add(target.key)
@@ -346,6 +508,8 @@ internal class ChatController(
                     } else api.thread(session, root)
                 }.onSuccess { page ->
                     update(target) { current ->
+                        if (target.key in anchoring) return@update current
+                        if (current.newer != null) return@update current.copy(loading = false)
                         val root = page.posts.firstOrNull { it.id == target.root?.id }
                         val latest = page.posts.filterNot { it.id == root?.id }
                         val boundary = latest.minOfOrNull { it.created }
@@ -364,7 +528,7 @@ internal class ChatController(
                         )
                     }
                 }.onFailure { error ->
-                    if (!handleExpired(error)) update(target) {
+                    if (!handleExpired(error) && target.key !in anchoring) update(target) {
                         if (error is HttpError && error.status in listOf(403, 404)) {
                             it.copy(posts = emptyList(), root = null, older = null, loading = false,
                                 error = "This conversation is no longer available.")
@@ -494,10 +658,14 @@ internal class ChatController(
                 drafts.remove(target.key)
                 val revision = ++draftRevision
                 io { draftStore.write(target.key, null, revision) }
-                update(target) {
-                    it.copy(posts = ordered(it.posts + posted), jumpToLatest = it.jumpToLatest + 1)
+                if (timelines[target.key]?.newer != null) {
+                    jumpToLatest(target)
+                } else {
+                    update(target) {
+                        it.copy(posts = ordered(it.posts + posted), jumpToLatest = it.jumpToLatest + 1)
+                    }
+                    refresh(target, quiet = true)
                 }
-                refresh(target, quiet = true)
                 if (target.root != null) reloadInbox()
             } catch (e: CancellationException) {
                 throw e
@@ -560,6 +728,7 @@ internal class ChatController(
         closed = true
         stopLive()
         searchJob?.cancel()
+        messageSearchJob?.cancel()
         drafts.clear()
         timelines.clear()
         images.evictAll()
@@ -585,6 +754,7 @@ internal class ChatController(
 
     fun markVisible(target: ChatTarget, time: Long) {
         if (closed || media != null || this.target?.key != target.key || time <= (seen[target.key] ?: 0L)) return
+        if (timeline(target).newer != null) return
         val root = timeline(target).root
         val team = target.teamId
         if (target.root != null && (team == null || root?.following != true)) return

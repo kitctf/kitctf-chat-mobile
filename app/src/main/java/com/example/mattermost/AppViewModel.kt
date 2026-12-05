@@ -182,6 +182,7 @@ internal class AppViewModel(application: Application) : AndroidViewModel(applica
                 if (chat == null && draftStore != null) {
                     chat = ChatController(
                         api, active, user, context.contentResolver, viewModelScope, draftStore, drafts,
+                        knownChannels = { (screen as? Screen.Channels)?.channels.orEmpty() },
                         onUnauthorized = { expire(active) },
                         onDirectoryChanged = {
                             val state = screen as? Screen.Channels

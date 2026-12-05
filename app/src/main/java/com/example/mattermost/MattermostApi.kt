@@ -149,15 +149,82 @@ internal class MattermostApi {
         return channel(JSONObject(request(session, "/channels/direct", body)), peer)
     }
 
-    fun posts(session: Session, channel: Channel, before: String? = null): TimelinePage {
-        val cursor = before?.let { "&before=${Uri.encode(it)}" }.orEmpty()
+    fun posts(
+        session: Session,
+        channel: Channel,
+        before: String? = null,
+        after: String? = null,
+        perPage: Int = 50,
+    ): TimelinePage {
+        val cursor = before?.let { "&before=${Uri.encode(it)}" } ?: after?.let { "&after=${Uri.encode(it)}" }.orEmpty()
         val response = JSONObject(request(session,
-            "/channels/${Uri.encode(channel.id)}/posts?per_page=50&collapsedThreads=true$cursor"))
+            "/channels/${Uri.encode(channel.id)}/posts?per_page=$perPage&collapsedThreads=true$cursor"))
         val roots = parsePosts(session, response).filter { it.first.isBlank() }.map { it.second }
+        if (after != null) {
+            // The newest post of the page continues the window, even if it was deleted and filtered out.
+            val newest = response.getJSONArray("order").let { if (it.length() == 0) null else it.getString(0) }
+            return TimelinePage(roots, newer = newest?.takeIf { response.optString("next_post_id").isNotBlank() })
+        }
         return TimelinePage(
             roots,
             roots.lastOrNull()?.id?.takeIf { it != before && response.optString("prev_post_id").isNotBlank() },
         )
+    }
+
+    /** Loads the channel's root posts around [postId], which must be a root post of [channel]. */
+    fun around(session: Session, channel: Channel, postId: String): TimelinePage {
+        val focus = post(session, postId)
+        val older = posts(session, channel, before = postId, perPage = 30)
+        val newer = posts(session, channel, after = postId, perPage = 30)
+        return TimelinePage(newer.posts + focus + older.posts, older.older, newer.newer)
+    }
+
+    fun post(session: Session, id: String): Post {
+        val row = JSONObject(request(session, "/posts/${Uri.encode(id)}"))
+        if (row.optLong("delete_at") != 0L) throw HttpError(404)
+        val author = users(session, setOfNotNull(row.optString("user_id").takeIf(String::isNotBlank)))
+        return post(row, author[row.optString("user_id")]?.name.orEmpty(), files(row))
+    }
+
+    /**
+     * Searches the messages of [teamId]'s channels and the user's direct messages. The server only
+     * returns posts from channels the user is a member of.
+     */
+    fun searchPosts(
+        session: Session,
+        teamId: String,
+        terms: String,
+        page: Int,
+        me: Person,
+        known: Map<String, Channel>,
+    ): SearchPage {
+        val perPage = 20
+        val payload = JSONObject()
+            .put("terms", terms)
+            .put("is_or_search", false)
+            .put("time_zone_offset", java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 1000)
+            .put("include_deleted_channels", false)
+            .put("page", page)
+            .put("per_page", perPage)
+        val response = JSONObject(request(session, "/teams/${Uri.encode(teamId)}/posts/search", payload))
+        val count = response.getJSONArray("order").length()
+        val posts = parsePosts(session, response).map { it.second }
+        val channels = known.toMutableMap()
+        for (id in posts.map { it.channelId }.toSet() - known.keys) {
+            try {
+                channels[id] = channel(session, id, me)
+            } catch (e: HttpError) {
+                if (e.status != 403 && e.status != 404) throw e
+            }
+        }
+        val results = posts.mapNotNull { post -> channels[post.channelId]?.let { SearchResult(it, post) } }
+        return SearchPage(results, count >= perPage)
+    }
+
+    fun channel(session: Session, id: String, me: Person): Channel {
+        val row = JSONObject(request(session, "/channels/${Uri.encode(id)}"))
+        val peer = peerId(row, me.id)
+        return channel(row, peer?.let { users(session, setOf(it))[it] })
     }
 
     fun thread(session: Session, root: Post): TimelinePage {
@@ -389,6 +456,8 @@ internal class MattermostApi {
             following = row.optBoolean("is_following"),
             reactions = reactions,
             cards = cards,
+            channelId = row.optString("channel_id"),
+            rootId = row.optString("root_id"),
         )
     }
 

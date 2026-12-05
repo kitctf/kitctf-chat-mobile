@@ -28,13 +28,14 @@ internal data class Post(
     val following: Boolean = false,
     val reactions: List<Reaction> = emptyList(),
     val cards: List<MessageCard> = emptyList(),
+    val channelId: String = "",
+    val rootId: String = "",
 )
 
 internal data class Reaction(val userId: String, val emoji: String)
 internal data class MessageCard(val title: String, val text: String, val fields: List<Pair<String, String>>)
 
-internal data class TimelinePage(val posts: List<Post>, val older: String? = null)
-
+internal data class TimelinePage(val posts: List<Post>, val older: String? = null, val newer: String? = null)
 internal data class ChatTarget(val channel: Channel, val root: Post? = null, val teamId: String? = null) {
     val key: String get() = root?.id ?: channel.id
 }
@@ -66,6 +67,27 @@ internal data class ChatTimeline(
     val error: String? = null,
     val olderError: Boolean = false,
     val jumpToLatest: Int = 0,
+    // Set while the list shows a window around an older post: the newest loaded post's id, used to page
+    // towards the latest messages. Live refreshes leave such a window alone.
+    val newer: String? = null,
+    val loadingNewer: Boolean = false,
+    val newerError: Boolean = false,
+    val focus: String? = null,
+    val focusRequest: Int = 0,
+)
+
+internal data class SearchResult(val channel: Channel, val post: Post)
+internal data class SearchPage(val results: List<SearchResult>, val more: Boolean)
+
+internal data class MessageSearch(
+    val query: String = "",
+    val submitted: String = "",
+    val results: List<SearchResult> = emptyList(),
+    val page: Int = 0,
+    val more: Boolean = false,
+    val loading: Boolean = false,
+    val opening: String? = null,
+    val error: String? = null,
 )
 
 internal data class ChatMedia(val files: List<FileInfo>, val index: Int)
