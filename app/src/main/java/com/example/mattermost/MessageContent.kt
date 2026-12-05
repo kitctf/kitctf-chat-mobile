@@ -240,6 +240,25 @@ private fun AnnotatedString.Builder.addWebLink(url: String, start: Int, end: Int
     )), LinkInteractionListener { links.open(url) }), start, end)
 }
 
+/** The text of a Markdown message on one line, without its markup, for previews like a channel header. */
+internal fun plainText(message: String): String {
+    val text = StringBuilder()
+    fun walk(node: Node) {
+        for (child in node.children()) when (child) {
+            is TextNode -> text.append(child.literal)
+            is Code -> text.append(child.literal)
+            is SoftLineBreak, is HardLineBreak -> text.append(' ')
+            is Paragraph, is Heading -> {
+                if (text.isNotEmpty()) text.append(' ')
+                walk(child)
+            }
+            else -> walk(child)
+        }
+    }
+    walk(markdown.parse(message))
+    return text.toString().replace(Regex("\\s+"), " ").trim()
+}
+
 private fun Node.children(): Sequence<Node> = generateSequence(firstChild) { it.next }
 
 @Composable

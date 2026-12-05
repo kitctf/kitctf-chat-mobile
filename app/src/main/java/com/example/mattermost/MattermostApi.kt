@@ -200,6 +200,27 @@ internal class MattermostApi {
             .sortedBy { it.name.lowercase(Locale.ROOT) }
     }
 
+    /** The channel's members by name, up to a thousand. */
+    fun members(session: Session, channel: Channel): List<Person> {
+        val people = mutableListOf<Person>()
+        for (page in 0 until 5) {
+            val batch = JSONArray(request(session,
+                "/users?in_channel=${Uri.encode(channel.id)}&page=$page&per_page=200&active=true")).objects(::person)
+            people += batch
+            if (batch.size < 200) break
+        }
+        return people.sortedBy { it.name.lowercase(Locale.ROOT) }
+    }
+
+    /** The channel's pinned messages, newest first. */
+    fun pinned(session: Session, channel: Channel): List<Post> =
+        parsePosts(session, JSONObject(request(session, "/channels/${Uri.encode(channel.id)}/pinned")))
+            .map { it.second }.sortedByDescending { it.created }
+
+    fun pin(session: Session, post: Post, pinned: Boolean) {
+        request(session, "/posts/${Uri.encode(post.id)}/${if (pinned) "pin" else "unpin"}", ByteArray(0).toRequestBody())
+    }
+
     fun join(session: Session, me: Person, channel: Channel) {
         request(session, "/channels/${Uri.encode(channel.id)}/members", JSONObject().put("user_id", me.id))
     }
@@ -709,6 +730,7 @@ internal class MattermostApi {
             cards = cards,
             channelId = row.optString("channel_id"),
             rootId = row.optString("root_id"),
+            pinned = row.optBoolean("is_pinned"),
         )
     }
 

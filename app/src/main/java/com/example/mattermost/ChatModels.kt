@@ -32,6 +32,7 @@ internal data class Post(
     val rootId: String = "",
     // Shown only to this user and only until the app restarts, like a slash command's reply.
     val ephemeral: Boolean = false,
+    val pinned: Boolean = false,
 )
 
 internal data class Reaction(val userId: String, val emoji: String)
@@ -84,6 +85,14 @@ internal data class ChatTimeline(
     val unreadFrom: String? = null,
     // Set while loading a thread that has unread replies after this time, to scroll to the first of them.
     val unreadSince: Long? = null,
+)
+
+internal data class ChannelInfo(
+    val channel: Channel,
+    val members: List<Person> = emptyList(),
+    val pinned: List<Post> = emptyList(),
+    val loading: Boolean = true,
+    val error: String? = null,
 )
 
 internal data class SearchResult(val channel: Channel, val post: Post)

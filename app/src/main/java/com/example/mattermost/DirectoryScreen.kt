@@ -164,21 +164,6 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
 
     chat?.directorySearch?.let { DirectSearchDialog(it, chat) }
     chat?.channelBrowse?.let { ChannelBrowseDialog(it, chat) }
-    chat?.leaving?.let { channel ->
-        AlertDialog(
-            onDismissRequest = chat::cancelLeave,
-            title = { Text("Leave ${channel.title}?") },
-            text = {
-                Text(
-                    if (channel.isPrivate) "You need to be added again to come back. If your KITCTF groups include " +
-                        "this channel, that happens the next time you sign in."
-                    else "If your KITCTF groups include this channel, you’ll be added back the next time you sign in.",
-                )
-            },
-            confirmButton = { TextButton(onClick = { chat.leave(channel, confirmed = true) }) { Text("Leave") } },
-            dismissButton = { TextButton(onClick = chat::cancelLeave) { Text("Cancel") } },
-        )
-    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)

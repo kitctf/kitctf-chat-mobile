@@ -73,6 +73,11 @@ internal data class Emojis(
 
 internal val LocalEmojis = compositionLocalOf { Emojis() }
 
+private val emojiCode = Regex(":([a-z0-9_+-]+):")
+
+/** [text] with Mattermost's emoji shortcodes replaced by their glyphs. */
+internal fun Emojis.replaceCodes(text: String): String = emojiCode.replace(text) { glyph(it.groupValues[1]) ?: it.value }
+
 internal val emojiCategories = listOf(
     "smileys-emotion" to "Smileys & emotion",
     "people-body" to "People & body",

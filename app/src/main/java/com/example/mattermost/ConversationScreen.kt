@@ -89,7 +89,7 @@ internal fun SignedInScreen(workspace: Screen.Channels, model: AppViewModel) {
     val stateHolder = rememberSaveableStateHolder()
     val messageSearch = chat.messageSearch
     BackHandler(enabled = target != null || media != null || chat.directorySearch != null || chat.inboxOpen ||
-        messageSearch != null || chat.share != null) {
+        messageSearch != null || chat.share != null || chat.info != null) {
         chat.back()
     }
     val context = LocalContext.current
@@ -109,6 +109,7 @@ internal fun SignedInScreen(workspace: Screen.Channels, model: AppViewModel) {
     val openLink = remember(chat) { chat::openLink }
     CompositionLocalProvider(LocalLinkHandler provides openLink, LocalEmojis provides chat.emojis) {
         SignedInContent(chat, workspace, model, stateHolder)
+        LeaveDialog(chat)
     }
 }
 
@@ -122,8 +123,10 @@ private fun SignedInContent(
     val target = chat.target
     val media = chat.media
     val messageSearch = chat.messageSearch
+    val info = chat.info
     when {
         media != null -> MediaViewer(chat, media)
+        info != null -> ChannelInfoScreen(chat, info)
         target != null -> stateHolder.SaveableStateProvider(target.key) {
             ConversationScreen(chat, target)
         }
@@ -205,9 +208,20 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
             TopAppBar(
                 navigationIcon = { TextButton(onClick = chat::back) { Text("Back") } },
                 title = {
-                    Column {
+                    val emojis = LocalEmojis.current
+                    val header = remember(target.channel.header, emojis) {
+                        emojis.replaceCodes(plainText(target.channel.header)).takeIf { it.isNotBlank() }
+                    }
+                    Column(if (isThread) Modifier else Modifier.clickable { chat.openInfo(target.channel) }) {
                         Text(if (isThread) "Thread" else target.channel.title,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (!isThread && header != null) Text(
+                            header,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         if (isThread) Text(
                             target.channel.title,
                             style = MaterialTheme.typography.labelMedium,
@@ -415,8 +429,11 @@ private fun MessageRow(
             post.files.forEach { file ->
                 key(file.id) { AttachmentTile(chat, file) { chat.openMedia(post.files, file) } }
             }
-            if (post.edited) Text("edited", style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (post.edited || post.pinned) Text(
+                listOfNotNull("Pinned".takeIf { post.pinned }, "edited".takeIf { post.edited }).joinToString(" · "),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             if (post.ephemeral) Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Only visible to you", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -449,6 +466,13 @@ private fun PostMenu(post: Post, chat: ChatController, target: ChatTarget) {
                 expanded = false
                 chat.markUnread(target, post)
             })
+            if (!post.ephemeral) DropdownMenuItem(
+                text = { Text(if (post.pinned) "Unpin from channel" else "Pin to channel") },
+                onClick = {
+                    expanded = false
+                    chat.pin(target, post)
+                },
+            )
             DropdownMenuItem(text = { Text("Copy link") }, onClick = {
                 expanded = false
                 copy("Message link", chat.permalink(post))

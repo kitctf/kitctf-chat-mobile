@@ -98,6 +98,9 @@ internal class ChatController(
     var browse: String? by mutableStateOf(null)
         private set
     private val ephemeral = mutableStateMapOf<String, List<Post>>()
+    var info: ChannelInfo? by mutableStateOf(null)
+        private set
+    private var infoJob: Job? = null
     // Something another app shared, while the user picks where it goes.
     var share: IncomingShare? by mutableStateOf(null)
         private set
@@ -318,6 +321,7 @@ internal class ChatController(
     fun back() {
         when {
             media != null -> media = null
+            info != null -> closeInfo()
             directorySearch != null -> closeSearch()
             path.isNotEmpty() -> {
                 heldUnread -= path.last().key
@@ -764,6 +768,55 @@ internal class ChatController(
         }
     }
 
+    fun openInfo(channel: Channel) {
+        if (closed) return
+        info = ChannelInfo(channel)
+        loadInfo(channel)
+    }
+
+    private fun loadInfo(channel: Channel) {
+        infoJob?.cancel()
+        infoJob = scope.launch {
+            io { api.members(session, channel) to api.pinned(session, channel) }.onSuccess { (members, pinned) ->
+                if (info?.channel?.id == channel.id) info = info?.copy(members = members, pinned = pinned, loading = false)
+            }.onFailure {
+                if (!handleExpired(it) && info?.channel?.id == channel.id) {
+                    info = info?.copy(loading = false, error = "Couldn’t load this channel’s details.")
+                }
+            }
+        }
+    }
+
+    fun closeInfo() {
+        infoJob?.cancel()
+        info = null
+    }
+
+    /** Shows a pinned message in its conversation. */
+    fun openPinned(post: Post) {
+        closeInfo()
+        if (closed || linkJob?.isActive == true) return
+        linkJob = scope.launch { openPostLink(post.id) }
+    }
+
+    fun pin(target: ChatTarget, post: Post) {
+        if (closed) return
+        val pinned = !post.pinned
+        scope.launch {
+            io { api.pin(session, post, pinned) }.onSuccess {
+                update(target) { current ->
+                    fun withPin(item: Post) = if (item.id == post.id) item.copy(pinned = pinned) else item
+                    current.copy(posts = current.posts.map(::withPin), root = current.root?.let(::withPin))
+                }
+                notice = if (pinned) "Pinned to the channel" else "Unpinned"
+            }.onFailure {
+                if (!handleExpired(it)) notice = if (it is HttpError && it.status == 403) {
+                    "You can’t change pins in this channel."
+                } else "Couldn’t change the pin. Try again."
+            }
+        }
+    }
+
     fun startShare(incoming: IncomingShare) {
         if (closed) return
         share?.let { cancelShare() }
@@ -857,6 +910,7 @@ internal class ChatController(
             }.onSuccess {
                 if (closed) return@onSuccess
                 path = path.filter { it.channel.id != channel.id }
+                if (info?.channel?.id == channel.id) closeInfo()
                 onDirectoryChanged()
             }.onFailure {
                 if (!handleExpired(it)) notice = if (channel.isDirect) "Couldn’t close this conversation. Try again."
@@ -1229,6 +1283,7 @@ internal class ChatController(
         mentionJob?.cancel()
         linkJob?.cancel()
         browseJob?.cancel()
+        infoJob?.cancel()
         mentionCache.clear()
         ephemeral.clear()
         drafts.clear()
