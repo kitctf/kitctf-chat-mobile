@@ -676,6 +676,10 @@ internal class ChatController(
         if (index >= 0) media = ChatMedia(visual, index)
     }
 
+    /** The other person in a direct message, or null for other channels. */
+    fun peerId(channel: Channel): String? =
+        if (channel.type == "D") channel.slug.split("__").firstOrNull { it != me.id } ?: me.id else null
+
     fun owns(post: Post): Boolean = !post.system && post.authorId == me.id
 
     fun reacted(reactions: List<Reaction>): Boolean = reactions.any { it.userId == me.id }

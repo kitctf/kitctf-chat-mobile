@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Badge
 import androidx.compose.material3.FilledTonalButton
@@ -80,6 +82,26 @@ internal fun Avatar(name: String, key: String, size: Dp = 36.dp, modifier: Modif
             fontSize = (size.value * 0.42f).sp,
             style = MaterialTheme.typography.labelLarge,
         )
+    }
+}
+
+/** A conversation's picture: the other person's for a direct message, a group or channel icon otherwise. */
+@Composable
+internal fun ConversationIcon(channel: Channel, peerId: String?, size: Dp = 40.dp) {
+    val background = MaterialTheme.colorScheme.surfaceContainerHighest
+    val tint = MaterialTheme.colorScheme.onSurfaceVariant
+    when (channel.type) {
+        "D" -> Avatar(channel.name, peerId ?: channel.id, size)
+        "G" -> Box(Modifier.size(size).background(background, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(AppIcons.Group, null, Modifier.size(size * 0.5f), tint = tint)
+        }
+        else -> Box(
+            Modifier.size(size).background(background, RoundedCornerShape(size * 0.3f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (channel.isPrivate) Icon(Icons.Filled.Lock, "Private", Modifier.size(size * 0.45f), tint = tint)
+            else Icon(AppIcons.Channel, null, Modifier.size(size * 0.5f), tint = tint)
+        }
     }
 }
 

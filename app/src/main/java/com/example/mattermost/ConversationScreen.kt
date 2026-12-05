@@ -2,6 +2,14 @@ package com.example.mattermost
 
 import android.text.format.DateUtils
 import android.widget.Toast
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -264,41 +272,7 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
     Scaffold(
         modifier = Modifier.imePadding(),
         topBar = {
-            TopAppBar(
-                navigationIcon = { TextButton(onClick = chat::back) { Text("Back") } },
-                title = {
-                    val emojis = LocalEmojis.current
-                    val header = remember(target.channel.header, emojis) {
-                        emojis.replaceCodes(plainText(target.channel.header)).takeIf { it.isNotBlank() }
-                    }
-                    Column(if (isThread) Modifier else Modifier.clickable { chat.openInfo(target.channel) }) {
-                        Text(if (isThread) "Thread" else target.channel.title,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (!isThread && header != null) Text(
-                            header,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (isThread) Text(
-                            target.channel.title,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                },
-                actions = {
-                    if (isThread && target.teamId != null && timeline.root != null) {
-                        TextButton(onClick = { chat.toggleFollow(target) }, enabled = !chat.followBusy) {
-                            Text(if (timeline.root.following) "Unfollow" else "Follow")
-                        }
-                    }
-                    TextButton(onClick = { chat.refresh(target) }, enabled = !timeline.loading) { Text("Refresh") }
-                },
-            )
+            ConversationTopBar(chat, target, timeline)
         },
         bottomBar = { Composer(chat, target) },
     ) { padding ->
@@ -415,6 +389,88 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
         }
     }
     selecting?.let { SelectTextDialog(it.message) { selecting = null } }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ConversationTopBar(chat: ChatController, target: ChatTarget, timeline: ChatTimeline) {
+    val isThread = target.root != null
+    val channel = target.channel
+    TopAppBar(
+        navigationIcon = { BackButton(chat::back) },
+        title = {
+            val emojis = LocalEmojis.current
+            val header = remember(channel.header, emojis) {
+                emojis.replaceCodes(plainText(channel.header)).takeIf { it.isNotBlank() }
+            }
+            Row(
+                if (isThread) Modifier else Modifier.clip(MaterialTheme.shapes.small)
+                    .clickable(onClickLabel = "Channel info") { chat.openInfo(channel) },
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (!isThread) ConversationIcon(channel, chat.peerId(channel), 36.dp)
+                Column {
+                    Text(if (isThread) "Thread" else channel.name, style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val subtitle = if (isThread) channel.title else header
+                    if (subtitle != null) Text(
+                        subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        },
+        actions = {
+            val root = timeline.root
+            if (isThread && target.teamId != null && root != null) FilterChip(
+                selected = root.following,
+                onClick = { chat.toggleFollow(target) },
+                enabled = !chat.followBusy,
+                label = { Text(if (root.following) "Following" else "Follow") },
+                leadingIcon = if (root.following) ({ Icon(Icons.Filled.Check, null, Modifier.size(18.dp)) }) else null,
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ),
+            )
+            var menu by remember { mutableStateOf(false) }
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More options") }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    if (!isThread) DropdownMenuItem(
+                        text = { Text(if (channel.isDirect) "Conversation info" else "Channel info") },
+                        leadingIcon = { Icon(Icons.Filled.Info, null) },
+                        onClick = {
+                            menu = false
+                            chat.openInfo(channel)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Refresh") },
+                        leadingIcon = { Icon(Icons.Filled.Refresh, null) },
+                        enabled = !timeline.loading,
+                        onClick = {
+                            menu = false
+                            chat.refresh(target)
+                        },
+                    )
+                    if (!isThread) DropdownMenuItem(
+                        text = { Text(if (channel.isDirect) "Close conversation" else "Leave channel") },
+                        leadingIcon = { Icon(AppIcons.Logout, null) },
+                        onClick = {
+                            menu = false
+                            chat.leave(channel)
+                        },
+                    )
+                }
+            }
+        },
+    )
 }
 
 /** Jumps to the latest message; [unseen] marks that new ones arrived while scrolled back. */
