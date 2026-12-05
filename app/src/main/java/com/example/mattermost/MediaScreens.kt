@@ -350,29 +350,44 @@ private fun saveAttachment(chat: ChatController, context: Context, file: FileInf
 internal fun MediaViewer(chat: ChatController, media: ChatMedia) {
     val window = LocalActivity.current?.window
     var chrome by remember { mutableStateOf(true) }
-    DisposableEffect(window) {
-        val bars = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
-        val lightStatus = bars?.isAppearanceLightStatusBars
-        bars?.isAppearanceLightStatusBars = false
-        bars?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        onDispose {
-            if (lightStatus != null) bars.isAppearanceLightStatusBars = lightStatus
-            bars?.show(WindowInsetsCompat.Type.systemBars())
-        }
-    }
-    LaunchedEffect(window, chrome) {
-        val bars = window?.let { WindowCompat.getInsetsController(it, it.decorView) } ?: return@LaunchedEffect
-        if (chrome) bars.show(WindowInsetsCompat.Type.systemBars()) else bars.hide(WindowInsetsCompat.Type.systemBars())
-    }
-    val pager = rememberPagerState(initialPage = media.index) { media.items.size }
-    var zoomed by remember(pager.currentPage) { mutableStateOf(false) }
-    val scrim = Color.Black.copy(alpha = 0.6f)
     // How far the picture has been dragged up or down, and how far that is out of the way, from 0 to 1.
     var drag by remember { mutableFloatStateOf(0f) }
     var height by remember { mutableIntStateOf(1) }
     val away = (abs(drag) / height).coerceIn(0f, 1f)
+    // How much of the screen below shows through the black, as the picture is dragged away.
+    val through = (away * 3f).coerceAtMost(1f)
+    // The status bar's icons as the screen below has them.
+    val belowLightStatus = remember {
+        window?.let { WindowCompat.getInsetsController(it, it.decorView).isAppearanceLightStatusBars }
+    }
+    DisposableEffect(window) {
+        val bars = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+        bars?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        onDispose {
+            if (belowLightStatus != null) bars?.isAppearanceLightStatusBars = belowLightStatus
+            bars?.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+    // The system's bars come back while a picture is dragged, so that the screen showing through is laid out as it
+    // will be, and their icons turn to suit it once it is the more visible.
+    val dragging = drag != 0f
+    LaunchedEffect(window, chrome, dragging) {
+        val bars = window?.let { WindowCompat.getInsetsController(it, it.decorView) } ?: return@LaunchedEffect
+        if (chrome || dragging) bars.show(WindowInsetsCompat.Type.systemBars())
+        else bars.hide(WindowInsetsCompat.Type.systemBars())
+    }
+    val belowShows = through > 0.5f
+    LaunchedEffect(window, belowShows) {
+        val bars = window?.let { WindowCompat.getInsetsController(it, it.decorView) } ?: return@LaunchedEffect
+        bars.isAppearanceLightStatusBars = belowShows && belowLightStatus == true
+    }
+    val pager = rememberPagerState(initialPage = media.index) { media.items.size }
+    var zoomed by remember(pager.currentPage) { mutableStateOf(false) }
+    val scrim = Color.Black.copy(alpha = 0.6f)
     val flung = with(LocalDensity.current) { DISMISS_VELOCITY.toPx() }
-    Box(Modifier.fillMaxSize().background(Color.Black).onSizeChanged { height = it.height.coerceAtLeast(1) }) {
+    Box(Modifier.fillMaxSize()
+        .background(Color.Black.copy(alpha = 1f - through))
+        .onSizeChanged { height = it.height.coerceAtLeast(1) }) {
         HorizontalPager(
             state = pager,
             userScrollEnabled = !zoomed,

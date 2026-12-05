@@ -1,5 +1,6 @@
 package com.example.mattermost
 
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import android.text.format.DateUtils
 import android.widget.Toast
 import android.net.Uri
@@ -178,8 +179,26 @@ private fun SignedInContent(
     val messageSearch = chat.messageSearch
     val info = chat.info
     val catchUp = chat.catchUp
+    // The viewer lies over the screen it was opened from, which shows through as a picture is dragged away. Out of
+    // sight, that screen is left out of what accessibility services read.
+    Box(if (media != null) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {
+        ScreenBelowMedia(chat, workspace, model, stateHolder, target, info, catchUp, messageSearch)
+    }
+    if (media != null) MediaViewer(chat, media)
+}
+
+@Composable
+private fun ScreenBelowMedia(
+    chat: ChatController,
+    workspace: Screen.Channels,
+    model: AppViewModel,
+    stateHolder: SaveableStateHolder,
+    target: ChatTarget?,
+    info: ChannelInfo?,
+    catchUp: CatchUp?,
+    messageSearch: MessageSearch?,
+) {
     when {
-        media != null -> MediaViewer(chat, media)
         info != null -> ChannelInfoScreen(chat, info)
         target != null -> stateHolder.SaveableStateProvider(target.key) {
             ConversationScreen(chat, target)
