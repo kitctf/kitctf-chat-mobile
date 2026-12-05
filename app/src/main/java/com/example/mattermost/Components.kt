@@ -77,6 +77,7 @@ internal object AppIcons {
     val Mention: Painter @Composable get() = painterResource(R.drawable.ic_alternate_email)
     val Channel: Painter @Composable get() = painterResource(R.drawable.ic_tag)
     val Download: Painter @Composable get() = painterResource(R.drawable.ic_download)
+    val Folder: Painter @Composable get() = painterResource(R.drawable.ic_folder_open)
     val Logout: Painter @Composable get() = painterResource(R.drawable.ic_logout)
     val Group: Painter @Composable get() = painterResource(R.drawable.ic_group)
     val NewMessage: Painter @Composable get() = painterResource(R.drawable.ic_edit_square)

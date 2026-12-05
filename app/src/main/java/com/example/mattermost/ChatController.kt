@@ -106,6 +106,8 @@ internal class ChatController(
     var browse: String? by mutableStateOf(null)
         private set
     private val ephemeral = mutableStateMapOf<String, List<Post>>()
+    /** Where the user saved copies of attachments this session, by file ID. */
+    val savedFiles = mutableStateMapOf<String, Uri>()
     var info: ChannelInfo? by mutableStateOf(null)
         private set
     private var infoJob: Job? = null

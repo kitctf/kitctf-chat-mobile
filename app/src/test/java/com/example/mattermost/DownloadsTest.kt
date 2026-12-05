@@ -17,4 +17,11 @@ class DownloadsTest {
         assertEquals("file", Downloads.safeName(".part"))
         assertEquals("ab", Downloads.safeName("a\u0000b"))
     }
+
+    @Test
+    fun findsTheFolderOfASharedStorageDocument() {
+        assertEquals("primary:Download/ctf", Downloads.folderOfPath("primary:Download/ctf/notes.txt", ':'))
+        assertEquals("primary:", Downloads.folderOfPath("primary:notes.txt", ':'))
+        assertEquals(null, Downloads.folderOfPath("notes.txt", ':'))
+    }
 }

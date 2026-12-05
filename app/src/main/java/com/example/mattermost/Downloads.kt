@@ -1,7 +1,9 @@
 package com.example.mattermost
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import java.io.File
@@ -53,6 +55,44 @@ internal object Downloads {
             staging.delete()
         }
     }
+
+    /**
+     * Opens the Files app at the folder holding [saved], a document the user saved, falling back to opening the
+     * document itself when the folder can't be worked out. False if nothing could open.
+     */
+    fun showFolder(context: Context, saved: Uri, type: String): Boolean {
+        val attempts = listOfNotNull(
+            folderOf(saved)?.let { Intent(Intent.ACTION_VIEW).setDataAndType(it, DocumentsContract.Document.MIME_TYPE_DIR) },
+            Intent(Intent.ACTION_VIEW).setDataAndType(saved, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+        )
+        return attempts.any { runCatching { context.startActivity(it) }.isSuccess }
+    }
+
+    /**
+     * The folder holding [document]. Only the system's own providers answer that question for an ordinary app, so
+     * this reads it off their document IDs: "primary:Download/a.pdf" on shared storage, "raw:/storage/…/a.pdf" or a
+     * MediaStore ID, which lives in Downloads, from the Downloads provider.
+     */
+    internal fun folderOf(document: Uri): Uri? {
+        val authority = document.authority ?: return null
+        val id = runCatching { DocumentsContract.getDocumentId(document) }.getOrNull() ?: return null
+        val folder = when (authority) {
+            EXTERNAL_STORAGE -> folderOfPath(id, ':')
+            DOWNLOADS -> if (id.startsWith("raw:")) "raw:" + (id.removePrefix("raw:").substringBeforeLast('/', "").ifEmpty { return null }) else "downloads"
+            else -> return null
+        }
+        return DocumentsContract.buildDocumentUri(authority, folder)
+    }
+
+    /** "volume:a/b/c" to "volume:a/b", and "volume:c" to "volume:", the volume's top. */
+    internal fun folderOfPath(id: String, separator: Char): String? {
+        val volume = id.substringBefore(separator, "").ifEmpty { return null }
+        val path = id.substringAfter(separator)
+        return "$volume$separator" + path.substringBeforeLast('/', "")
+    }
+
+    private const val EXTERNAL_STORAGE = "com.android.externalstorage.documents"
+    private const val DOWNLOADS = "com.android.providers.downloads.documents"
 
     private fun download(chat: ChatController, file: FileInfo, write: (java.io.InputStream) -> Unit) {
         val request = Request.Builder().url(chat.api.fileUrl(chat.session, file)).build()

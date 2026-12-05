@@ -292,7 +292,7 @@ private fun FileRow(
 
 /**
  * A file that isn't shown inline. A tap downloads it and opens it in an app that can show it; the button next to it
- * saves a copy wherever the user picks.
+ * saves a copy wherever the user picks, and once it has, shows that copy's folder in the Files app.
  */
 @Composable
 private fun AttachmentFile(chat: ChatController, file: FileInfo) {
@@ -301,13 +301,14 @@ private fun AttachmentFile(chat: ChatController, file: FileInfo) {
     var status by remember(file.id) { mutableStateOf<String?>(null) }
     var busy by remember(file.id) { mutableStateOf(false) }
     val type = Downloads.type(file)
+    val saved = chat.savedFiles[file.id]
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(type)) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         busy = true
         status = null
         scope.launch {
             io { Downloads.save(chat, context, file, uri) }
-                .onSuccess { status = "Saved" }
+                .onSuccess { chat.savedFiles[file.id] = uri }
                 .onFailure {
                     chat.reportMediaError(it)
                     status = "Couldn’t save this file"
@@ -342,11 +343,16 @@ private fun AttachmentFile(chat: ChatController, file: FileInfo) {
     FileRow(
         file,
         AppIcons.File,
-        listOfNotNull(size, status).joinToString(" · "),
+        listOfNotNull(size, status ?: "Saved".takeIf { saved != null }).joinToString(" · "),
         Modifier.clickable(enabled = !busy, onClickLabel = "Open file", onClick = open),
     ) {
         Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
             if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            else if (saved != null) IconButton({
+                if (!Downloads.showFolder(context, saved, type)) status = "Couldn’t open the folder"
+            }) {
+                Icon(AppIcons.Folder, "Show in Files", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             else IconButton({ save.launch(Downloads.safeName(file.name)) }) {
                 Icon(AppIcons.Download, "Save a copy", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
