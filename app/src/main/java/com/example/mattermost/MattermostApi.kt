@@ -58,6 +58,11 @@ internal data class Server(
 )
 
 internal class Session(val server: Server, val token: String)
+/** Channels first by name, then direct messages by their latest message. */
+internal val channelOrder: Comparator<Channel> = compareBy<Channel> { it.isDirect }
+    .thenByDescending { if (it.isDirect) it.lastPost else 0 }
+    .thenBy { it.name.lowercase(Locale.ROOT) }
+
 internal data class Team(val id: String, val name: String, val slug: String = "")
 internal data class Channel(
     val id: String,
@@ -70,6 +75,8 @@ internal data class Channel(
     val slug: String = "",
     val header: String = "",
     val purpose: String = "",
+    // Only mentions mark the channel unread.
+    val muted: Boolean = false,
 ) {
     val isPrivate: Boolean get() = type == "P"
     val isDirect: Boolean get() = type == "D" || type == "G"
@@ -144,9 +151,9 @@ internal class MattermostApi {
             channel.copy(
                 unread = !muted && row.optLong("total_msg_count_root") > member.optLong("msg_count_root"),
                 mentions = member.optInt("mention_count_root"),
+                muted = muted,
             )
-        }.sortedWith(compareBy<Channel> { it.isDirect }.thenByDescending { if (it.isDirect) it.lastPost else 0 }
-            .thenBy { it.name.lowercase(Locale.ROOT) })
+        }.sortedWith(channelOrder)
     }
 
     fun searchUsers(session: Session, query: String): List<Person> =
@@ -444,16 +451,20 @@ internal class MattermostApi {
                     val event = message.optString("event")
                     val channel = message.optJSONObject("broadcast")?.optString("channel_id")
                         ?.takeIf { it.isNotBlank() }
+                    val data = message.optJSONObject("data")
                     when (event) {
                         "hello" -> trySend(LiveEvent.Connected)
-                        "posted" -> trySend(LiveEvent.Changed(channel, true))
-                        "post_edited", "post_deleted" -> trySend(LiveEvent.Changed(channel, true, reconcile = true))
+                        "posted" -> trySend(posted(data) ?: LiveEvent.Changed(channel, true))
+                        "post_edited" -> trySend(LiveEvent.Changed(channel, false, reconcile = true))
+                        "post_deleted" -> trySend(LiveEvent.Changed(channel, true, reconcile = true))
                         "reaction_added", "reaction_removed" -> trySend(LiveEvent.Changed(channel, false))
+                        "channel_viewed" -> data?.optString("channel_id")?.takeIf { it.isNotBlank() }
+                            ?.let { trySend(LiveEvent.Viewed(it)) }
                         "thread_updated", "thread_read_changed", "thread_follow_changed" -> {
                             val root = message.optJSONObject("data")?.optString("thread_id")
                             trySend(LiveEvent.ThreadChanged(root?.takeIf(String::isNotBlank)))
                         }
-                        "channel_viewed", "multiple_channels_viewed", "channel_created",
+                        "multiple_channels_viewed", "channel_created",
                         "channel_updated", "channel_deleted", "direct_added", "group_added",
                         "user_added", "user_removed", "added_to_team", "leave_team" ->
                             trySend(LiveEvent.Changed(null, true))
@@ -472,6 +483,20 @@ internal class MattermostApi {
             },
         )
         awaitClose { socket.cancel() }
+    }
+
+    private fun posted(data: JSONObject?): LiveEvent.Posted? {
+        val post = data?.optString("post")?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return null
+        val mentions = data.optString("mentions").takeIf { it.isNotBlank() }
+            ?.let { runCatching { JSONArray(it) }.getOrNull() }
+        return LiveEvent.Posted(
+            channelId = post.optString("channel_id").takeIf { it.isNotBlank() } ?: return null,
+            channelType = data.optString("channel_type"),
+            rootId = post.optString("root_id"),
+            senderId = post.optString("user_id"),
+            created = post.optLong("create_at"),
+            mentions = mentions?.let { list -> List(list.length()) { list.optString(it) }.toSet() }.orEmpty(),
+        )
     }
 
     fun logout(session: Session) {

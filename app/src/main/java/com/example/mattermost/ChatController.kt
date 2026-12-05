@@ -45,6 +45,8 @@ internal class ChatController(
     private val knownChannels: () -> List<Channel>,
     private val onUnauthorized: () -> Unit,
     private val onDirectoryChanged: () -> Unit,
+    // Changes a channel in the directory; false if the directory doesn't have it.
+    private val updateChannel: (String, (Channel) -> Channel) -> Boolean,
 ) {
     var path: List<ChatTarget> by mutableStateOf(emptyList())
         private set
@@ -929,6 +931,8 @@ internal class ChatController(
                             threads = event.channelId != null,
                             reconcile = event.reconcile && event.channelId == target?.channel?.id,
                         )
+                        is LiveEvent.Posted -> onPosted(event)
+                        is LiveEvent.Viewed -> updateChannel(event.channelId) { it.copy(unread = false, mentions = 0) }
                         is LiveEvent.ThreadChanged -> scheduleSync(
                             directory = false,
                             channel = event.rootId != null && target?.root?.id == event.rootId,
@@ -963,6 +967,23 @@ internal class ChatController(
         images.evictAll()
     }
 
+    /** Updates the directory for a new post without reloading it; replies show up through thread events. */
+    private fun onPosted(event: LiveEvent.Posted) {
+        val counts = event.rootId.isBlank() && event.senderId != me.id
+        val known = updateChannel(event.channelId) { channel ->
+            channel.copy(
+                lastPost = maxOf(channel.lastPost, event.created),
+                unread = channel.unread || counts && !channel.muted,
+                mentions = channel.mentions + if (counts && (channel.isDirect || me.id in event.mentions)) 1 else 0,
+            )
+        }
+        scheduleSync(
+            directory = !known && event.channelType in setOf("D", "G"),
+            channel = event.channelId == target?.channel?.id,
+            threads = false,
+        )
+    }
+
     private fun scheduleSync(directory: Boolean, channel: Boolean, threads: Boolean, reconcile: Boolean = false) {
         dirtyDirectory = dirtyDirectory || directory
         dirtyChannel = dirtyChannel || channel
@@ -994,7 +1015,8 @@ internal class ChatController(
                 else api.markViewed(session, target.channel)
             }.onSuccess {
                 seen[target.key] = time
-                if (root != null) reloadInbox() else onDirectoryChanged()
+                if (root != null) reloadInbox()
+                else if (!updateChannel(target.channel.id) { it.copy(unread = false, mentions = 0) }) onDirectoryChanged()
             }.onFailure { handleExpired(it) }
             reading.remove(target.key)
             if (!closed && this@ChatController.target?.key == target.key) {

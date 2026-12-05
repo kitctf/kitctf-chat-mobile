@@ -190,6 +190,15 @@ internal class AppViewModel(application: Application) : AndroidViewModel(applica
                                 viewModelScope.launch { loadWorkspace(active, current = state, quiet = true) }
                             }
                         },
+                        updateChannel = { id, change ->
+                            val state = screen as? Screen.Channels
+                            val index = state?.channels?.indexOfFirst { it.id == id } ?: -1
+                            if (state != null && index >= 0) {
+                                val channels = state.channels.toMutableList().apply { this[index] = change(this[index]) }
+                                screen = state.copy(channels = channels.sortedWith(channelOrder))
+                            }
+                            index >= 0
+                        },
                     )
                 }
                 screen = workspace

@@ -122,4 +122,13 @@ internal sealed interface LiveEvent {
     data class Failure(val status: Int?) : LiveEvent
     data class Changed(val channelId: String?, val workspace: Boolean, val reconcile: Boolean = false) : LiveEvent
     data class ThreadChanged(val rootId: String?) : LiveEvent
+    data class Posted(
+        val channelId: String,
+        val channelType: String,
+        val rootId: String,
+        val senderId: String,
+        val created: Long,
+        val mentions: Set<String>,
+    ) : LiveEvent
+    data class Viewed(val channelId: String) : LiveEvent
 }
