@@ -50,6 +50,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,10 +70,6 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
     var menuOpen by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var teamOpen by remember { mutableStateOf(false) }
-    val sections = listOf(
-        "Channels" to state.channels.filterNot { it.isDirect },
-        "Direct messages" to state.channels.filter { it.isDirect },
-    )
     Scaffold(
         topBar = {
             TopAppBar(
@@ -183,14 +180,12 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                         )
                     }
                 }
-                sections.forEach { (label, channels) ->
-                    if (channels.isNotEmpty()) item { SectionHeader(label) }
-                    items(channels, key = { it.id }) { channel ->
-                        DirectoryRow(channel, chat?.peerId(channel),
-                            leave = chat?.takeIf { it.share == null }?.let { { it.leave(channel) } }) {
-                            if (chat?.share != null) chat.shareTo(channel, state.team?.id)
-                            else chat?.openChannel(channel, state.team?.id)
-                        }
+                // One list, latest first, like a chat app's.
+                items(state.channels, key = { it.id }) { channel ->
+                    DirectoryRow(channel, chat, Modifier.animateItem(),
+                        leave = chat?.takeIf { it.share == null }?.let { { it.leave(channel) } }) {
+                        if (chat?.share != null) chat.shareTo(channel, state.team?.id)
+                        else chat?.openChannel(channel, state.team?.id)
                     }
                 }
             }
@@ -208,13 +203,12 @@ private fun MenuItem(label: String, icon: Painter, onClick: () -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun DirectoryRow(channel: Channel, peerId: String?, leave: (() -> Unit)?, open: () -> Unit) {
-    val strong = channel.unread || channel.mentions > 0
+private fun DirectoryRow(channel: Channel, chat: ChatController?, modifier: Modifier, leave: (() -> Unit)?, open: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     // Town Square can't be left.
     val canLeave = leave != null && (channel.isDirect || channel.slug != "town-square")
-    Box {
-        DirectoryItem(channel, peerId, strong, Modifier.combinedClickable(
+    Box(modifier) {
+        DirectoryItem(channel, chat, Modifier.combinedClickable(
             onClick = open,
             onLongClick = if (canLeave) ({ menu = true }) else null,
         ))
@@ -230,33 +224,61 @@ private fun DirectoryRow(channel: Channel, peerId: String?, leave: (() -> Unit)?
     }
 }
 
+/** A conversation in the list: its picture, its name and latest message, when that was sent, and what's unread. */
 @Composable
-private fun DirectoryItem(channel: Channel, peerId: String?, strong: Boolean, modifier: Modifier) {
-    val context = LocalContext.current
-    ListItem(
-        modifier = modifier,
-        headlineContent = {
-            Text(
-                channel.name,
-                fontWeight = if (strong) FontWeight.SemiBold else FontWeight.Normal,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
-        leadingContent = { ConversationIcon(channel, peerId, 40.dp) },
-        trailingContent = {
-            // Side by side, so that unread rows are as tall as the others.
+private fun DirectoryItem(channel: Channel, chat: ChatController?, modifier: Modifier) {
+    val strong = channel.unread || channel.mentions > 0
+    if (chat != null) LaunchedEffect(channel.id, channel.lastPost) { chat.loadPreview(channel) }
+    val latest = chat?.preview(channel)
+    val emojis = LocalEmojis.current
+    val line = remember(latest, emojis) {
+        latest?.let { post ->
+            // In a direct message, the other person's messages need no name.
+            val sender = when {
+                post.system -> null
+                chat.owns(post) -> "You"
+                channel.type == "D" -> null
+                else -> post.author.substringBefore(' ')
+            }
+            previewLine(emojis.replaceCodes(plainText(post.message)), post.files.map { it.name }, sender)
+        }.orEmpty()
+    }
+    Row(
+        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ConversationIcon(channel, chat?.peerId(channel), 52.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    channel.name,
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = if (strong) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 if (channel.lastPost > 0) Text(
-                    activityLabel(channel.lastPost, is24Hour = DateFormat.is24HourFormat(context)),
-                    style = MaterialTheme.typography.labelSmall,
+                    activityLabel(channel.lastPost, is24Hour = DateFormat.is24HourFormat(LocalContext.current)),
+                    style = MaterialTheme.typography.labelMedium,
                     color = if (strong && !channel.muted) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    line,
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (strong) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 UnreadBadge(channel.mentions, channel.unread, channel.muted)
             }
-        },
-    )
+        }
+    }
 }
 
 @Composable

@@ -60,8 +60,8 @@ internal data class Server(
 
 internal class Session(val server: Server, val token: String)
 /** Channels first by name, then direct messages by their latest message. */
-internal val channelOrder: Comparator<Channel> = compareBy<Channel> { it.isDirect }
-    .thenByDescending { if (it.isDirect) it.lastPost else 0 }
+/** Like a chat app's list: the conversation with the latest message first. */
+internal val channelOrder: Comparator<Channel> = compareByDescending<Channel> { it.lastPost }
     .thenBy { it.name.lowercase(Locale.ROOT) }
 
 internal data class Team(val id: String, val name: String, val slug: String = "")
@@ -263,6 +263,11 @@ internal class MattermostApi {
             roots.lastOrNull()?.id?.takeIf { it != before && response.optString("prev_post_id").isNotBlank() },
         )
     }
+
+    /** The channel's latest message, replies included, or null if it has none or it was deleted. */
+    fun latestPost(session: Session, channel: Channel): Post? =
+        parsePosts(session, JSONObject(request(session, "/channels/${Uri.encode(channel.id)}/posts?per_page=1")))
+            .firstOrNull()?.second
 
     /** Loads the channel's root posts around [postId], which must be a root post of [channel]. */
     fun around(session: Session, channel: Channel, postId: String): TimelinePage {

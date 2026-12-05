@@ -107,4 +107,13 @@ class TextQueriesTest {
         assertEquals(listOf("+1", "heart", "joy", "eyes", "tada", "white_check_mark"), quickReactions(emptyList()))
         assertEquals(listOf("rocket", "heart", "+1", "joy", "eyes", "tada"), quickReactions(listOf("rocket", "heart")))
     }
+
+    @Test
+    fun previewLinesFitOnOneLine() {
+        assertEquals("Alice: first second", previewLine("  first\n\n second ", emptyList(), "Alice"))
+        assertEquals("hi", previewLine("hi", emptyList(), null))
+        assertEquals("You: 📎 notes.txt", previewLine("", listOf("notes.txt"), "You"))
+        assertEquals("📎 2 files", previewLine(" ", listOf("a.png", "b.png"), null))
+        assertEquals("", previewLine("", emptyList(), "Alice"))
+    }
 }
