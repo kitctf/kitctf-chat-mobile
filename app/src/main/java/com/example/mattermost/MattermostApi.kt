@@ -153,14 +153,15 @@ internal class MattermostApi {
         val cursor = before?.let { "&before=${Uri.encode(it)}" }.orEmpty()
         val response = JSONObject(request(session,
             "/channels/${Uri.encode(channel.id)}/posts?per_page=50&collapsedThreads=true$cursor"))
+        val roots = parsePosts(session, response).filter { it.first.isBlank() }.map { it.second }
         return TimelinePage(
-            parsePosts(session, response).filter { it.first.isBlank() }.map { it.second },
-            response.optString("prev_post_id").takeIf { it.isNotBlank() && it != before },
+            roots,
+            roots.lastOrNull()?.id?.takeIf { it != before && response.optString("prev_post_id").isNotBlank() },
         )
     }
 
     fun thread(session: Session, root: Post): TimelinePage {
-        val response = JSONObject(request(session, "/posts/${Uri.encode(root.id)}/thread"))
+        val response = JSONObject(request(session, "/posts/${Uri.encode(root.id)}/thread?collapsedThreads=true"))
         return TimelinePage(parsePosts(session, response).map { it.second })
     }
 
@@ -248,7 +249,8 @@ internal class MattermostApi {
                         ?.takeIf { it.isNotBlank() }
                     when (event) {
                         "hello" -> trySend(LiveEvent.Connected)
-                        "posted", "post_edited", "post_deleted" -> trySend(LiveEvent.Changed(channel, true))
+                        "posted" -> trySend(LiveEvent.Changed(channel, true))
+                        "post_edited", "post_deleted" -> trySend(LiveEvent.Changed(channel, true, reconcile = true))
                         "channel_viewed", "multiple_channels_viewed", "channel_created",
                         "channel_updated", "channel_deleted", "direct_added", "group_added",
                         "user_added", "user_removed", "added_to_team", "leave_team" ->

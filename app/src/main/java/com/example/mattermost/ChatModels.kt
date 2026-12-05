@@ -65,5 +65,5 @@ internal data class ChatMedia(val files: List<FileInfo>, val index: Int)
 internal sealed interface LiveEvent {
     data object Connected : LiveEvent
     data class Failure(val status: Int?) : LiveEvent
-    data class Changed(val channelId: String?, val workspace: Boolean) : LiveEvent
+    data class Changed(val channelId: String?, val workspace: Boolean, val reconcile: Boolean = false) : LiveEvent
 }

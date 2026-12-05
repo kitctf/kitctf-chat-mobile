@@ -53,16 +53,21 @@ internal class ChatController(
         private set
     var liveConnected: Boolean by mutableStateOf(false)
         private set
+    var visiblyAdvanced: Int by mutableStateOf(0)
+        private set
     private val timelines = mutableStateMapOf<String, ChatTimeline>()
     private val drafts = mutableStateMapOf<String, Draft>()
     private val fetches = mutableSetOf<String>()
     private val fetchAgain = mutableSetOf<String>()
+    private val reconcileAgain = mutableSetOf<String>()
+    private val seen = mutableMapOf<String, Long>()
+    private val reading = mutableSetOf<String>()
     private var liveJob: Job? = null
     private var syncJob: Job? = null
     private var searchJob: Job? = null
     private var dirtyDirectory = false
     private var dirtyChannel = false
-    private var viewChannel = false
+    private var reconcileChannel = false
     private var closed = false
     val images = object : LruCache<String, Bitmap>(20 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
@@ -76,7 +81,6 @@ internal class ChatController(
     fun openChannel(channel: Channel) {
         val target = ChatTarget(channel)
         show(target, listOf(target))
-        markViewed(channel)
     }
 
     fun openThread(target: ChatTarget, post: Post) {
@@ -201,18 +205,32 @@ internal class ChatController(
         }
     }
 
-    fun refresh(target: ChatTarget, quiet: Boolean = false) {
+    fun refresh(target: ChatTarget, quiet: Boolean = false, reconcile: Boolean = !quiet) {
         if (closed) return
         if (!fetches.add(target.key)) {
             fetchAgain.add(target.key)
+            if (reconcile) reconcileAgain.add(target.key)
             return
         }
         if (!quiet) update(target) { it.copy(loading = true, error = null) }
+        val oldSize = timeline(target).posts.size
         scope.launch {
             try {
                 io {
                     val root = target.root
-                    if (root == null) api.posts(session, target.channel) else api.thread(session, root)
+                    if (root == null) {
+                        var page = api.posts(session, target.channel)
+                        if (reconcile) {
+                            repeat(5) {
+                                val cursor = page.older
+                                if (cursor != null && page.posts.size < oldSize) {
+                                    val older = api.posts(session, target.channel, cursor)
+                                    page = TimelinePage((page.posts + older.posts).distinctBy { it.id }, older.older)
+                                }
+                            }
+                        }
+                        page
+                    } else api.thread(session, root)
                 }.onSuccess { page ->
                     update(target) { current ->
                         val root = page.posts.firstOrNull { it.id == target.root?.id }
@@ -220,7 +238,7 @@ internal class ChatController(
                         val boundary = latest.minOfOrNull { it.created }
                         val existingIds = current.posts.mapTo(HashSet()) { it.id }
                         val overlaps = latest.any { it.id in existingIds }
-                        val kept = if (target.root == null && page.older != null && boundary != null && overlaps) {
+                        val kept = if (!reconcile && target.root == null && page.older != null && boundary != null && overlaps) {
                             current.posts.filter { it.created < boundary }
                         } else emptyList()
                         current.copy(
@@ -231,9 +249,12 @@ internal class ChatController(
                             error = null,
                         )
                     }
-                }.onFailure {
-                    if (!handleExpired(it)) update(target) {
-                        it.copy(
+                }.onFailure { error ->
+                    if (!handleExpired(error)) update(target) {
+                        if (error is HttpError && error.status in listOf(403, 404)) {
+                            it.copy(posts = emptyList(), root = null, older = null, loading = false,
+                                error = "This conversation is no longer available.")
+                        } else it.copy(
                             loading = false,
                             error = if (quiet && it.posts.isNotEmpty()) it.error else
                                 "Couldn’t load messages. Try again.",
@@ -242,7 +263,7 @@ internal class ChatController(
                 }
             } finally {
                 fetches.remove(target.key)
-                if (fetchAgain.remove(target.key)) refresh(target, quiet = true)
+                if (fetchAgain.remove(target.key)) refresh(target, quiet = true, reconcile = reconcileAgain.remove(target.key))
             }
         }
     }
@@ -256,14 +277,15 @@ internal class ChatController(
             try {
                 io { api.posts(session, target.channel, cursor) }.onSuccess { page ->
                     update(target) {
-                        it.copy(posts = ordered(page.posts + it.posts), older = page.older, loadingOlder = false)
+                        if (it.older != cursor) it.copy(loadingOlder = false)
+                        else it.copy(posts = ordered(page.posts + it.posts), older = page.older, loadingOlder = false)
                     }
                 }.onFailure {
                     if (!handleExpired(it)) update(target) { it.copy(loadingOlder = false, olderError = true) }
                 }
             } finally {
                 fetches.remove(target.key)
-                if (fetchAgain.remove(target.key)) refresh(target, quiet = true)
+                if (fetchAgain.remove(target.key)) refresh(target, quiet = true, reconcile = reconcileAgain.remove(target.key))
             }
         }
     }
@@ -338,7 +360,6 @@ internal class ChatController(
                     it.copy(posts = ordered(it.posts + posted), jumpToLatest = it.jumpToLatest + 1)
                 }
                 refresh(target, quiet = true)
-                markViewed(target.channel)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -363,7 +384,7 @@ internal class ChatController(
                         LiveEvent.Connected -> {
                             liveConnected = true
                             backoff = 1_000L
-                            scheduleSync(directory = true, channel = true, viewed = true)
+                            scheduleSync(directory = true, channel = true, reconcile = true)
                         }
                         is LiveEvent.Failure -> {
                             liveConnected = false
@@ -372,7 +393,7 @@ internal class ChatController(
                         is LiveEvent.Changed -> scheduleSync(
                             directory = event.workspace,
                             channel = event.channelId == target?.channel?.id && event.channelId != null,
-                            viewed = event.channelId == target?.channel?.id && event.channelId != null,
+                            reconcile = event.reconcile && event.channelId == target?.channel?.id,
                         )
                     }
                 }
@@ -399,25 +420,34 @@ internal class ChatController(
         images.evictAll()
     }
 
-    private fun scheduleSync(directory: Boolean, channel: Boolean, viewed: Boolean) {
+    private fun scheduleSync(directory: Boolean, channel: Boolean, reconcile: Boolean = false) {
         dirtyDirectory = dirtyDirectory || directory
         dirtyChannel = dirtyChannel || channel
-        viewChannel = viewChannel || viewed
+        reconcileChannel = reconcileChannel || reconcile
         if (syncJob?.isActive == true) return
         syncJob = scope.launch {
             delay(300)
-            if (dirtyChannel) target?.let { refresh(it, quiet = true) }
-            if (viewChannel) target?.let { markViewed(it.channel) }
+            if (dirtyChannel) target?.let { refresh(it, quiet = true, reconcile = reconcileChannel) }
             if (dirtyDirectory) onDirectoryChanged()
             dirtyDirectory = false
             dirtyChannel = false
-            viewChannel = false
+            reconcileChannel = false
         }
     }
 
-    private fun markViewed(channel: Channel) {
+    fun markVisible(target: ChatTarget, time: Long) {
+        if (closed || media != null || this.target?.key != target.key || time <= (seen[target.key] ?: 0L)) return
+        if (target.root != null || !reading.add(target.key)) return
         scope.launch {
-            io { api.markViewed(session, channel) }.onFailure { handleExpired(it) }
+            io { api.markViewed(session, target.channel) }.onSuccess {
+                seen[target.key] = time
+                onDirectoryChanged()
+            }.onFailure { handleExpired(it) }
+            reading.remove(target.key)
+            if (!closed && this@ChatController.target?.key == target.key) {
+                val latest = timeline(target).posts.firstOrNull()?.created
+                if (latest != null && latest > time && (seen[target.key] ?: 0) < latest) visiblyAdvanced++
+            }
         }
     }
 

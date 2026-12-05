@@ -55,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import java.util.Calendar
 import kotlinx.coroutines.launch
@@ -98,6 +99,11 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
     val latest = posts.firstOrNull()?.id
     val isThread = target.root != null
     var offline by remember { mutableStateOf(false) }
+    var resumed by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(target.key) {
+        resumed = true
+        onPauseOrDispose { resumed = false }
+    }
 
     LaunchedEffect(chat.liveConnected) {
         if (!chat.liveConnected) kotlinx.coroutines.delay(2_000)
@@ -110,6 +116,12 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
         if (timeline.jumpToLatest != lastJump) {
             lastJump = timeline.jumpToLatest
             list.scrollToItem(0)
+        }
+    }
+    val latestTime = posts.firstOrNull()?.created ?: timeline.root?.created ?: 0L
+    LaunchedEffect(resumed, atLatest, latestTime, timeline.loading, chat.visiblyAdvanced) {
+        if (resumed && atLatest && !timeline.loading && timeline.error == null && latestTime != 0L) {
+            chat.markVisible(target, latestTime)
         }
     }
 
