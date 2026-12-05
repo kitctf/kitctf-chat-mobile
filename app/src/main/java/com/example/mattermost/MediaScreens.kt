@@ -1,5 +1,15 @@
 package com.example.mattermost
 
+import android.text.format.DateUtils
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.animation.core.animate
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
@@ -323,26 +333,53 @@ private fun saveAttachment(chat: ChatController, context: Context, file: FileInf
     }
 }
 
+/**
+ * Pictures and videos full screen, swiping from one to the next, with the message they came with below them. A tap
+ * on a picture hides everything else, the system's bars too, and another brings it back.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MediaViewer(chat: ChatController, media: ChatMedia) {
     val window = LocalActivity.current?.window
+    var chrome by remember { mutableStateOf(true) }
     DisposableEffect(window) {
         val bars = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
         val lightStatus = bars?.isAppearanceLightStatusBars
         bars?.isAppearanceLightStatusBars = false
+        bars?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         onDispose {
             if (lightStatus != null) bars.isAppearanceLightStatusBars = lightStatus
+            bars?.show(WindowInsetsCompat.Type.systemBars())
         }
+    }
+    LaunchedEffect(window, chrome) {
+        val bars = window?.let { WindowCompat.getInsetsController(it, it.decorView) } ?: return@LaunchedEffect
+        if (chrome) bars.show(WindowInsetsCompat.Type.systemBars()) else bars.hide(WindowInsetsCompat.Type.systemBars())
     }
     val pager = rememberPagerState(initialPage = media.index) { media.items.size }
     val file = media.items[pager.currentPage]
     var zoomed by remember(pager.currentPage) { mutableStateOf(false) }
-    Scaffold(
-        containerColor = Color.Black,
-        topBar = {
+    val scrim = Color.Black.copy(alpha = 0.6f)
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        HorizontalPager(
+            state = pager,
+            userScrollEnabled = !zoomed,
+            modifier = Modifier.fillMaxSize(),
+            key = { media.items[it].id },
+        ) { index ->
+            val item = media.items[index]
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (item is FileInfo && item.isVideo) {
+                    // The player has controls of its own, which a tap brings up; keep out of its way.
+                    if (pager.settledPage == index) Box(Modifier.systemBarsPadding()) { VideoPlayer(chat, item) }
+                } else {
+                    ZoomableImage(chat, item, onTap = { chrome = !chrome }) { if (index == pager.currentPage) zoomed = it }
+                }
+            }
+        }
+        AnimatedVisibility(chrome, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
             TopAppBar(
-                navigationIcon = { TextButton(onClick = chat::back) { Text("Back", color = Color.White) } },
+                navigationIcon = { BackButton(chat::back, tint = Color.White) },
                 title = {
                     Column {
                         Text(file.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -352,32 +389,49 @@ internal fun MediaViewer(chat: ChatController, media: ChatMedia) {
                         )
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Black, titleContentColor = Color.White),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = scrim, titleContentColor = Color.White),
             )
-        },
-    ) { padding ->
-        HorizontalPager(
-            state = pager,
-            userScrollEnabled = !zoomed,
-            modifier = Modifier.fillMaxSize().padding(padding),
-            key = { media.items[it].id },
-        ) { index ->
-            val item = media.items[index]
-            Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-                if (item is FileInfo && item.isVideo) {
-                    if (pager.settledPage == index) VideoPlayer(chat, item)
-                } else {
-                    ZoomableImage(chat, item) { if (index == pager.currentPage) zoomed = it }
-                }
-            }
         }
+        val post = media.post
+        if (post != null) AnimatedVisibility(chrome, Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut()) {
+            MediaCaption(post, Modifier.fillMaxWidth().background(scrim).navigationBarsPadding())
+        }
+    }
+}
+
+/** Who sent the pictures and when, and what they wrote with them: a few lines, or all of it once tapped. */
+@Composable
+private fun MediaCaption(post: Post, modifier: Modifier) {
+    val emojis = LocalEmojis.current
+    val text = remember(post.message, emojis) { emojis.replaceCodes(plainText(post.message)).trim() }
+    var expanded by remember(post.id) { mutableStateOf(false) }
+    val context = LocalContext.current
+    val sent = remember(post.created) {
+        DateUtils.formatDateTime(context, post.created, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME)
+    }
+    Column(
+        modifier.then(if (text.isEmpty()) Modifier else Modifier.clickable(
+            onClickLabel = if (expanded) "Show less" else "Show all",
+        ) { expanded = !expanded }).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text("${post.author} · $sent", color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.labelMedium,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (text.isNotEmpty()) Text(
+            text,
+            Modifier.then(if (expanded) Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState()) else Modifier),
+            color = Color.White,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = if (expanded) Int.MAX_VALUE else 3,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
 private const val DOUBLE_TAP_ZOOM = 2.5f
 
 @Composable
-private fun ZoomableImage(chat: ChatController, file: Viewable, onZoom: (Boolean) -> Unit) {
+private fun ZoomableImage(chat: ChatController, file: Viewable, onTap: () -> Unit, onZoom: (Boolean) -> Unit) {
     var scale by remember(file.id) { mutableFloatStateOf(1f) }
     var translation by remember(file.id) { mutableStateOf(Offset.Zero) }
     val transform = rememberTransformableState { zoom, pan, _ ->
@@ -402,7 +456,7 @@ private fun ZoomableImage(chat: ChatController, file: Viewable, onZoom: (Boolean
         }
     }
     Box(Modifier.fillMaxSize()
-        .pointerInput(file.id) { detectTapGestures(onDoubleTap = { doubleTap(it, size) }) }
+        .pointerInput(file.id) { detectTapGestures(onTap = { onTap() }, onDoubleTap = { doubleTap(it, size) }) }
         .transformable(transform, canPan = { scale > 1f })) {
         MediaImage(
             chat, file, preview = false,

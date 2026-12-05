@@ -172,7 +172,8 @@ internal data class MentionSuggestions(val key: String, val query: MentionQuery,
 internal data class CommandOption(val complete: String, val label: String, val hint: String, val description: String)
 internal data class CommandSuggestions(val key: String, val input: String, val options: List<CommandOption>)
 
-internal data class ChatMedia(val items: List<Viewable>, val index: Int)
+/** Pictures and videos in the viewer, starting at [index]; [post] is the message they belong to, for context. */
+internal data class ChatMedia(val items: List<Viewable>, val index: Int, val post: Post? = null)
 internal data class FollowedThread(
     val channelId: String,
     val root: Post,

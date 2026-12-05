@@ -754,14 +754,14 @@ internal class ChatController(
         return members.map { person(it, true) } + special + others.map { person(it, false) }
     }
 
-    fun openMedia(files: List<FileInfo>, file: FileInfo) {
-        val visual = files.filter { it.isVideo || it.isImage }
+    fun openMedia(post: Post, file: FileInfo) {
+        val visual = post.files.filter { it.isVideo || it.isImage }
         val index = visual.indexOf(file)
-        if (index >= 0) media = ChatMedia(visual, index)
+        if (index >= 0) media = ChatMedia(visual, index, post)
     }
 
-    fun openImage(image: WebImage) {
-        media = ChatMedia(listOf(image), 0)
+    fun openImage(image: WebImage, post: Post? = null) {
+        media = ChatMedia(listOf(image), 0, post)
     }
 
     /** The other person in a direct message, or null for other channels. */

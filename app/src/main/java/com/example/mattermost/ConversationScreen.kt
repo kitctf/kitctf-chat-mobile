@@ -693,23 +693,23 @@ private fun MessageRow(
                                     val showImage = remember(post.images) {
                                         @Composable { url: String, alt: String ->
                                             val image = (post.images[url] ?: WebImage(url)).copy(name = alt)
-                                            WebImageTile(chat, image) { chat.openImage(image) }
+                                            WebImageTile(chat, image) { chat.openImage(image, post) }
                                         }
                                     }
                                     CompositionLocalProvider(LocalMessageImage provides showImage) {
                                         MarkdownMessage(post.message, selectable = false, lastLine = lastLine)
                                     }
                                 }
-                                post.preview?.let { LinkPreviewCard(chat, it, chat::openImage) }
+                                post.preview?.let { LinkPreviewCard(chat, it) { image -> chat.openImage(image, post) } }
                                 post.cards.forEach { card ->
                                     WebhookCard(card, busy = chat.actionRunning == post.id) { action, option ->
                                         chat.runAction(post, action, option)
                                     }
                                 }
                                 val (visual, other) = post.files.partition { it.isVisual }
-                                if (visual.isNotEmpty()) MediaGallery(chat, visual) { chat.openMedia(post.files, it) }
+                                if (visual.isNotEmpty()) MediaGallery(chat, visual) { chat.openMedia(post, it) }
                                 other.forEach { file ->
-                                    key(file.id) { AttachmentTile(chat, file) { chat.openMedia(post.files, file) } }
+                                    key(file.id) { AttachmentTile(chat, file) { chat.openMedia(post, file) } }
                                 }
                             }
                         }
