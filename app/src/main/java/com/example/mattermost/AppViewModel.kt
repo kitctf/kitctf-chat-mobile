@@ -7,7 +7,9 @@ import android.webkit.CookieManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
 
@@ -26,7 +28,11 @@ internal sealed interface Screen {
     ) : Screen
 }
 
-internal class AppViewModel(application: Application) : AndroidViewModel(application) {
+internal class AppViewModel(
+    application: Application,
+    // Keeps the open conversations when Android stops the app in the background.
+    private val saved: SavedStateHandle,
+) : AndroidViewModel(application) {
     private val api = MattermostApi()
     private val store = SessionStore(application, BuildConfig.DEBUG)
     private var session: Session? = null
@@ -215,6 +221,10 @@ internal class AppViewModel(application: Application) : AndroidViewModel(applica
                         },
                     ).also { controller ->
                         controller.loadEmoji(context.assets)
+                        saved.get<String>(SAVED_PATH)?.let(controller::restorePath)
+                        viewModelScope.launch {
+                            snapshotFlow { controller.savedPath() }.collect { saved[SAVED_PATH] = it }
+                        }
                         pendingShare?.let(controller::startShare)
                         pendingShare = null
                     }
@@ -252,6 +262,7 @@ internal class AppViewModel(application: Application) : AndroidViewModel(applica
         }
         chat?.close()
         chat = null
+        saved.remove<String>(SAVED_PATH)
         person = null
         session = null
         CookieManager.getInstance().removeAllCookies(null)
@@ -264,3 +275,5 @@ internal class AppViewModel(application: Application) : AndroidViewModel(applica
         screen = Screen.SignIn(active.server, if (expired) "Your session expired. Sign in again." else null)
     }
 }
+
+private const val SAVED_PATH = "path"

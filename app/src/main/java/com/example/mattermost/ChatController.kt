@@ -827,6 +827,36 @@ internal class ChatController(
         }
     }
 
+    /** The open conversations, to reopen with [restorePath] after Android stopped the app. */
+    fun savedPath(): String = org.json.JSONArray(path.map { target ->
+        org.json.JSONObject().put("channel", target.channel.id).put("root", target.root?.id).put("team", target.teamId)
+    }).toString()
+
+    fun restorePath(saved: String) {
+        val entries = runCatching { org.json.JSONArray(saved) }.getOrNull() ?: return
+        val wanted = List(entries.length()) { entries.getJSONObject(it) }
+        if (wanted.isEmpty()) return
+        scope.launch {
+            io {
+                val known = knownChannels().associateBy { it.id }
+                wanted.map { entry ->
+                    val id = entry.getString("channel")
+                    ChatTarget(
+                        known[id] ?: api.channel(session, id, me),
+                        entry.optString("root").takeIf { it.isNotBlank() && entry.has("root") }?.let { api.post(session, it) },
+                        entry.optString("team").takeIf { it.isNotBlank() && entry.has("team") },
+                    )
+                }
+            }.onSuccess { targets ->
+                // Leave it if the user already went somewhere.
+                if (closed || path.isNotEmpty() || share != null) return@onSuccess
+                targets.forEach { timelines[it.key] = timelines[it.key] ?: ChatTimeline(it) }
+                path = targets
+                refresh(targets.last())
+            }.onFailure { handleExpired(it) }
+        }
+    }
+
     fun startShare(incoming: IncomingShare) {
         if (closed) return
         share?.let { cancelShare() }
