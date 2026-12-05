@@ -3,6 +3,18 @@
 
 let
   idpPort = 8090;
+  gifPort = 8091;
+
+  # A CA for the mock Giphy API's certificate, trusted only inside the VM.
+  giphyCerts = pkgs.runCommand "mock-giphy-certs" { nativeBuildInputs = [ pkgs.openssl ]; } ''
+    mkdir $out
+    openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=Mock Giphy CA" \
+      -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign \
+      -keyout ca.key -out $out/ca.pem
+    openssl req -newkey rsa:2048 -nodes -subj "/CN=api.giphy.com" -keyout $out/key.pem -out leaf.csr
+    echo "subjectAltName=DNS:api.giphy.com" > ext
+    openssl x509 -req -in leaf.csr -CA $out/ca.pem -CAkey ca.key -CAcreateserial -days 3650 -extfile ext -out $out/cert.pem
+  '';
   socket = "/var/lib/mattermost/mattermost_local.socket";
   mmctl = "${pkgs.mmctl}/bin/mmctl --local";
 in
@@ -33,6 +45,7 @@ in
       forwardPorts = [
         { from = "host"; host.address = "127.0.0.1"; host.port = 8065; guest.port = 80; } # nginx -> Mattermost, like prod
         { from = "host"; host.address = "127.0.0.1"; host.port = idpPort; guest.port = idpPort; } # mock IdP
+        { from = "host"; host.address = "127.0.0.1"; host.port = gifPort; guest.port = gifPort; } # mock Giphy's GIFs
         { from = "host"; host.address = "127.0.0.1"; host.port = 2222; guest.port = 22; } # ssh
       ];
     };
@@ -97,6 +110,24 @@ in
       };
     };
 
+    # --- Mock Giphy -----------------------------------------------------------------------
+    # Prod's Giphy plugin calls https://api.giphy.com with an API key set in the System Console. Here the plugin
+    # gets a dummy key and reaches a mock, which hands out GIFs served on http://localhost:${toString gifPort}.
+
+    networking.hosts."127.0.0.1" = [ "api.giphy.com" ];
+    security.pki.certificateFiles = [ "${giphyCerts}/ca.pem" ];
+
+    systemd.services.mock-giphy = {
+      wantedBy = [ "multi-user.target" ];
+      environment.GIF_PORT = toString gifPort;
+      serviceConfig = {
+        ExecStart = "${pkgs.python3}/bin/python3 ${./mock-giphy.py} ${giphyCerts}/cert.pem ${giphyCerts}/key.pem";
+        DynamicUser = true;
+        AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
+        Restart = "always";
+      };
+    };
+
     # --- Seed data: the team and channels the IdP users get joined to ------------------------
 
     systemd.services.mattermost-seed = {
@@ -117,6 +148,13 @@ in
           ${mmctl} channel create --team kitctf --name "$ch" --display-name "$ch" || true
         done
         ${mmctl} channel create --team kitctf --name secret --display-name secret --private || true
+
+        # Mattermost installs the plugins shortly after it starts.
+        giphy=com.github.moussetc.mattermost.plugin.giphy
+        for _ in $(seq 60); do ${mmctl} plugin list | grep -q "$giphy" && break; sleep 1; done
+        echo "{\"PluginSettings\": {\"Plugins\": {\"$giphy\": {\"apikey\": \"dev-key\"}}}}" > /tmp/giphy.json
+        ${mmctl} config patch /tmp/giphy.json || true
+        ${mmctl} plugin enable "$giphy" || true
       '';
     };
   };

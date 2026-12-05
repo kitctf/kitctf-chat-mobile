@@ -37,8 +37,9 @@ until curl -fsS http://localhost:8065/api/v4/system/ping; do sleep 2; done
 
 - **API as a user:** `curl -H "Authorization: Bearer $(dev/sso-login.sh alice)" http://localhost:8065/api/v4/users/me`. Any username works.
 - **Inside the VM:** `dev/vm-ssh.sh <cmd>` runs as root. Useful commands: `journalctl -u mattermost`, `mmctl …` (local mode, no login), `systemctl status mattermost-seed mock-idp`.
-- **Emulator access:** run `adb reverse tcp:8065 tcp:8065` and `adb reverse tcp:8090 tcp:8090`. The app then uses `http://localhost:8065`, and the login browser reaches the IdP at `localhost:8090`. Debug builds allow cleartext HTTP to `localhost`, `127.0.0.1` and `10.0.2.2` (`app/src/debug/`).
+- **Emulator access:** run `adb reverse tcp:8065 tcp:8065`, `adb reverse tcp:8090 tcp:8090` and `adb reverse tcp:8091 tcp:8091`. The app then uses `http://localhost:8065`, the login browser reaches the IdP at `localhost:8090`, and the mock Giphy's GIFs load from `localhost:8091`. Debug builds allow cleartext HTTP to `localhost`, `127.0.0.1` and `10.0.2.2` (`app/src/debug/`).
 - **Seed data:** team `kitctf` with channels `town-square`, `off-topic`, `pwn`, `web`, `crypto`, and private `secret`.
+- **Plugins:** prod's Giphy plugin runs against a mock Giphy API (`dev/mock-giphy.py`, reached through a hosts entry and a CA the VM trusts), so `/gif` and its Send/Shuffle/Cancel buttons work. The real API key lives in prod's System Console, not in infra. Prod's Calls plugin needs Mattermost 12 and doesn't start.
 
 ### Pitfalls
 

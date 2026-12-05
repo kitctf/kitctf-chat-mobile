@@ -31,13 +31,15 @@ cd dev
 nix run path:.                   # boots the VM in this terminal; quit with Ctrl-A X
 adb reverse tcp:8065 tcp:8065    # the emulator/device reaches the server at http://localhost:8065
 adb reverse tcp:8090 tcp:8090    # and the mock IdP, for the in-app SSO step
+adb reverse tcp:8091 tcp:8091    # and the mock Giphy's GIFs
 ```
 
 - Server: http://localhost:8065. As in prod, the only login is "OpenID" (KITCTF SSO), which goes to the mock IdP at http://localhost:8090.
 - IdP users are listed in `dev/idp-users.json`. You can also type any username on the login page. On first login, users are added to team `kitctf` and the channels named in their `channels` list.
 - The VM state is stored in `dev/mattermost-dev.qcow2`. Delete it to start over.
 - `dev/sso-login.sh alice` runs the mobile SSO flow and prints a session token for `Authorization: Bearer`.
-- `dev/vm-ssh.sh [cmd]` gives a root shell in the VM, for example `dev/vm-ssh.sh mmctl user list` or `dev/vm-ssh.sh journalctl -u mattermost`. All forwarded ports (8065, 8090, 2222) listen on 127.0.0.1 only.
+- Prod's plugins run too. `/gif` works with a mock of the Giphy API (`dev/mock-giphy.py`), which hands out generated GIFs from http://localhost:8091. Calls doesn't start: the version prod pins needs Mattermost 12.
+- `dev/vm-ssh.sh [cmd]` gives a root shell in the VM, for example `dev/vm-ssh.sh mmctl user list` or `dev/vm-ssh.sh journalctl -u mattermost`. All forwarded ports (8065, 8090, 8091, 2222) listen on 127.0.0.1 only.
 - To test against a local infra checkout: `nix run path:. --override-input infra 'git+file:///path/to/infra?dir=nixos'`.
 
 Debug builds may use plain HTTP to `localhost`, `127.0.0.1` and `10.0.2.2`.
