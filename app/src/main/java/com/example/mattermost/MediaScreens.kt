@@ -2,8 +2,12 @@ package com.example.mattermost
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.content.Context
+import android.net.Uri
 import android.text.format.Formatter
 import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -34,6 +38,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +65,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.PlayerView
 import java.io.IOException
+import java.io.File
+import kotlinx.coroutines.launch
 import okhttp3.Request
 import okio.Buffer
 
@@ -89,8 +96,53 @@ internal fun AttachmentTile(chat: ChatController, file: FileInfo, onOpen: () -> 
                 Text(file.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
                 Text(label, style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!visual) SaveAttachment(chat, file)
             }
         }
+    }
+}
+
+@Composable
+private fun SaveAttachment(chat: ChatController, file: FileInfo) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var status by remember(file.id) { mutableStateOf<String?>(null) }
+    var saving by remember(file.id) { mutableStateOf(false) }
+    val type = file.mime.ifBlank { "application/octet-stream" }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(type)) { uri ->
+        if (uri != null) {
+            saving = true
+            status = null
+            scope.launch {
+                io { saveAttachment(chat, context, file, uri) }
+                    .onSuccess { status = "Saved" }
+                    .onFailure {
+                        chat.reportMediaError(it)
+                        status = "Couldn’t save this file."
+                    }
+                saving = false
+            }
+        }
+    }
+    TextButton(onClick = { launcher.launch(file.name) }, enabled = !saving) {
+        Text(if (saving) "Saving…" else "Save file")
+    }
+    status?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
+}
+
+private fun saveAttachment(chat: ChatController, context: Context, file: FileInfo, destination: Uri) {
+    val request = Request.Builder().url(chat.api.fileUrl(chat.session, file)).build()
+    val staging = File.createTempFile("attachment-", ".part", context.cacheDir)
+    try {
+        chat.api.mediaCalls(chat.session).newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw HttpError(response.code)
+            val body = response.body ?: throw IOException()
+            staging.outputStream().use { output -> body.byteStream().copyTo(output) }
+        }
+        val output = context.contentResolver.openOutputStream(destination, "w") ?: throw IOException()
+        output.use { stream -> staging.inputStream().use { it.copyTo(stream) } }
+    } finally {
+        staging.delete()
     }
 }
 

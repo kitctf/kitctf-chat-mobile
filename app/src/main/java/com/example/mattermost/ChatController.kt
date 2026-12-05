@@ -429,7 +429,7 @@ internal class ChatController(
                 if (!closed) drafts[target.key] = draft(target).copy(
                     error = when (it) {
                         is FileTooLarge -> "This attachment exceeds the server’s file size limit."
-                        is FileUnavailable -> "Choose an image or a video."
+                        is FileUnavailable -> "This attachment is empty or unavailable."
                         else -> "Couldn’t open this attachment."
                     },
                 )
@@ -633,11 +633,12 @@ internal class ChatController(
                 } else null
             } ?: (null to -1L)
         val mime = content.getType(uri).orEmpty()
-        if (!mime.startsWith("image/") && !mime.startsWith("video/")) throw FileUnavailable()
         if (size == 0L) throw FileUnavailable()
         if (size > session.server.maxFileSize) throw FileTooLarge()
         val extension = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
-        return Attachment(uri, name ?: "attachment.${extension ?: "bin"}", mime, size)
+        runCatching { content.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        return Attachment(uri, name ?: "attachment.${extension ?: "bin"}",
+            mime.ifBlank { "application/octet-stream" }, size)
     }
 }
 

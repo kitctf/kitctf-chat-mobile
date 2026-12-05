@@ -1,6 +1,6 @@
 # KITCTF Chat
 
-A native Android client for KITCTF Mattermost, written in Kotlin with Jetpack Compose and Material 3. Sign in with KITCTF SSO to chat in channels and DMs or catch up on followed threads. Posts support Markdown and reactions. Attach images and videos from Android's document picker. Tap an image to zoom or a video to play it. Drafts are stored on the device, and messages update live while the app is in the foreground.
+A native Android client for KITCTF Mattermost, written in Kotlin with Jetpack Compose and Material 3. Sign in with KITCTF SSO to chat in channels and DMs or catch up on followed threads. Posts support Markdown, reactions, and attachments. Open images and videos in the media viewer or save other attachments through Android's document picker. Drafts are stored on the device, and messages update live while the app is in the foreground.
 
 The launcher artwork comes from the [KITCTF Chat Android icon patch](https://github.com/kitctf/kitctf-chat-mobile/blob/824aa490b3e1cda70dee09321e19093a8a66883b/0002-Change-icon.patch).
 

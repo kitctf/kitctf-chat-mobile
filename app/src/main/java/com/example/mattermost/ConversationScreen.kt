@@ -394,7 +394,7 @@ private fun Composer(chat: ChatController, target: ChatTarget) {
             }
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (chat.attachmentsAllowed) TextButton(
-                    onClick = { picker.launch(arrayOf("image/*", "video/*")) },
+                    onClick = { picker.launch(arrayOf("*/*")) },
                     enabled = !draft.sending && draft.files.size < 5,
                 ) { Text("Attach") }
                 OutlinedTextField(
