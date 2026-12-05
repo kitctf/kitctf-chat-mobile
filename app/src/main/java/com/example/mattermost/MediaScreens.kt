@@ -365,7 +365,6 @@ internal fun MediaViewer(chat: ChatController, media: ChatMedia) {
         if (chrome) bars.show(WindowInsetsCompat.Type.systemBars()) else bars.hide(WindowInsetsCompat.Type.systemBars())
     }
     val pager = rememberPagerState(initialPage = media.index) { media.items.size }
-    val file = media.items[pager.currentPage]
     var zoomed by remember(pager.currentPage) { mutableStateOf(false) }
     val scrim = Color.Black.copy(alpha = 0.6f)
     // How far the picture has been dragged up or down, and how far that is out of the way, from 0 to 1.
@@ -414,14 +413,12 @@ internal fun MediaViewer(chat: ChatController, media: ChatMedia) {
         AnimatedVisibility(chrome, bars.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
             TopAppBar(
                 navigationIcon = { BackButton(chat::back, tint = Color.White) },
+                // Where in the message's pictures this one is; the caption below says what it is.
                 title = {
-                    Column {
-                        Text(file.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (media.items.size > 1) Text(
-                            "${pager.currentPage + 1} of ${media.items.size}",
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                    }
+                    if (media.items.size > 1) Text(
+                        "${pager.currentPage + 1} / ${media.items.size}",
+                        Modifier.semantics { contentDescription = "${pager.currentPage + 1} of ${media.items.size}" },
+                    )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = scrim, titleContentColor = Color.White),
             )
