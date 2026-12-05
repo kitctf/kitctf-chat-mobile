@@ -97,6 +97,9 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Color
@@ -745,10 +748,15 @@ private fun Composer(chat: ChatController, target: ChatTarget) {
     // and when a saved draft is restored).
     var field by remember(target.key) { mutableStateOf(TextFieldValue(draft.message, TextRange(draft.message.length))) }
     val value = if (field.text == draft.message) field else TextFieldValue(draft.message, TextRange(draft.message.length))
+    val commandInput = if (draft.sending || !value.selection.collapsed) null
+    else commandInput(value.text, value.selection.start)
+    LaunchedEffect(target.key, commandInput) { chat.suggestCommands(target, commandInput) }
+    val commands = chat.commands?.takeIf { it.key == target.key && it.input == commandInput && it.options.isNotEmpty() }
     val query = if (draft.sending || !value.selection.collapsed) null else findMention(value.text, value.selection.start)
     LaunchedEffect(target.key, query) { chat.suggestMentions(target, query) }
     val mentions = chat.mentions?.takeIf { it.key == target.key && it.query == query && it.options.isNotEmpty() }
-    val emojiQuery = if (draft.sending || !value.selection.collapsed || query != null) null
+        ?.takeIf { commands == null }
+    val emojiQuery = if (draft.sending || !value.selection.collapsed || query != null || commands != null) null
     else findEmoji(value.text, value.selection.start)
     val emojis = LocalEmojis.current
     val emojiOptions = remember(emojiQuery?.prefix, emojis, chat.recentEmoji) {
@@ -782,6 +790,13 @@ private fun Composer(chat: ChatController, target: ChatTarget) {
                 Text(it, Modifier.padding(start = 4.dp, bottom = 4.dp), style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 6.dp))
+            }
+            commands?.let { suggestions ->
+                CommandList(suggestions.options) { option ->
+                    val text = "/${option.complete} "
+                    field = TextFieldValue(text, TextRange(text.length))
+                    chat.edit(target, text)
+                }
             }
             mentions?.let { suggestions ->
                 MentionList(suggestions.options) { option ->
@@ -862,6 +877,39 @@ private fun EmojiList(names: List<String>, pick: (String) -> Unit) {
                     modifier = Modifier.clickable { pick(name) },
                     leadingContent = { EmojiGlyph(name, 24.dp) },
                     headlineContent = { Text(":$name:", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CommandList(options: List<CommandOption>, pick: (CommandOption) -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.bubble,
+    ) {
+        LazyColumn(Modifier.heightIn(max = 260.dp)) {
+            items(options, key = { it.complete }) { option ->
+                ListItem(
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier.clickable { pick(option) },
+                    headlineContent = {
+                        Text(
+                            buildAnnotatedString {
+                                append("/${option.label}")
+                                if (option.hint.isNotBlank()) withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) {
+                                    append("  ${option.hint}")
+                                }
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    supportingContent = if (option.description.isBlank()) null else ({
+                        Text(option.description, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }),
                 )
             }
         }

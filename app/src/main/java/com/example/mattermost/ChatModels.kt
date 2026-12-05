@@ -134,6 +134,10 @@ internal data class MessageSearch(
 internal data class MentionOption(val handle: String, val label: String, val detail: String, val userId: String = "")
 internal data class MentionSuggestions(val key: String, val query: MentionQuery, val options: List<MentionOption>)
 
+/** A slash command, or a part of one, for the message being typed: [complete] is its text without the slash. */
+internal data class CommandOption(val complete: String, val label: String, val hint: String, val description: String)
+internal data class CommandSuggestions(val key: String, val input: String, val options: List<CommandOption>)
+
 internal data class ChatMedia(val files: List<FileInfo>, val index: Int)
 internal data class FollowedThread(
     val channelId: String,

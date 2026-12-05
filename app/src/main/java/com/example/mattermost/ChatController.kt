@@ -95,6 +95,9 @@ internal class ChatController(
         private set
     var mentions: MentionSuggestions? by mutableStateOf(null)
         private set
+    /** Slash commands for what is being typed; see [suggestCommands]. */
+    var commands: CommandSuggestions? by mutableStateOf(null)
+        private set
     /** A short message for a toast, such as why a link didn't open. */
     var notice: String? by mutableStateOf(null)
         private set
@@ -648,6 +651,36 @@ internal class ChatController(
     }
 
     /** Looks up `@` suggestions for [query] in [target]'s channel, or hides them when [query] is null. */
+    private var commandJob: Job? = null
+    private val commandCache = mutableMapOf<String, List<CommandOption>>()
+
+    /** Suggests slash commands for [input], the message being typed, or stops suggesting them if it is null. */
+    fun suggestCommands(target: ChatTarget, input: String?) {
+        commandJob?.cancel()
+        val team = target.teamId ?: inboxTeam
+        if (input == null || team == null || closed) {
+            commands = null
+            return
+        }
+        val cacheKey = "${target.channel.id}\n$input"
+        commandCache[cacheKey]?.let {
+            commands = CommandSuggestions(target.key, input, it)
+            return
+        }
+        commandJob = scope.launch {
+            delay(150)
+            io { api.commandSuggestions(session, team, target.channel.id, target.root?.id.orEmpty(), input) }
+                .onSuccess { options ->
+                    if (closed) return@onSuccess
+                    if (commandCache.size > 200) commandCache.clear()
+                    commandCache[cacheKey] = options
+                    commands = CommandSuggestions(target.key, input, options)
+                }.onFailure {
+                    if (!handleExpired(it)) commands = null
+                }
+        }
+    }
+
     fun suggestMentions(target: ChatTarget, query: MentionQuery?) {
         mentionJob?.cancel()
         val team = target.teamId ?: inboxTeam
@@ -1434,6 +1467,8 @@ internal class ChatController(
         browseJob?.cancel()
         infoJob?.cancel()
         mentionCache.clear()
+        commandJob?.cancel()
+        commandCache.clear()
         ephemeral.clear()
         drafts.clear()
         timelines.clear()

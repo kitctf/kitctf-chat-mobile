@@ -146,6 +146,13 @@ internal fun parseServerLink(url: String, server: String): ServerLink? {
 }
 
 /**
+ * The slash command being typed in [text] with the cursor at [cursor], for suggesting commands: the whole text,
+ * while it is one line that starts with a slash and the cursor is at its end.
+ */
+internal fun commandInput(text: String, cursor: Int): String? =
+    text.takeIf { it.startsWith("/") && cursor == it.length && '\n' !in it }
+
+/**
  * The chat list's line about a conversation's latest message: its plain [text] on one line, or its files if it has
  * no text, after the [sender]'s name unless that is null.
  */

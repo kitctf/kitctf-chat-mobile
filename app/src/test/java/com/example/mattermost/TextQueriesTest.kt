@@ -123,4 +123,13 @@ class TextQueriesTest {
         assertEquals("x", plainText("    x"))
         assertEquals("bold and code", plainText("**bold** and `code`"))
     }
+
+    @Test
+    fun commandInputIsAOneLineCommandBeingTyped() {
+        assertEquals("/gi", commandInput("/gi", 3))
+        assertEquals("/call st", commandInput("/call st", 8))
+        assertNull(commandInput("/gi", 1))
+        assertNull(commandInput("hi /gi", 6))
+        assertNull(commandInput("/code\nmore", 10))
+    }
 }

@@ -469,6 +469,18 @@ internal class MattermostApi {
         return result.optString("goto_location").takeIf { it.isNotBlank() }
     }
 
+    /** Commands, or their parts, that complete [input], including the plugins' commands. */
+    fun commandSuggestions(session: Session, teamId: String, channelId: String, rootId: String, input: String) =
+        JSONArray(request(session, "/teams/${Uri.encode(teamId)}/commands/autocomplete_suggestions?user_input=" +
+            "${Uri.encode(input)}&channel_id=${Uri.encode(channelId)}&root_id=${Uri.encode(rootId)}")).objects {
+            CommandOption(
+                complete = it.optString("Complete"),
+                label = it.optString("Suggestion").ifBlank { it.optString("Complete") },
+                hint = it.optString("Hint"),
+                description = it.optString("Description"),
+            )
+        }.filter { it.complete.isNotBlank() }
+
     /** Presses [action] on [postId], or picks [option] from it if it is a menu. The integration answers by itself. */
     fun postAction(session: Session, postId: String, action: CardAction, option: String?) {
         val payload = JSONObject().put("cookie", action.cookie)
