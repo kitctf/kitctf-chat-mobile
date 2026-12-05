@@ -1,6 +1,13 @@
 # KITCTF Chat
 
-A native Android client for KITCTF Mattermost, written in Kotlin with Jetpack Compose and Material 3. Sign in with KITCTF SSO to chat in channels and DMs or catch up on followed threads. Posts support Markdown, reactions, and attachments. Open images and videos in the media viewer or save other attachments through Android's document picker. Search finds messages in your channels and DMs and opens each result at its post or thread reply. Links to posts on the same server (permalinks) open in the app, and Back returns to where you tapped them. Unread channels and followed threads open at the first new message, and any message can be marked unread from its More menu. Type `@` in a message to pick a person to mention. Drafts are stored on the device, and messages update live while the app is in the foreground.
+A native Android client for KITCTF Mattermost, written in Kotlin with Jetpack Compose and Material 3. Sign in with KITCTF SSO to chat in channels and DMs or catch up on followed threads.
+
+- **Messages:** Markdown, every Mattermost emoji and the server's custom emojis, reactions from a searchable picker that shares Mattermost's recent emojis, and attachments. Open images and videos in the media viewer, or save other attachments through Android's document picker. Mentions are highlighted, and mentions of you stand out.
+- **Writing:** type `@` to mention someone and `:` to pick an emoji. Messages that start with `/` run as slash commands, and replies only you can see appear in the conversation until you dismiss them. Drafts are stored on the device.
+- **Finding things:** search finds messages in your channels and DMs and opens each result at its post or thread reply. Options has Recent mentions and Browse channels for joining public channels.
+- **Channels:** tap a channel's name for its purpose, header, pinned messages and members. Pin messages, mark them unread, or copy their text or link from their More menu. Long-press a channel to leave it, or a DM to close it until a new message arrives.
+- **Links and sharing:** links to messages, channels and DMs on the server open in the app, and Back returns to where you tapped them. On Android 12 and later, allow `chat.kitctf.de` links under Options > Open chat links in this app. Share text and files from other apps to send them to a conversation.
+- Unread channels and followed threads open at the first new message. Messages update live while the app is in the foreground, and the open conversation comes back after Android stops the app.
 
 The launcher artwork comes from the [KITCTF Chat Android icon patch](https://github.com/kitctf/kitctf-chat-mobile/blob/824aa490b3e1cda70dee09321e19093a8a66883b/0002-Change-icon.patch).
 
