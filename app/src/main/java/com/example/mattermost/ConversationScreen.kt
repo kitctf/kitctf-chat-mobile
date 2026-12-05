@@ -998,7 +998,11 @@ private fun Composer(chat: ChatController, target: ChatTarget) {
                     onClick = { chat.send(target) },
                     enabled = canSend,
                     modifier = Modifier.padding(bottom = 4.dp).size(48.dp),
+                    // Both colours, not just the disabled ones: left out, the arrow takes the text colour around
+                    // it rather than the one that goes on red.
                     colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
                         disabledContainerColor = MaterialTheme.colorScheme.bubble,
                         disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                     ),

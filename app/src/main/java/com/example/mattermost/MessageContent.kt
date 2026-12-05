@@ -259,7 +259,7 @@ private fun CodeBlock(code: String, language: String) {
 
 @Composable
 private fun InlineText(nodes: List<Node>, style: TextStyle, lastLine: LastLine? = null) {
-    val color = MaterialTheme.colorScheme.primary
+    val color = MaterialTheme.colorScheme.link
     val links = Links(LocalLinkHandler.current, LocalUriHandler.current)
     val emojis = LocalEmojis.current
     val username = LocalUsername.current

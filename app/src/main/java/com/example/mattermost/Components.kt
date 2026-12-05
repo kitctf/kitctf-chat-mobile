@@ -176,6 +176,9 @@ internal val ColorScheme.bubble: Color get() = if (isDark) surfaceContainerHigh 
 internal val ColorScheme.ownBubble: Color get() = if (isDark) Color(0xFF47282A) else Color(0xFFFBE3E0)
 
 /** Something set into a message, like a code block or a file: a shade that works on any bubble. */
+/** Links in messages: the primary red, which on the dark scheme's bubbles needs to be paler to be read. */
+internal val ColorScheme.link: Color get() = if (isDark) Color(0xFFFF8A85) else primary
+
 internal val ColorScheme.inset: Color get() = onSurface.copy(alpha = if (isDark) 0.08f else 0.05f)
 
 private val lightNames = listOf(0xFFB3261E, 0xFF9A4F00, 0xFF7A6300, 0xFF2E7D32, 0xFF00796B, 0xFF1565C0, 0xFF5E35B1, 0xFFAD1457)

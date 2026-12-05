@@ -9,10 +9,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.sp
 
-// KITCTF's red on neutral greys. Every role is set: the Material defaults for the rest are purple, and a surface
-// tint other than the surface would turn every raised surface pink.
+// KITCTF's red, from its logo, with white on it, on neutral greys. Every role is set: the Material defaults for the
+// rest are purple, and a surface tint other than the surface would turn every raised surface pink.
 private val light = lightColorScheme(
-    primary = Color(0xFFB0202E),
+    primary = Color(0xFFBD1421),
     onPrimary = Color(0xFFFFFFFF),
     primaryContainer = Color(0xFFFFDAD8),
     onPrimaryContainer = Color(0xFF410008),
@@ -45,12 +45,15 @@ private val light = lightColorScheme(
     surfaceContainerHighest = Color(0xFFE3E1E1),
 )
 
+// Material's dark schemes use a pale primary, which made buttons light red with dark or, worse, white on them.
+// This red is still KITCTF's, a little brighter than the logo so that it reads as text on the dark greys too, with
+// white on it like in the light scheme; links in messages use a paler one (see ColorScheme.link).
 private val dark = darkColorScheme(
-    primary = Color(0xFFFFB3AE),
-    onPrimary = Color(0xFF680012),
-    primaryContainer = Color(0xFF8E1424),
-    onPrimaryContainer = Color(0xFFFFDAD8),
-    inversePrimary = Color(0xFFB0202E),
+    primary = Color(0xFFE53940),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFBD1421),
+    onPrimaryContainer = Color(0xFFFFFFFF),
+    inversePrimary = Color(0xFFBD1421),
     secondary = Color(0xFFC9C6C5),
     onSecondary = Color(0xFF313030),
     secondaryContainer = Color(0xFF474646),
