@@ -17,7 +17,7 @@ KITCTF runs Mattermost 11.7.15 with its own patches, from the infra repo (`git@g
 - **The mobile login ends in an HTML page, not a redirect.** It answers `200` with a page that links to `mmauth://callback?MMAUTHTOKEN=…&MMCSRF=…&srv=…`, and also sends the token in a `Token` response header. The app has to catch that URL (or the header) in its web view or custom tab.
 - **Roles and channels come from the IdP.** The `mattermost_roles` and `mattermost_channels` claims (`team:channel`) set roles and join channels on each login (patches 0007, 0009).
 - **Prod has a license signed with KITCTF's own key** (patch 0010). The dev VM can't reproduce it and runs unlicensed. Don't rely on licensed-only behaviour without checking prod.
-- Patch 0008 and all webapp patches don't matter for this app.
+- Patch 0008, patch 0011 (a portal link in the webapp) and all webapp patches don’t matter for this app.
 
 When the infra patches change, re-check this list.
 

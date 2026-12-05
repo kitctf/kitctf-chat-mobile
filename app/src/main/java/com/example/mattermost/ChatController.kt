@@ -378,26 +378,50 @@ internal class ChatController(
      * Returns false for links that aren't permalinks; those open in the browser.
      */
     fun openLink(url: String): Boolean {
-        val id = permalinkPostId(url, session.server.address.url) ?: return false
+        val link = parseServerLink(url, session.server.address.url) ?: return false
         if (closed || linkJob?.isActive == true) return true
         linkJob = scope.launch {
-            io {
-                val post = api.post(session, id)
-                val channel = knownChannels().firstOrNull { it.id == post.channelId }
-                    ?: api.channel(session, post.channelId, me)
-                val root = post.rootId.takeIf { it.isNotBlank() }?.let { api.post(session, it) }
-                Triple(post, channel, root)
-            }.onSuccess { (post, channel, root) ->
-                if (closed) return@onSuccess
-                if (root == null) openChannelAt(channel, post.id, stacked = true)
-                else openThreadAt(channel, root, post.id, stacked = true)
-            }.onFailure {
-                if (!handleExpired(it)) notice = if (it is HttpError && it.status in listOf(403, 404)) {
-                    "This message is no longer available."
-                } else "Couldn’t open this link. Try again."
+            when (link) {
+                is ServerLink.Post -> openPostLink(link.id)
+                is ServerLink.Channel -> openChannelLink { api.channelByName(session, link.team, link.name, me) }
+                is ServerLink.Direct -> openChannelLink {
+                    api.direct(session, me, api.user(session, link.username))
+                }
             }
         }
         return true
+    }
+
+    private suspend fun openPostLink(id: String) {
+        io {
+            val post = api.post(session, id)
+            val channel = knownChannels().firstOrNull { it.id == post.channelId }
+                ?: api.channel(session, post.channelId, me)
+            val root = post.rootId.takeIf { it.isNotBlank() }?.let { api.post(session, it) }
+            Triple(post, channel, root)
+        }.onSuccess { (post, channel, root) ->
+            if (closed) return@onSuccess
+            if (root == null) openChannelAt(channel, post.id, stacked = true)
+            else openThreadAt(channel, root, post.id, stacked = true)
+        }.onFailure {
+            if (!handleExpired(it)) notice = if (it is HttpError && it.status in listOf(403, 404)) {
+                "This message is no longer available."
+            } else "Couldn’t open this link. Try again."
+        }
+    }
+
+    private suspend fun openChannelLink(find: () -> Channel) {
+        io(find).onSuccess { found ->
+            if (closed) return@onSuccess
+            val channel = knownChannels().firstOrNull { it.id == found.id } ?: found
+            val target = ChatTarget(channel, teamId = channel.teamId.ifBlank { null } ?: inboxTeam)
+            heldUnread -= target.key
+            show(target, pathTo(target, stacked = true))
+        }.onFailure {
+            if (!handleExpired(it)) notice = if (it is HttpError && it.status in listOf(403, 404)) {
+                "This conversation isn’t available to you."
+            } else "Couldn’t open this link. Try again."
+        }
     }
 
     fun clearNotice() {

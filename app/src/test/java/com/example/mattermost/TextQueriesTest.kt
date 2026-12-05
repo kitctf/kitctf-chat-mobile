@@ -58,24 +58,36 @@ class TextQueriesTest {
     @Test
     fun recognisesPermalinksToTheServer() {
         val id = "5oausotmgiyfibhq1jsi6pzogo"
-        assertEquals(id, permalinkPostId("https://chat.kitctf.de/kitctf/pl/$id", "https://chat.kitctf.de"))
-        assertEquals(id, permalinkPostId("https://Chat.KITCTF.de:443/kitctf/pl/$id/", "https://chat.kitctf.de"))
-        assertEquals(id, permalinkPostId("http://localhost:8065/_redirect/pl/$id", "http://localhost:8065"))
-        assertEquals(id, permalinkPostId("https://example.org/mm/kitctf/pl/$id", "https://example.org/mm"))
+        val post = ServerLink.Post(id)
+        assertEquals(post, parseServerLink("https://chat.kitctf.de/kitctf/pl/$id", "https://chat.kitctf.de"))
+        assertEquals(post, parseServerLink("https://Chat.KITCTF.de:443/kitctf/pl/$id/", "https://chat.kitctf.de"))
+        assertEquals(post, parseServerLink("http://localhost:8065/_redirect/pl/$id", "http://localhost:8065"))
+        assertEquals(post, parseServerLink("https://example.org/mm/kitctf/pl/$id", "https://example.org/mm"))
+    }
+
+    @Test
+    fun recognisesChannelAndDirectLinks() {
+        val server = "https://chat.kitctf.de"
+        assertEquals(ServerLink.Channel("kitctf", "off-topic"), parseServerLink("$server/kitctf/channels/off-topic", server))
+        assertEquals(ServerLink.Channel("kitctf", "pwn"), parseServerLink("$server/kitctf/channels/pwn/", server))
+        assertEquals(ServerLink.Direct("kitctf", "alice.b"), parseServerLink("$server/kitctf/messages/@alice.b", server))
+        assertNull(parseServerLink("$server/kitctf/messages/alice", server))
+        assertNull(parseServerLink("$server/_redirect/channels/pwn", server))
+        assertNull(parseServerLink("$server/kitctf/channels/a%2Fb", server))
     }
 
     @Test
     fun ignoresOtherLinks() {
         val id = "5oausotmgiyfibhq1jsi6pzogo"
-        assertNull(permalinkPostId("https://evil.example/kitctf/pl/$id", "https://chat.kitctf.de"))
-        assertNull(permalinkPostId("https://chat.kitctf.de:8443/kitctf/pl/$id", "https://chat.kitctf.de"))
-        assertNull(permalinkPostId("http://localhost:9000/kitctf/pl/$id", "http://localhost:8065"))
-        assertNull(permalinkPostId("https://chat.kitctf.de/kitctf/channels/off-topic", "https://chat.kitctf.de"))
-        assertNull(permalinkPostId("https://chat.kitctf.de/kitctf/pl/short", "https://chat.kitctf.de"))
-        assertNull(permalinkPostId("https://chat.kitctf.de/pl/$id", "https://chat.kitctf.de"))
-        assertNull(permalinkPostId("https://chat.kitctf.de/a/b/pl/$id", "https://chat.kitctf.de"))
-        assertNull(permalinkPostId("https://example.org/kitctf/pl/$id", "https://example.org/mm"))
-        assertNull(permalinkPostId("ftp://chat.kitctf.de/kitctf/pl/$id", "https://chat.kitctf.de"))
-        assertNull(permalinkPostId("not a url", "https://chat.kitctf.de"))
+        assertNull(parseServerLink("https://evil.example/kitctf/pl/$id", "https://chat.kitctf.de"))
+        assertNull(parseServerLink("https://chat.kitctf.de:8443/kitctf/pl/$id", "https://chat.kitctf.de"))
+        assertNull(parseServerLink("http://localhost:9000/kitctf/pl/$id", "http://localhost:8065"))
+        assertNull(parseServerLink("https://chat.kitctf.de/kitctf/pl/short", "https://chat.kitctf.de"))
+        assertNull(parseServerLink("https://chat.kitctf.de/pl/$id", "https://chat.kitctf.de"))
+        assertNull(parseServerLink("https://chat.kitctf.de/a/b/pl/$id", "https://chat.kitctf.de"))
+        assertNull(parseServerLink("https://example.org/kitctf/pl/$id", "https://example.org/mm"))
+        assertNull(parseServerLink("ftp://chat.kitctf.de/kitctf/pl/$id", "https://chat.kitctf.de"))
+        assertNull(parseServerLink("https://chat.kitctf.de/kitctf/emoji", "https://chat.kitctf.de"))
+        assertNull(parseServerLink("not a url", "https://chat.kitctf.de"))
     }
 }

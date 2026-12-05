@@ -80,11 +80,22 @@ private val postIdPattern = Regex("[a-z0-9]{26}")
 private fun java.net.URI.effectivePort(): Int =
     if (port != -1) port else if (scheme.equals("http", ignoreCase = true)) 80 else 443
 
+/** A link to something on the signed-in server that the app can open itself. */
+internal sealed interface ServerLink {
+    data class Post(val id: String) : ServerLink
+    data class Channel(val team: String, val name: String) : ServerLink
+    data class Direct(val team: String, val username: String) : ServerLink
+}
+
+private val slugPattern = Regex("[a-z0-9_-]+")
+private val usernamePattern = Regex("[a-z0-9._-]+")
+
 /**
- * The post id of a Mattermost permalink (`<server>/<team>/pl/<post id>`) to [server], or null for any
+ * What [url] points to on [server]: a permalink (`<team>/pl/<post id>`, also `_redirect/pl/<post id>`),
+ * a channel (`<team>/channels/<name>`) or a direct message (`<team>/messages/@<username>`). Null for any
  * other link.
  */
-internal fun permalinkPostId(url: String, server: String): String? {
+internal fun parseServerLink(url: String, server: String): ServerLink? {
     val link = runCatching { java.net.URI(url) }.getOrNull() ?: return null
     val base = runCatching { java.net.URI(server) }.getOrNull() ?: return null
     val scheme = link.scheme?.lowercase(Locale.ROOT)
@@ -94,6 +105,15 @@ internal fun permalinkPostId(url: String, server: String): String? {
     val path = link.rawPath.orEmpty()
     if (!path.startsWith(prefix)) return null
     val parts = path.removePrefix(prefix).trimEnd('/').split('/')
-    if (parts.size != 3 || parts[0].isEmpty() || parts[1] != "pl") return null
-    return parts[2].takeIf { postIdPattern.matches(it) }
+    if (parts.size != 3 || !slugPattern.matches(parts[0])) return null
+    val (team, kind, value) = parts
+    return when (kind) {
+        "pl" -> value.takeIf { postIdPattern.matches(it) }?.let { ServerLink.Post(it) }
+        "channels" -> value.lowercase(Locale.ROOT).takeIf { slugPattern.matches(it) && team != "_redirect" }
+            ?.let { ServerLink.Channel(team, it) }
+        "messages" -> value.removePrefix("@").lowercase(Locale.ROOT)
+            .takeIf { value.startsWith("@") && usernamePattern.matches(it) && team != "_redirect" }
+            ?.let { ServerLink.Direct(team, it) }
+        else -> null
+    }
 }

@@ -58,7 +58,7 @@ internal data class Server(
 )
 
 internal class Session(val server: Server, val token: String)
-internal data class Team(val id: String, val name: String)
+internal data class Team(val id: String, val name: String, val slug: String = "")
 internal data class Channel(
     val id: String,
     val name: String,
@@ -66,13 +66,18 @@ internal data class Channel(
     val lastPost: Long,
     val unread: Boolean = false,
     val mentions: Int = 0,
+    val teamId: String = "",
+    val slug: String = "",
+    val header: String = "",
+    val purpose: String = "",
 ) {
     val isPrivate: Boolean get() = type == "P"
     val isDirect: Boolean get() = type == "D" || type == "G"
     val title: String get() = if (isDirect) name else "#$name"
 }
 
-internal class HttpError(val status: Int) : IOException()
+/** A failed request: the HTTP [status], and the server's error [id] and [message] when it sent them. */
+internal class HttpError(val status: Int, val id: String? = null, override val message: String? = null) : IOException(message)
 internal class UnsupportedSignIn : IOException()
 internal class FileTooLarge : IOException()
 internal class FileUnavailable : IOException()
@@ -106,7 +111,11 @@ internal class MattermostApi {
     fun me(session: Session): Person = person(JSONObject(request(session, "/users/me")))
 
     fun teams(session: Session): List<Team> = JSONArray(request(session, "/users/me/teams")).objects { team ->
-        Team(team.getString("id"), team.optString("display_name").ifBlank { team.getString("name") })
+        Team(
+            team.getString("id"),
+            team.optString("display_name").ifBlank { team.getString("name") },
+            team.getString("name"),
+        )
     }.sortedBy { it.name.lowercase(Locale.ROOT) }
 
     fun channels(session: Session, team: Team?, me: Person): List<Channel> {
@@ -226,6 +235,16 @@ internal class MattermostApi {
         val peer = peerId(row, me.id)
         return channel(row, peer?.let { users(session, setOf(it))[it] })
     }
+
+    /** The channel [name] in the team [team], both by their URL names. */
+    fun channelByName(session: Session, team: String, name: String, me: Person): Channel {
+        val row = JSONObject(request(session, "/teams/name/${Uri.encode(team)}/channels/name/${Uri.encode(name)}"))
+        val peer = peerId(row, me.id)
+        return channel(row, peer?.let { users(session, setOf(it))[it] })
+    }
+
+    fun user(session: Session, username: String): Person =
+        person(JSONObject(request(session, "/users/username/${Uri.encode(username)}")))
 
     /** Users for `@` autocomplete: channel members first, then team members outside the channel. */
     fun autocompleteUsers(
@@ -493,7 +512,16 @@ internal class MattermostApi {
         val name = peer?.name ?: row.optString("display_name").ifBlank {
             if (type == "D") "Direct message" else row.getString("name")
         }
-        return Channel(row.getString("id"), name, type, row.optLong("last_post_at"))
+        return Channel(
+            row.getString("id"),
+            name,
+            type,
+            row.optLong("last_post_at"),
+            teamId = row.optString("team_id"),
+            slug = row.optString("name"),
+            header = row.optString("header"),
+            purpose = row.optString("purpose"),
+        )
     }
 
     private fun post(row: JSONObject, author: String, files: List<FileInfo>): Post {
@@ -554,9 +582,18 @@ internal class MattermostApi {
         if (token != null) request.header("Authorization", "Bearer $token")
         request.method(method, body)
         return client.newCall(request.build()).execute().use {
-            if (!it.isSuccessful) throw HttpError(it.code)
+            if (!it.isSuccessful) throw httpError(it.code, it.body?.string())
             it.body?.string().orEmpty()
         }
+    }
+
+    private fun httpError(status: Int, body: String?): HttpError {
+        val error = body?.let { runCatching { JSONObject(it) }.getOrNull() }
+        return HttpError(
+            status,
+            error?.optString("id")?.takeIf { it.isNotBlank() },
+            error?.optString("message")?.takeIf { it.isNotBlank() },
+        )
     }
 
     private fun <T> JSONArray.objects(transform: (JSONObject) -> T): List<T> =
