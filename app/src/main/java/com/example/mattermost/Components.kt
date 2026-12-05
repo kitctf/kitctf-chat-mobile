@@ -16,6 +16,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Badge
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -104,6 +106,25 @@ internal fun ConversationIcon(channel: Channel, peerId: String?, size: Dp = 40.d
         }
     }
 }
+
+/** The background of something the user picked, like their own reactions: a light tint of the accent colour. */
+internal val ColorScheme.selectedTint: Color get() = primary.copy(alpha = 0.16f)
+
+@Composable
+internal fun selectedChipColors() = FilterChipDefaults.filterChipColors(
+    selectedContainerColor = MaterialTheme.colorScheme.selectedTint,
+    selectedLabelColor = MaterialTheme.colorScheme.onSurface,
+    selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
+)
+
+@Composable
+internal fun selectedChipBorder(selected: Boolean) = FilterChipDefaults.filterChipBorder(
+    enabled = true,
+    selected = selected,
+    borderColor = MaterialTheme.colorScheme.outlineVariant,
+    selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+    selectedBorderWidth = 1.dp,
+)
 
 /** A channel's unread state: the number of mentions, a dot for other unread messages, or nothing. */
 @Composable

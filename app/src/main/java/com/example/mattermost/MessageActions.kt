@@ -191,7 +191,7 @@ internal fun MessageActionSheet(
 private fun ReactionButton(label: String, selected: Boolean, onClick: () -> Unit, content: @Composable () -> Unit) {
     Box(
         Modifier.size(44.dp).clip(CircleShape)
-            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh)
+            .background(if (selected) MaterialTheme.colorScheme.selectedTint else MaterialTheme.colorScheme.surfaceContainerHigh)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,

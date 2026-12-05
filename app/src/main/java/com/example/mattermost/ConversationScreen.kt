@@ -9,7 +9,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -432,11 +431,8 @@ private fun ConversationTopBar(chat: ChatController, target: ChatTarget, timelin
                 enabled = !chat.followBusy,
                 label = { Text(if (root.following) "Following" else "Follow") },
                 leadingIcon = if (root.following) ({ Icon(Icons.Filled.Check, null, Modifier.size(18.dp)) }) else null,
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                ),
+                colors = selectedChipColors(),
+                border = selectedChipBorder(root.following),
             )
             var menu by remember { mutableStateOf(false) }
             Box {
@@ -533,7 +529,7 @@ private fun MessageRow(
     onAddReaction: () -> Unit = {},
 ) {
     val highlight by animateColorAsState(
-        if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent,
+        if (highlighted) MaterialTheme.colorScheme.selectedTint else Color.Transparent,
         label = "highlight",
     )
     if (post.system) {

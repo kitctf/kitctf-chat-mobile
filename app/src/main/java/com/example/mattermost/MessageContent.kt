@@ -306,11 +306,8 @@ internal fun MessageReactions(post: Post, chat: ChatController, onAdd: () -> Uni
             FilterChip(
                 selected = chat.reacted(reactions),
                 onClick = { chat.react(post, name) },
-                // Own reactions in the accent colour, like the quick reactions in the message actions.
-                colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                ),
+                colors = selectedChipColors(),
+                border = selectedChipBorder(chat.reacted(reactions)),
                 label = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         EmojiGlyph(name, 18.dp)
@@ -322,6 +319,7 @@ internal fun MessageReactions(post: Post, chat: ChatController, onAdd: () -> Uni
         FilterChip(
             selected = false,
             onClick = onAdd,
+            border = selectedChipBorder(false),
             label = { Icon(AppIcons.AddReaction, "Add reaction", Modifier.size(18.dp)) },
         )
     }
