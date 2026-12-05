@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -436,7 +437,7 @@ private fun Composer(chat: ChatController, target: ChatTarget) {
     LaunchedEffect(target.key, query) { chat.suggestMentions(target, query) }
     val mentions = chat.mentions?.takeIf { it.key == target.key && it.query == query && it.options.isNotEmpty() }
     Surface(tonalElevation = 2.dp) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
             draft.files.forEach { file ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
