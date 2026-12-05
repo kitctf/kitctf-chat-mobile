@@ -115,7 +115,8 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
             modifier = Modifier.fillMaxSize().padding(padding),
         ) {
             LazyColumn(Modifier.fillMaxSize()) {
-                if (chat != null && state.team != null) item(key = "search") {
+                chat?.share?.let { share -> item(key = "share") { ShareBanner(share, chat) } }
+                if (chat != null && state.team != null && chat.share == null) item(key = "search") {
                     Surface(
                         onClick = chat::openMessageSearch,
                         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
@@ -151,8 +152,9 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                         )
                     }
                     items(channels, key = { it.id }) { channel ->
-                        DirectoryRow(channel, leave = chat?.let { { it.leave(channel) } }) {
-                            chat?.openChannel(channel, state.team?.id)
+                        DirectoryRow(channel, leave = chat?.takeIf { it.share == null }?.let { { it.leave(channel) } }) {
+                            if (chat?.share != null) chat.shareTo(channel, state.team?.id)
+                            else chat?.openChannel(channel, state.team?.id)
                         }
                     }
                 }
@@ -237,6 +239,26 @@ private fun DirectoryItem(channel: Channel, strong: Boolean, modifier: Modifier)
             }
         },
     )
+}
+
+@Composable
+private fun ShareBanner(share: IncomingShare, chat: ChatController) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+    ) {
+        Column(Modifier.padding(start = 16.dp, top = 12.dp, end = 8.dp, bottom = 4.dp)) {
+            Text("Choose a conversation to share to", style = MaterialTheme.typography.titleSmall)
+            val parts = listOfNotNull(
+                share.text.takeIf { it.isNotBlank() }?.let { "Text: ${it.lineSequence().first().take(80)}" },
+                share.files.size.takeIf { it > 0 }?.let { if (it == 1) "1 file" else "$it files" },
+            )
+            Text(parts.joinToString(" · "), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = chat::cancelShare, modifier = Modifier.align(Alignment.End)) { Text("Cancel") }
+        }
+    }
 }
 
 @Composable

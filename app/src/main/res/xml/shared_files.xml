@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copies of files shared to the app, kept until their message is sent. -->
+<paths>
+    <files-path name="shared" path="shared/" />
+</paths>

@@ -98,6 +98,9 @@ internal class ChatController(
     var browse: String? by mutableStateOf(null)
         private set
     private val ephemeral = mutableStateMapOf<String, List<Post>>()
+    // Something another app shared, while the user picks where it goes.
+    var share: IncomingShare? by mutableStateOf(null)
+        private set
     var emojis: Emojis by mutableStateOf(Emojis(image = ::emojiBitmap))
         private set
     // The user's recent emojis, most used first.
@@ -329,6 +332,7 @@ internal class ChatController(
             }
             inboxOpen -> inboxOpen = false
             messageSearch != null -> closeMessageSearch()
+            share != null -> cancelShare()
         }
     }
 
@@ -760,6 +764,41 @@ internal class ChatController(
         }
     }
 
+    fun startShare(incoming: IncomingShare) {
+        if (closed) return
+        share?.let { cancelShare() }
+        share = incoming
+        path = emptyList()
+        media = null
+        inboxOpen = false
+        messageSearch = null
+        directorySearch = null
+        channelBrowse = null
+    }
+
+    fun cancelShare() {
+        share?.files?.forEach(::deleteShared)
+        share = null
+    }
+
+    /** Opens [channel] with the shared text and files added to its draft. */
+    fun shareTo(channel: Channel, teamId: String?) {
+        val incoming = share ?: return
+        share = null
+        openChannel(channel, teamId)
+        val target = target ?: return
+        val draft = draft(target)
+        if (incoming.text.isNotBlank() && !draft.sending) {
+            saveDraft(target, draft.copy(message = listOf(draft.message, incoming.text).filter { it.isNotBlank() }
+                .joinToString("\n\n")))
+        }
+        attach(target, incoming.files)
+    }
+
+    private fun deleteShared(uri: Uri) {
+        if (uri.authority == "${BuildConfig.APPLICATION_ID}.files") scope.launch { io { content.delete(uri, null, null) } }
+    }
+
     fun openChannelBrowse() {
         val team = inboxTeam ?: return
         if (closed) return
@@ -1004,6 +1043,7 @@ internal class ChatController(
 
     fun removeAttachment(target: ChatTarget, uri: Uri) {
         val draft = draft(target)
+        if (!draft.sending) deleteShared(uri)
         if (!draft.sending) saveDraft(target, draft.copy(
             files = draft.files.filterNot { it.uri == uri },
             error = null,
@@ -1065,6 +1105,7 @@ internal class ChatController(
                 drafts.remove(target.key)
                 val revision = ++draftRevision
                 io { draftStore.write(target.key, null, revision) }
+                draft.files.forEach { deleteShared(it.uri) }
                 if (timelines[target.key]?.newer != null) {
                     jumpToLatest(target)
                 } else {

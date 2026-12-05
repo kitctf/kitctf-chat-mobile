@@ -1,6 +1,7 @@
 package com.example.mattermost
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
 import android.webkit.CookieManager
 import androidx.compose.runtime.getValue
@@ -44,7 +45,11 @@ internal class AppViewModel(application: Application) : AndroidViewModel(applica
     var screen: Screen by mutableStateOf(Screen.Progress("Opening Mattermost…"))
         private set
 
+    // A share that arrived before the user signed in.
+    private var pendingShare: IncomingShare? = null
+
     init {
+        viewModelScope.launch { io { Shares.sweep(application) } }
         viewModelScope.launch {
             val saved = io { store.load() }.getOrNull()
             if (saved == null) {
@@ -144,6 +149,15 @@ internal class AppViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch { loadWorkspace(active, current = current, selected = team) }
     }
 
+    fun receiveShare(intent: Intent) {
+        val context = getApplication<Application>()
+        viewModelScope.launch {
+            val share = io { Shares.read(context, intent) }.getOrNull() ?: return@launch
+            val active = chat
+            if (active != null) active.startShare(share) else pendingShare = share
+        }
+    }
+
     fun signOut() {
         val active = session ?: return
         val current = screen as? Screen.Channels ?: return
@@ -199,7 +213,11 @@ internal class AppViewModel(application: Application) : AndroidViewModel(applica
                             }
                             index >= 0
                         },
-                    ).also { it.loadEmoji(context.assets) }
+                    ).also { controller ->
+                        controller.loadEmoji(context.assets)
+                        pendingShare?.let(controller::startShare)
+                        pendingShare = null
+                    }
                 }
                 screen = workspace
             }.onFailure {
@@ -237,7 +255,11 @@ internal class AppViewModel(application: Application) : AndroidViewModel(applica
         person = null
         session = null
         CookieManager.getInstance().removeAllCookies(null)
-        if (!expired) io { api.logout(active) }
+        if (!expired) {
+            io { api.logout(active) }
+            io { Shares.sweep(getApplication(), all = true) }
+            pendingShare = null
+        }
         expiring = false
         screen = Screen.SignIn(active.server, if (expired) "Your session expired. Sign in again." else null)
     }

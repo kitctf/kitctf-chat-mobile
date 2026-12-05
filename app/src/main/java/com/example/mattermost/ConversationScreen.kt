@@ -89,7 +89,7 @@ internal fun SignedInScreen(workspace: Screen.Channels, model: AppViewModel) {
     val stateHolder = rememberSaveableStateHolder()
     val messageSearch = chat.messageSearch
     BackHandler(enabled = target != null || media != null || chat.directorySearch != null || chat.inboxOpen ||
-        messageSearch != null) {
+        messageSearch != null || chat.share != null) {
         chat.back()
     }
     val context = LocalContext.current
