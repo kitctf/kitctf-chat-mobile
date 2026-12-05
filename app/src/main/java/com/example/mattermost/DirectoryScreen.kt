@@ -78,6 +78,11 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                 }
             },
             actions = {
+                if (chat != null && state.team != null) {
+                    TextButton(onClick = chat::openInbox) {
+                        Text(if (chat.inbox.unread > 0) "Threads (${chat.inbox.unread})" else "Threads")
+                    }
+                }
                 if (chat != null) TextButton(onClick = chat::startSearch) { Text("New DM") }
                 Box {
                     TextButton(onClick = { menuOpen = true }, enabled = !state.busy) { Text("Options") }
@@ -123,7 +128,7 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                         )
                     }
                     items(channels, key = { it.id }) { channel ->
-                        DirectoryRow(channel) { chat?.openChannel(channel) }
+                        DirectoryRow(channel) { chat?.openChannel(channel, state.team?.id) }
                     }
                 }
             }

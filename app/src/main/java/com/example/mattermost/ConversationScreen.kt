@@ -72,14 +72,20 @@ internal fun SignedInScreen(workspace: Screen.Channels, model: AppViewModel) {
         chat.startLive()
         onStopOrDispose { chat.stopLive() }
     }
+    LaunchedEffect(workspace.team?.id) { chat.setTeam(workspace.team?.id) }
     val target = chat.target
     val media = chat.media
     val stateHolder = rememberSaveableStateHolder()
-    BackHandler(enabled = target != null || media != null || chat.directorySearch != null) { chat.back() }
+    BackHandler(enabled = target != null || media != null || chat.directorySearch != null || chat.inboxOpen) {
+        chat.back()
+    }
     when {
         media != null -> MediaViewer(chat, media)
         target != null -> stateHolder.SaveableStateProvider(target.key) {
             ConversationScreen(chat, target)
+        }
+        chat.inboxOpen -> stateHolder.SaveableStateProvider("threads") {
+            ThreadInboxScreen(chat, workspace.channels)
         }
         else -> stateHolder.SaveableStateProvider("directory") {
             DirectoryScreen(workspace, model, chat)
@@ -119,7 +125,7 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
         }
     }
     val latestTime = posts.firstOrNull()?.created ?: timeline.root?.created ?: 0L
-    LaunchedEffect(resumed, atLatest, latestTime, timeline.loading, chat.visiblyAdvanced) {
+    LaunchedEffect(resumed, atLatest, latestTime, timeline.loading, timeline.root?.following, chat.visiblyAdvanced) {
         if (resumed && atLatest && !timeline.loading && timeline.error == null && latestTime != 0L) {
             chat.markVisible(target, latestTime)
         }
@@ -144,6 +150,11 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
                     }
                 },
                 actions = {
+                    if (isThread && target.teamId != null && timeline.root != null) {
+                        TextButton(onClick = { chat.toggleFollow(target) }, enabled = !chat.followBusy) {
+                            Text(if (timeline.root.following) "Unfollow" else "Follow")
+                        }
+                    }
                     TextButton(onClick = { chat.refresh(target) }, enabled = !timeline.loading) { Text("Refresh") }
                 },
             )

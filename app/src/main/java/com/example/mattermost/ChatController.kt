@@ -53,6 +53,12 @@ internal class ChatController(
         private set
     var liveConnected: Boolean by mutableStateOf(false)
         private set
+    var inboxOpen: Boolean by mutableStateOf(false)
+        private set
+    var inbox: ThreadInbox by mutableStateOf(ThreadInbox())
+        private set
+    var followBusy: Boolean by mutableStateOf(false)
+        private set
     var visiblyAdvanced: Int by mutableStateOf(0)
         private set
     private val timelines = mutableStateMapOf<String, ChatTimeline>()
@@ -62,12 +68,15 @@ internal class ChatController(
     private val reconcileAgain = mutableSetOf<String>()
     private val seen = mutableMapOf<String, Long>()
     private val reading = mutableSetOf<String>()
+    private var inboxTeam: String? = null
+    private var inboxAgain = false
     private var liveJob: Job? = null
     private var syncJob: Job? = null
     private var searchJob: Job? = null
     private var dirtyDirectory = false
     private var dirtyChannel = false
     private var reconcileChannel = false
+    private var dirtyInbox = false
     private var closed = false
     val images = object : LruCache<String, Bitmap>(20 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
@@ -78,14 +87,86 @@ internal class ChatController(
     fun timeline(target: ChatTarget): ChatTimeline = timelines.getValue(target.key)
     fun draft(target: ChatTarget): Draft = drafts[target.key] ?: Draft()
 
-    fun openChannel(channel: Channel) {
-        val target = ChatTarget(channel)
+    fun openChannel(channel: Channel, teamId: String? = inboxTeam) {
+        val target = ChatTarget(channel, teamId = teamId)
         show(target, listOf(target))
     }
 
     fun openThread(target: ChatTarget, post: Post) {
-        val thread = ChatTarget(target.channel, post)
+        val thread = ChatTarget(target.channel, post, target.teamId)
         show(thread, listOf(target, thread))
+    }
+
+    fun setTeam(teamId: String?) {
+        if (inboxTeam == teamId) return
+        inboxTeam = teamId
+        inbox = ThreadInbox()
+        reloadInbox()
+    }
+
+    fun openInbox() {
+        if (inboxTeam == null) return
+        inboxOpen = true
+        reloadInbox()
+    }
+
+    fun openInboxThread(channel: Channel, thread: FollowedThread) {
+        seen[thread.root.id] = thread.lastViewedAt
+        val target = ChatTarget(channel, thread.root, inboxTeam)
+        show(target, listOf(target))
+    }
+
+    fun reloadInbox(older: Boolean = false) {
+        val team = inboxTeam ?: return
+        if (closed) return
+        if (inbox.loading) {
+            if (!older) inboxAgain = true
+            return
+        }
+        val previous = inbox
+        val cursor = if (older) previous.older ?: return else null
+        inbox = previous.copy(loading = true, error = null)
+        scope.launch {
+            io { api.followedThreads(session, team, cursor) }.onSuccess { page ->
+                if (!closed && inboxTeam == team) {
+                    if (older) {
+                        inbox = page.copy(threads = (previous.threads + page.threads).distinctBy { it.root.id })
+                    } else {
+                        inbox = page
+                    }
+                }
+            }.onFailure {
+                if (!handleExpired(it) && inboxTeam == team) {
+                    inbox = previous.copy(error = "Couldn’t load followed threads. Try again.")
+                }
+            }
+            if (inboxTeam == team && inboxAgain) {
+                inboxAgain = false
+                reloadInbox()
+            }
+        }
+    }
+
+    fun toggleFollow(target: ChatTarget) {
+        val team = target.teamId ?: return
+        val root = timeline(target).root ?: return
+        if (followBusy) return
+        followBusy = true
+        scope.launch {
+            io { api.followThread(session, team, root.id, !root.following) }.onSuccess {
+                val changed = root.copy(following = !root.following)
+                update(target) { it.copy(root = changed) }
+                timelines[target.channel.id]?.let { channel ->
+                    update(channel.target) { it.copy(posts = it.posts.map { post ->
+                        if (post.id == root.id) post.copy(following = changed.following) else post
+                    }) }
+                }
+                reloadInbox()
+            }.onFailure {
+                if (!handleExpired(it)) update(target) { it.copy(error = "Couldn’t update followed threads.") }
+            }
+            followBusy = false
+        }
     }
 
     private fun show(target: ChatTarget, newPath: List<ChatTarget>) {
@@ -101,8 +182,14 @@ internal class ChatController(
             directorySearch != null -> closeSearch()
             path.isNotEmpty() -> {
                 path = path.dropLast(1)
-                target?.let { refresh(it) } ?: onDirectoryChanged()
+                val revealed = target
+                when {
+                    revealed != null -> refresh(revealed)
+                    inboxOpen -> reloadInbox()
+                    else -> onDirectoryChanged()
+                }
             }
+            inboxOpen -> inboxOpen = false
         }
     }
 
@@ -243,7 +330,8 @@ internal class ChatController(
                         } else emptyList()
                         current.copy(
                             posts = ordered(kept + latest),
-                            root = root ?: current.root,
+                            root = root?.copy(following = root.following || inbox.threads.any { it.root.id == root.id })
+                                ?: current.root,
                             older = if (kept.isEmpty()) page.older else current.older,
                             loading = false,
                             error = null,
@@ -360,6 +448,7 @@ internal class ChatController(
                     it.copy(posts = ordered(it.posts + posted), jumpToLatest = it.jumpToLatest + 1)
                 }
                 refresh(target, quiet = true)
+                if (target.root != null) reloadInbox()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -384,7 +473,7 @@ internal class ChatController(
                         LiveEvent.Connected -> {
                             liveConnected = true
                             backoff = 1_000L
-                            scheduleSync(directory = true, channel = true, reconcile = true)
+                            scheduleSync(directory = true, channel = true, threads = true, reconcile = true)
                         }
                         is LiveEvent.Failure -> {
                             liveConnected = false
@@ -393,7 +482,13 @@ internal class ChatController(
                         is LiveEvent.Changed -> scheduleSync(
                             directory = event.workspace,
                             channel = event.channelId == target?.channel?.id && event.channelId != null,
+                            threads = event.channelId != null,
                             reconcile = event.reconcile && event.channelId == target?.channel?.id,
+                        )
+                        is LiveEvent.ThreadChanged -> scheduleSync(
+                            directory = false,
+                            channel = event.rootId != null && target?.root?.id == event.rootId,
+                            threads = true,
                         )
                     }
                 }
@@ -420,28 +515,37 @@ internal class ChatController(
         images.evictAll()
     }
 
-    private fun scheduleSync(directory: Boolean, channel: Boolean, reconcile: Boolean = false) {
+    private fun scheduleSync(directory: Boolean, channel: Boolean, threads: Boolean, reconcile: Boolean = false) {
         dirtyDirectory = dirtyDirectory || directory
         dirtyChannel = dirtyChannel || channel
+        dirtyInbox = dirtyInbox || threads
         reconcileChannel = reconcileChannel || reconcile
         if (syncJob?.isActive == true) return
         syncJob = scope.launch {
             delay(300)
             if (dirtyChannel) target?.let { refresh(it, quiet = true, reconcile = reconcileChannel) }
+            if (dirtyInbox) reloadInbox()
             if (dirtyDirectory) onDirectoryChanged()
             dirtyDirectory = false
             dirtyChannel = false
+            dirtyInbox = false
             reconcileChannel = false
         }
     }
 
     fun markVisible(target: ChatTarget, time: Long) {
         if (closed || media != null || this.target?.key != target.key || time <= (seen[target.key] ?: 0L)) return
-        if (target.root != null || !reading.add(target.key)) return
+        val root = timeline(target).root
+        val team = target.teamId
+        if (target.root != null && (team == null || root?.following != true)) return
+        if (!reading.add(target.key)) return
         scope.launch {
-            io { api.markViewed(session, target.channel) }.onSuccess {
+            io {
+                if (team != null && root != null) api.markThreadViewed(session, team, root.id, time)
+                else api.markViewed(session, target.channel)
+            }.onSuccess {
                 seen[target.key] = time
-                onDirectoryChanged()
+                if (root != null) reloadInbox() else onDirectoryChanged()
             }.onFailure { handleExpired(it) }
             reading.remove(target.key)
             if (!closed && this@ChatController.target?.key == target.key) {

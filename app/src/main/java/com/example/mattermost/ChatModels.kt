@@ -25,10 +25,11 @@ internal data class Post(
     val system: Boolean,
     val replies: Int,
     val files: List<FileInfo>,
+    val following: Boolean = false,
 )
 
 internal data class TimelinePage(val posts: List<Post>, val older: String? = null)
-internal data class ChatTarget(val channel: Channel, val root: Post? = null) {
+internal data class ChatTarget(val channel: Channel, val root: Post? = null, val teamId: String? = null) {
     val key: String get() = root?.id ?: channel.id
 }
 
@@ -62,8 +63,26 @@ internal data class ChatTimeline(
 )
 
 internal data class ChatMedia(val files: List<FileInfo>, val index: Int)
+internal data class FollowedThread(
+    val channelId: String,
+    val root: Post,
+    val lastReplyAt: Long,
+    val lastViewedAt: Long,
+    val unreadReplies: Int,
+    val unreadMentions: Int,
+)
+
+internal data class ThreadInbox(
+    val threads: List<FollowedThread> = emptyList(),
+    val older: String? = null,
+    val unread: Int = 0,
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
 internal sealed interface LiveEvent {
     data object Connected : LiveEvent
     data class Failure(val status: Int?) : LiveEvent
     data class Changed(val channelId: String?, val workspace: Boolean, val reconcile: Boolean = false) : LiveEvent
+    data class ThreadChanged(val rootId: String?) : LiveEvent
 }

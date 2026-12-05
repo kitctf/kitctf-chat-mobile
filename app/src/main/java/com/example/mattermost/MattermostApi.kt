@@ -165,6 +165,41 @@ internal class MattermostApi {
         return TimelinePage(parsePosts(session, response).map { it.second })
     }
 
+    fun followedThreads(session: Session, teamId: String, before: String?): ThreadInbox {
+        val cursor = before?.let { "&before=${Uri.encode(it)}" }.orEmpty()
+        val path = "/users/me/teams/${Uri.encode(teamId)}/threads?per_page=30$cursor"
+        val response = JSONObject(request(session, path))
+        val rows = response.optJSONArray("threads")?.objects { it }.orEmpty()
+        val active = rows.filter { it.optLong("delete_at") == 0L && it.optJSONObject("post") != null }
+        val authors = users(session, active.map { it.getJSONObject("post").optString("user_id") }
+            .filter { it.isNotBlank() }.toSet())
+        val threads = active.map { row ->
+            val root = row.getJSONObject("post")
+            FollowedThread(
+                channelId = root.getString("channel_id"),
+                root = post(root, authors[root.optString("user_id")]?.name.orEmpty(), files(root))
+                    .copy(following = true, replies = row.optInt("reply_count")),
+                lastReplyAt = row.optLong("last_reply_at"),
+                lastViewedAt = row.optLong("last_viewed_at"),
+                unreadReplies = row.optInt("unread_replies"),
+                unreadMentions = row.optInt("unread_mentions"),
+            )
+        }
+        val next = rows.lastOrNull()?.optString("id")?.takeIf { rows.size >= 30 && it.isNotBlank() && it != before }
+        return ThreadInbox(threads, next, response.optInt("total_unread_threads"))
+    }
+
+    fun markThreadViewed(session: Session, teamId: String, rootId: String, timestamp: Long) {
+        val path = "/users/me/teams/${Uri.encode(teamId)}/threads/${Uri.encode(rootId)}/read/$timestamp"
+        request(session.server.address, path, session.token, body = ByteArray(0).toRequestBody(), method = "PUT")
+    }
+
+    fun followThread(session: Session, teamId: String, rootId: String, follow: Boolean) {
+        val path = "/users/me/teams/${Uri.encode(teamId)}/threads/${Uri.encode(rootId)}/following"
+        val body = if (follow) ByteArray(0).toRequestBody() else null
+        request(session.server.address, path, session.token, body = body, method = if (follow) "PUT" else "DELETE")
+    }
+
     fun markViewed(session: Session, channel: Channel) {
         request(session, "/channels/members/me/view",
             JSONObject().put("channel_id", channel.id).put("collapsed_threads_supported", true))
@@ -251,6 +286,10 @@ internal class MattermostApi {
                         "hello" -> trySend(LiveEvent.Connected)
                         "posted" -> trySend(LiveEvent.Changed(channel, true))
                         "post_edited", "post_deleted" -> trySend(LiveEvent.Changed(channel, true, reconcile = true))
+                        "thread_updated", "thread_read_changed", "thread_follow_changed" -> {
+                            val root = message.optJSONObject("data")?.optString("thread_id")
+                            trySend(LiveEvent.ThreadChanged(root?.takeIf(String::isNotBlank)))
+                        }
                         "channel_viewed", "multiple_channels_viewed", "channel_created",
                         "channel_updated", "channel_deleted", "direct_added", "group_added",
                         "user_added", "user_removed", "added_to_team", "leave_team" ->
@@ -283,9 +322,8 @@ internal class MattermostApi {
         val posts = ids.mapNotNull { rows.optJSONObject(it) }.filter { it.optLong("delete_at") == 0L }
         val authors = users(session, posts.mapNotNull { it.optString("user_id").takeIf(String::isNotBlank) }.toSet())
         return posts.map { row ->
-            val files = row.optJSONObject("metadata")?.optJSONArray("files")?.objects(::file).orEmpty()
             val author = authors[row.optString("user_id")]?.name.orEmpty()
-            row.optString("root_id") to post(row, author, files)
+            row.optString("root_id") to post(row, author, files(row))
         }
     }
 
@@ -324,7 +362,11 @@ internal class MattermostApi {
         system = row.optString("type").startsWith("system_"),
         replies = row.optInt("reply_count"),
         files = files,
+        following = row.optBoolean("is_following"),
     )
+
+    private fun files(row: JSONObject): List<FileInfo> =
+        row.optJSONObject("metadata")?.optJSONArray("files")?.objects(::file).orEmpty()
 
     private fun file(row: JSONObject) = FileInfo(
         row.getString("id"), row.optString("name", "Attachment"), row.optString("mime_type"),
