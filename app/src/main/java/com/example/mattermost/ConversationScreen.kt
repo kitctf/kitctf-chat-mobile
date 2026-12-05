@@ -426,6 +426,7 @@ private fun ConversationTopBar(chat: ChatController, target: ChatTarget, timelin
     val isThread = target.root != null
     val channel = target.channel
     TopAppBar(
+        expandedHeight = 56.dp,
         navigationIcon = { BackButton(chat::back) },
         title = {
             val emojis = LocalEmojis.current
@@ -438,7 +439,7 @@ private fun ConversationTopBar(chat: ChatController, target: ChatTarget, timelin
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (!isThread) ConversationIcon(channel, chat.peerId(channel), 36.dp)
+                if (!isThread) ConversationIcon(channel, chat.peerId(channel), 34.dp)
                 Column {
                     Text(if (isThread) "Thread" else channel.name, style = MaterialTheme.typography.titleMedium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -587,13 +588,13 @@ private fun MessageRow(
         .padding(
             start = if (mine) 56.dp else 12.dp,
             end = if (mine) 12.dp else 40.dp,
-            top = if (showAuthor) 6.dp else 1.dp,
+            top = if (showAuthor) 4.dp else 1.dp,
             bottom = 1.dp,
         ),
         horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
         if (!mine && !oneToOne) {
-            if (showAuthor) Avatar(post.author, post.authorId, 30.dp, picture = !post.webhook)
-            else Spacer(Modifier.width(30.dp))
+            if (showAuthor) Avatar(post.author, post.authorId, 28.dp, picture = !post.webhook)
+            else Spacer(Modifier.width(28.dp))
             Spacer(Modifier.width(6.dp))
         }
         Column(
@@ -602,7 +603,7 @@ private fun MessageRow(
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             // The corner by the author's picture is squared off on the first message of a run.
-            val corner = 16.dp
+            val corner = 14.dp
             val tail = if (showAuthor) 4.dp else corner
             Surface(
                 shape = if (mine) RoundedCornerShape(corner, tail, corner, corner)
@@ -610,8 +611,8 @@ private fun MessageRow(
                 color = if (mine) MaterialTheme.colorScheme.ownBubble else MaterialTheme.colorScheme.bubble,
             ) {
                 Column(
-                    Modifier.padding(start = 10.dp, end = 10.dp, top = 5.dp, bottom = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    Modifier.padding(start = 9.dp, end = 9.dp, top = 4.dp, bottom = 3.dp),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
                     if (showAuthor && !mine && !oneToOne) Text(
                         post.author,
@@ -667,7 +668,7 @@ private fun MessageRow(
  */
 @Composable
 private fun BesideOrBelow(footer: @Composable () -> Unit, lastLine: LastLine?, content: @Composable () -> Unit) {
-    val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
+    val gap = with(LocalDensity.current) { 6.dp.roundToPx() }
     Layout(contents = listOf(content, footer)) { (contentMeasurables, footerMeasurables), constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val main = contentMeasurables.first().measure(loose)
@@ -693,7 +694,7 @@ private fun BesideOrBelow(footer: @Composable () -> Unit, lastLine: LastLine?, c
 @Composable
 private fun MessageFooter(post: Post) {
     Row(
-        Modifier.padding(top = 2.dp),
+        Modifier.padding(top = 1.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

@@ -68,6 +68,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,6 +86,7 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
     Scaffold(
         topBar = { Column {
             TopAppBar(
+                expandedHeight = 56.dp,
                 title = {
                     Box {
                         Column(Modifier.clip(MaterialTheme.shapes.small).then(
@@ -167,12 +169,12 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                 if (chat != null && state.team != null && chat.share == null) item(key = "search") {
                     Surface(
                         onClick = chat::openMessageSearch,
-                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 2.dp),
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     ) {
                         Row(
-                            Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -314,19 +316,19 @@ private fun DirectoryItem(channel: Channel, chat: ChatController?, modifier: Mod
         }.orEmpty()
     }
     Row(
-        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ConversationIcon(channel, chat?.peerId(channel), 52.dp)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        ConversationIcon(channel, chat?.peerId(channel), 46.dp)
+        Column(Modifier.weight(1f)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         channel.name,
                         Modifier.weight(1f, fill = false),
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleMedium.copy(lineHeight = 22.sp),
                         fontWeight = if (strong) FontWeight.Bold else FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -345,7 +347,7 @@ private fun DirectoryItem(channel: Channel, chat: ChatController?, modifier: Mod
                 Text(
                     line,
                     Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 18.sp),
                     color = if (strong) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

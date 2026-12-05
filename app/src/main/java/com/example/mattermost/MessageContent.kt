@@ -122,7 +122,7 @@ internal class LastLine {
 
 /** Message text: a little smaller and tighter than body text, to fit more of a conversation on the screen. */
 internal val messageTextStyle: TextStyle
-    @Composable get() = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 20.sp)
+    @Composable get() = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp, lineHeight = 19.sp)
 
 @Composable
 internal fun MarkdownMessage(message: String, selectable: Boolean = true, lastLine: LastLine? = null) {
