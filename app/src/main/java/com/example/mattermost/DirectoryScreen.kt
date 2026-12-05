@@ -1,7 +1,9 @@
 package com.example.mattermost
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +22,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -35,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,6 +92,10 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                 Box {
                     TextButton(onClick = { menuOpen = true }, enabled = !state.busy) { Text("Options") }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        if (chat != null && state.team != null) DropdownMenuItem(text = { Text("Browse channels") }, onClick = {
+                            menuOpen = false
+                            chat.openChannelBrowse()
+                        })
                         DropdownMenuItem(text = { Text("Refresh") }, onClick = {
                             menuOpen = false
                             model.refresh()
@@ -143,7 +151,9 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                         )
                     }
                     items(channels, key = { it.id }) { channel ->
-                        DirectoryRow(channel) { chat?.openChannel(channel, state.team?.id) }
+                        DirectoryRow(channel, leave = chat?.let { { it.leave(channel) } }) {
+                            chat?.openChannel(channel, state.team?.id)
+                        }
                     }
                 }
             }
@@ -151,13 +161,52 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
     }
 
     chat?.directorySearch?.let { DirectSearchDialog(it, chat) }
+    chat?.channelBrowse?.let { ChannelBrowseDialog(it, chat) }
+    chat?.leaving?.let { channel ->
+        AlertDialog(
+            onDismissRequest = chat::cancelLeave,
+            title = { Text("Leave ${channel.title}?") },
+            text = {
+                Text(
+                    if (channel.isPrivate) "You need to be added again to come back. If your KITCTF groups include " +
+                        "this channel, that happens the next time you sign in."
+                    else "If your KITCTF groups include this channel, you’ll be added back the next time you sign in.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { chat.leave(channel, confirmed = true) }) { Text("Leave") } },
+            dismissButton = { TextButton(onClick = chat::cancelLeave) { Text("Cancel") } },
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun DirectoryRow(channel: Channel, leave: (() -> Unit)?, open: () -> Unit) {
+    val strong = channel.unread || channel.mentions > 0
+    var menu by remember { mutableStateOf(false) }
+    // Town Square can't be left.
+    val canLeave = leave != null && (channel.isDirect || channel.slug != "town-square")
+    Box {
+        DirectoryItem(channel, strong, Modifier.combinedClickable(
+            onClick = open,
+            onLongClick = if (canLeave) ({ menu = true }) else null,
+        ))
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(
+                text = { Text(if (channel.isDirect) "Close conversation" else "Leave channel") },
+                onClick = {
+                    menu = false
+                    leave?.invoke()
+                },
+            )
+        }
+    }
 }
 
 @Composable
-private fun DirectoryRow(channel: Channel, open: () -> Unit) {
-    val strong = channel.unread || channel.mentions > 0
+private fun DirectoryItem(channel: Channel, strong: Boolean, modifier: Modifier) {
     ListItem(
-        modifier = Modifier.clickable(onClick = open),
+        modifier = modifier,
         headlineContent = {
             Text(
                 channel.name,
@@ -191,6 +240,47 @@ private fun DirectoryRow(channel: Channel, open: () -> Unit) {
 }
 
 @Composable
+private fun ChannelBrowseDialog(state: ChannelBrowse, chat: ChatController) {
+    AlertDialog(
+        onDismissRequest = { if (state.joining == null) chat.closeChannelBrowse() },
+        title = { Text("Browse channels") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = state.query,
+                    onValueChange = chat::filterChannelBrowse,
+                    label = { Text("Find a channel") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    enabled = state.joining == null,
+                )
+                if (state.loading || state.joining != null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                state.error?.let { ErrorMessage(it) }
+                if (!state.loading && state.error == null && state.matches.isEmpty()) {
+                    Text(if (state.channels.isEmpty()) "You’re in every public channel." else "No matching channels.")
+                }
+                LazyColumn {
+                    items(state.matches, key = { it.id }) { channel ->
+                        ListItem(
+                            modifier = Modifier.clickable(enabled = state.joining == null) { chat.joinChannel(channel) },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            headlineContent = { Text(channel.title) },
+                            supportingContent = channel.purpose.takeIf { it.isNotBlank() }?.let {
+                                { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                            },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = chat::closeChannelBrowse, enabled = state.joining == null) { Text("Cancel") }
+        },
+    )
+}
+
+@Composable
 private fun DirectSearchDialog(state: DirectSearch, chat: ChatController) {
     AlertDialog(
         onDismissRequest = { if (!state.creating) chat.closeSearch() },
@@ -215,6 +305,7 @@ private fun DirectSearchDialog(state: DirectSearch, chat: ChatController) {
                     items(state.people, key = { it.id }) { person ->
                         ListItem(
                             modifier = Modifier.clickable(enabled = !state.creating) { chat.startDirect(person) },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                             headlineContent = { Text(person.name) },
                             supportingContent = { Text("@${person.username}") },
                         )

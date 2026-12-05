@@ -26,6 +26,19 @@ internal data class DirectSearch(
     val error: String? = null,
 )
 
+internal data class ChannelBrowse(
+    val query: String = "",
+    val channels: List<Channel> = emptyList(),
+    val loading: Boolean = true,
+    val joining: String? = null,
+    val error: String? = null,
+) {
+    val matches: List<Channel> get() = query.trim().let { term ->
+        if (term.isEmpty()) channels
+        else channels.filter { it.name.contains(term, ignoreCase = true) || it.slug.contains(term, ignoreCase = true) }
+    }
+}
+
 internal data class PostAction(
     val post: Post,
     val deleting: Boolean,
@@ -53,6 +66,12 @@ internal class ChatController(
     var media: ChatMedia? by mutableStateOf(null)
         private set
     var directorySearch: DirectSearch? by mutableStateOf(null)
+        private set
+    var channelBrowse: ChannelBrowse? by mutableStateOf(null)
+        private set
+    private var browseJob: Job? = null
+    // A channel the user asked to leave, waiting for confirmation.
+    var leaving: Channel? by mutableStateOf(null)
         private set
     var postAction: PostAction? by mutableStateOf(null)
         private set
@@ -695,6 +714,76 @@ internal class ChatController(
         }
     }
 
+    fun openChannelBrowse() {
+        val team = inboxTeam ?: return
+        if (closed) return
+        channelBrowse = ChannelBrowse()
+        browseJob?.cancel()
+        browseJob = scope.launch {
+            io { api.publicChannels(session, team) }.onSuccess { all ->
+                val joined = knownChannels().map { it.id }.toSet()
+                channelBrowse = channelBrowse?.copy(channels = all.filter { it.id !in joined }, loading = false)
+            }.onFailure {
+                if (!handleExpired(it)) channelBrowse = channelBrowse?.copy(loading = false, error = "Couldn’t load channels.")
+            }
+        }
+    }
+
+    fun filterChannelBrowse(query: String) {
+        channelBrowse = channelBrowse?.copy(query = query)
+    }
+
+    fun closeChannelBrowse() {
+        browseJob?.cancel()
+        channelBrowse = null
+    }
+
+    fun joinChannel(channel: Channel) {
+        val browse = channelBrowse ?: return
+        if (browse.joining != null) return
+        channelBrowse = browse.copy(joining = channel.id, error = null)
+        val team = inboxTeam
+        browseJob = scope.launch {
+            io { api.join(session, me, channel) }.onSuccess {
+                if (closed) return@onSuccess
+                channelBrowse = null
+                onDirectoryChanged()
+                openChannel(channel, team)
+            }.onFailure {
+                if (!handleExpired(it)) {
+                    channelBrowse = channelBrowse?.copy(joining = null, error = "Couldn’t join ${channel.title}. Try again.")
+                }
+            }
+        }
+    }
+
+    /** Leaves [channel], after asking; closes a direct or group message right away. */
+    fun leave(channel: Channel, confirmed: Boolean = false) {
+        if (closed) return
+        if (!channel.isDirect && !confirmed) {
+            leaving = channel
+            return
+        }
+        leaving = null
+        scope.launch {
+            io {
+                if (channel.isDirect) api.setConversationShown(session, me, channel, false)
+                else api.leave(session, me, channel)
+            }.onSuccess {
+                if (closed) return@onSuccess
+                path = path.filter { it.channel.id != channel.id }
+                onDirectoryChanged()
+            }.onFailure {
+                if (!handleExpired(it)) notice = if (channel.isDirect) "Couldn’t close this conversation. Try again."
+                else "Couldn’t leave ${channel.title}. Try again."
+            }
+        }
+    }
+
+    fun cancelLeave() {
+        leaving = null
+    }
+
     fun startSearch() {
         directorySearch = DirectSearch()
     }
@@ -1052,6 +1141,7 @@ internal class ChatController(
         messageSearchJob?.cancel()
         mentionJob?.cancel()
         linkJob?.cancel()
+        browseJob?.cancel()
         mentionCache.clear()
         ephemeral.clear()
         drafts.clear()
@@ -1062,12 +1152,19 @@ internal class ChatController(
     /** Updates the directory for a new post without reloading it; replies show up through thread events. */
     private fun onPosted(event: LiveEvent.Posted) {
         val counts = event.rootId.isBlank() && event.senderId != me.id
+        var reopen = false
         val known = updateChannel(event.channelId) { channel ->
+            reopen = channel.closed && event.senderId != me.id
             channel.copy(
                 lastPost = maxOf(channel.lastPost, event.created),
                 unread = channel.unread || counts && !channel.muted,
                 mentions = channel.mentions + if (counts && (channel.isDirect || me.id in event.mentions)) 1 else 0,
+                closed = channel.closed && !reopen,
             )
+        }
+        // A new message reopens a closed conversation.
+        if ((reopen || !known) && event.channelType in setOf("D", "G") && event.senderId != me.id) scope.launch {
+            io { api.setConversationShown(session, me, event.channelType, event.channelId, event.senderId, true) }
         }
         scheduleSync(
             directory = !known && event.channelType in setOf("D", "G"),

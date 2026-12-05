@@ -77,6 +77,8 @@ internal data class Channel(
     val purpose: String = "",
     // Only mentions mark the channel unread.
     val muted: Boolean = false,
+    // A direct or group message the user closed, listed only while it has unread messages.
+    val closed: Boolean = false,
 ) {
     val isPrivate: Boolean get() = type == "P"
     val isDirect: Boolean get() = type == "D" || type == "G"
@@ -142,6 +144,7 @@ internal class MattermostApi {
         val peerIds = rows.filter { it.optString("type") == "D" }
             .mapNotNull { peerId(it, me.id) }.toSet()
         val peers = users(session, peerIds)
+        val closed = closedConversations(session)
         return rows.filter {
             it.optLong("delete_at") == 0L && it.optString("type") in setOf("O", "P", "D", "G") &&
                 (team != null || it.optString("type") in setOf("D", "G"))
@@ -155,7 +158,55 @@ internal class MattermostApi {
                 mentions = member.optInt("mention_count_root"),
                 muted = muted,
             )
+        }.mapNotNull { channel ->
+            val key = if (channel.type == "D") peerId(channel.slug, me.id) else channel.id
+            when {
+                !channel.isDirect || key !in closed -> channel
+                channel.unread || channel.mentions > 0 -> channel.copy(closed = true)
+                else -> null
+            }
         }.sortedWith(channelOrder)
+    }
+
+    /** The peers of closed direct messages and the ids of closed group messages. */
+    private fun closedConversations(session: Session): Set<String> =
+        JSONArray(request(session, "/users/me/preferences")).objects { it }.filter {
+            it.optString("category") in setOf(DIRECT_SHOW, GROUP_SHOW) && it.optString("value") == "false"
+        }.map { it.optString("name") }.toSet()
+
+    /** Shows or hides a direct or group message in the channel list. */
+    fun setConversationShown(session: Session, me: Person, channel: Channel, shown: Boolean) =
+        setConversationShown(session, me, channel.type, channel.id, if (channel.type == "D") peerId(channel.slug, me.id) else null, shown)
+
+    /** Like the other overload, for a direct message with [peer] or the group message [channelId]. */
+    fun setConversationShown(session: Session, me: Person, type: String, channelId: String, peer: String?, shown: Boolean) {
+        val (category, name) = if (type == "D") DIRECT_SHOW to checkNotNull(peer) else GROUP_SHOW to channelId
+        val preference = JSONObject().put("user_id", me.id).put("category", category).put("name", name)
+            .put("value", shown.toString())
+        request(session.server.address, "/users/${Uri.encode(me.id)}/preferences", session.token,
+            JSONArray(listOf(preference)).toString().toRequestBody(json), method = "PUT")
+    }
+
+    /** The team's public channels, joined or not. */
+    fun publicChannels(session: Session, teamId: String): List<Channel> {
+        val rows = mutableListOf<JSONObject>()
+        for (page in 0 until 10) {
+            val batch = JSONArray(request(session, "/teams/${Uri.encode(teamId)}/channels?page=$page&per_page=200"))
+                .objects { it }
+            rows += batch
+            if (batch.size < 200) break
+        }
+        return rows.filter { it.optLong("delete_at") == 0L }.map { channel(it, null) }
+            .sortedBy { it.name.lowercase(Locale.ROOT) }
+    }
+
+    fun join(session: Session, me: Person, channel: Channel) {
+        request(session, "/channels/${Uri.encode(channel.id)}/members", JSONObject().put("user_id", me.id))
+    }
+
+    fun leave(session: Session, me: Person, channel: Channel) {
+        request(session.server.address, "/channels/${Uri.encode(channel.id)}/members/${Uri.encode(me.id)}",
+            session.token, method = "DELETE")
     }
 
     fun searchUsers(session: Session, query: String): List<Person> =
@@ -164,7 +215,9 @@ internal class MattermostApi {
 
     fun direct(session: Session, me: Person, peer: Person): Channel {
         val body = JSONArray(listOf(me.id, peer.id)).toString().toRequestBody(json)
-        return channel(JSONObject(request(session, "/channels/direct", body)), peer)
+        val channel = channel(JSONObject(request(session, "/channels/direct", body)), peer)
+        setConversationShown(session, me, channel, true)
+        return channel
     }
 
     fun posts(
@@ -555,6 +608,8 @@ internal class MattermostApi {
         return Person(row.getString("id"), username, row.optString("nickname").ifBlank { fullName.ifBlank { username } })
     }
 
+    private fun peerId(name: String, me: String): String = name.split("__").firstOrNull { it != me } ?: me
+
     private fun peerId(row: JSONObject, me: String): String? =
         if (row.optString("type") == "D") row.optString("name").split("__").firstOrNull { it != me } ?: me
         else null
@@ -651,3 +706,6 @@ internal class MattermostApi {
     private fun <T> JSONArray.objects(transform: (JSONObject) -> T): List<T> =
         List(length()) { transform(getJSONObject(it)) }
 }
+
+private const val DIRECT_SHOW = "direct_channel_show"
+private const val GROUP_SHOW = "group_channel_show"
