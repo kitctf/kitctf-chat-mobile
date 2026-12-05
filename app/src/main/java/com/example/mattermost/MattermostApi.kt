@@ -469,6 +469,14 @@ internal class MattermostApi {
         return result.optString("goto_location").takeIf { it.isNotBlank() }
     }
 
+    /** Presses [action] on [postId], or picks [option] from it if it is a menu. The integration answers by itself. */
+    fun postAction(session: Session, postId: String, action: CardAction, option: String?) {
+        val payload = JSONObject().put("cookie", action.cookie)
+        if (option != null) payload.put("selected_option", option)
+        request(session, "/posts/${Uri.encode(postId)}/actions/${Uri.encode(action.id)}",
+            payload.toString().toRequestBody(json), commandHttp)
+    }
+
     /** A post that only this user sees, sent over the websocket. */
     fun ephemeralPost(session: Session, row: JSONObject): Post {
         val userId = row.optString("user_id")
@@ -627,8 +635,11 @@ internal class MattermostApi {
                     when (event) {
                         "hello" -> trySend(LiveEvent.Connected)
                         "posted" -> trySend(posted(data) ?: LiveEvent.Changed(channel, true))
-                        "post_edited" -> trySend(LiveEvent.Changed(channel, false, reconcile = true))
-                        "post_deleted" -> trySend(LiveEvent.Changed(channel, true, reconcile = true))
+                        "post_edited" -> trySend(LiveEvent.PostChanged(postIn(data), false,
+                            LiveEvent.Changed(channel, false, reconcile = true)))
+                        "post_deleted" -> trySend(LiveEvent.PostChanged(postIn(data), true,
+                            LiveEvent.Changed(channel, true, reconcile = true)))
+                        "open_dialog" -> trySend(LiveEvent.DialogOpened)
                         "reaction_added", "reaction_removed" -> trySend(LiveEvent.Changed(channel, false))
                         "ephemeral_message" -> data?.optString("post")
                             ?.let { runCatching { JSONObject(it) }.getOrNull() }
@@ -659,6 +670,9 @@ internal class MattermostApi {
         )
         awaitClose { socket.cancel() }
     }
+
+    private fun postIn(data: JSONObject?): JSONObject? =
+        data?.optString("post")?.let { runCatching { JSONObject(it) }.getOrNull() }
 
     private fun posted(data: JSONObject?): LiveEvent.Posted? {
         val post = data?.optString("post")?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return null
@@ -735,7 +749,20 @@ internal class MattermostApi {
             val fields = card.optJSONArray("fields")?.objects {
                 it.optString("title") to it.optString("value")
             }.orEmpty()
-            MessageCard(card.optString("title"), card.optString("text", card.optString("fallback")), fields)
+            val actions = card.optJSONArray("actions")?.objects { action ->
+                CardAction(
+                    id = action.optString("id"),
+                    name = action.optString("name"),
+                    menu = action.optString("type") == "select",
+                    style = action.optString("style"),
+                    cookie = action.optString("cookie"),
+                    options = action.optJSONArray("options")?.objects { it.optString("text") to it.optString("value") }
+                        .orEmpty(),
+                    // Menus of users or channels need a search the app doesn't have.
+                    disabled = action.optBoolean("disabled") || action.optString("data_source").isNotBlank(),
+                )
+            }?.filter { it.id.isNotBlank() }.orEmpty()
+            MessageCard(card.optString("title"), card.optString("text", card.optString("fallback")), fields, actions)
         }.orEmpty()
         val reactions = row.optJSONObject("metadata")?.optJSONArray("reactions")?.objects {
             Reaction(it.getString("user_id"), it.getString("emoji_name"))

@@ -1,5 +1,18 @@
 package com.example.mattermost
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import android.os.Build
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -313,16 +326,70 @@ internal fun plainText(message: String): String {
 
 private fun Node.children(): Sequence<Node> = generateSequence(firstChild) { it.next }
 
+/**
+ * An integration's card on a message, with its buttons and menus. [onAction] answers one, with the option picked
+ * from a menu; while [busy], they wait for the last answer.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-internal fun WebhookCard(card: MessageCard) {
-    Surface(color = MaterialTheme.colorScheme.inset, shape = MaterialTheme.shapes.small) {
-        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (card.title.isNotBlank()) Text(card.title, style = MaterialTheme.typography.titleSmall)
-            if (card.text.isNotBlank()) MarkdownMessage(card.text, selectable = false)
-            for ((title, value) in card.fields) {
-                if (title.isNotBlank()) Text(title, style = MaterialTheme.typography.labelLarge)
-                if (value.isNotBlank()) MarkdownMessage(value, selectable = false)
+internal fun WebhookCard(card: MessageCard, busy: Boolean = false, onAction: ((CardAction, String?) -> Unit)? = null) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (card.title.isNotBlank() || card.text.isNotBlank() || card.fields.isNotEmpty()) Surface(
+            color = MaterialTheme.colorScheme.inset,
+            shape = MaterialTheme.shapes.small,
+        ) {
+            Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (card.title.isNotBlank()) Text(card.title, style = MaterialTheme.typography.titleSmall)
+                if (card.text.isNotBlank()) MarkdownMessage(card.text, selectable = false)
+                for ((title, value) in card.fields) {
+                    if (title.isNotBlank()) Text(title, style = MaterialTheme.typography.labelLarge)
+                    if (value.isNotBlank()) MarkdownMessage(value, selectable = false)
+                }
             }
+        }
+        if (card.actions.isNotEmpty()) androidx.compose.foundation.layout.FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            for (action in card.actions) {
+                val enabled = onAction != null && !busy && !action.disabled
+                if (action.menu) ActionMenu(action, enabled) { onAction?.invoke(action, it) }
+                else ActionButton(action, enabled) { onAction?.invoke(action, null) }
+            }
+        }
+    }
+}
+
+/** A button styled like the integration asked: "good" and "success" for the main action, "danger" in red. */
+@Composable
+private fun ActionButton(action: CardAction, enabled: Boolean, onClick: () -> Unit) {
+    val label = @Composable { Text(action.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+    when (action.style) {
+        "good", "success" -> Button(onClick = onClick, enabled = enabled) { label() }
+        "primary" -> FilledTonalButton(onClick = onClick, enabled = enabled) { label() }
+        "danger" -> OutlinedButton(
+            onClick = onClick,
+            enabled = enabled,
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = if (enabled) 1f else 0.38f)),
+        ) { label() }
+        else -> OutlinedButton(onClick = onClick, enabled = enabled) { label() }
+    }
+}
+
+@Composable
+private fun ActionMenu(action: CardAction, enabled: Boolean, pick: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton(onClick = { open = true }, enabled = enabled && action.options.isNotEmpty()) {
+            Text(action.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(Icons.Filled.ArrowDropDown, null)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            for ((label, value) in action.options) DropdownMenuItem(text = { Text(label) }, onClick = {
+                open = false
+                pick(value)
+            })
         }
     }
 }

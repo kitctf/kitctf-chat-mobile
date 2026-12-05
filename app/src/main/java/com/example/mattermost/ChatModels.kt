@@ -38,7 +38,26 @@ internal data class Post(
 )
 
 internal data class Reaction(val userId: String, val emoji: String)
-internal data class MessageCard(val title: String, val text: String, val fields: List<Pair<String, String>>)
+internal data class MessageCard(
+    val title: String,
+    val text: String,
+    val fields: List<Pair<String, String>>,
+    val actions: List<CardAction> = emptyList(),
+)
+
+/**
+ * A button, or a menu of [options] as (label, value), that an integration put on a message. A message only this
+ * user sees can only be answered with the action's [cookie], which the server signs.
+ */
+internal data class CardAction(
+    val id: String,
+    val name: String,
+    val menu: Boolean = false,
+    val style: String = "",
+    val cookie: String = "",
+    val options: List<Pair<String, String>> = emptyList(),
+    val disabled: Boolean = false,
+)
 
 internal data class TimelinePage(val posts: List<Post>, val older: String? = null, val newer: String? = null)
 internal data class ChatTarget(val channel: Channel, val root: Post? = null, val teamId: String? = null) {
@@ -148,4 +167,8 @@ internal sealed interface LiveEvent {
     ) : LiveEvent
     data class Viewed(val channelId: String) : LiveEvent
     data class Ephemeral(val post: org.json.JSONObject) : LiveEvent
+    /** A post was edited or deleted; [changed] says what to reload unless it is one only this user sees. */
+    data class PostChanged(val post: org.json.JSONObject?, val deleted: Boolean, val changed: Changed) : LiveEvent
+    /** An integration opened a form, which the app can't show. */
+    data object DialogOpened : LiveEvent
 }

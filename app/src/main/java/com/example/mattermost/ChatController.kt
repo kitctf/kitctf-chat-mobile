@@ -522,6 +522,48 @@ internal class ChatController(
         }
     }
 
+    /** Applies an edit or deletion, which for a post only this user sees comes only over the websocket. */
+    private fun onPostChanged(event: LiveEvent.PostChanged) {
+        val id = event.post?.optString("id")
+        val key = ephemeral.entries.firstOrNull { (_, posts) -> posts.any { it.id == id } }?.key
+        if (key == null || event.post == null) {
+            val changed = event.changed
+            scheduleSync(
+                directory = changed.workspace,
+                channel = changed.channelId == target?.channel?.id && changed.channelId != null,
+                threads = changed.channelId != null,
+                reconcile = changed.reconcile && changed.channelId == target?.channel?.id,
+            )
+            return
+        }
+        if (event.deleted) {
+            ephemeral[key] = ephemeral[key].orEmpty().filter { it.id != id }
+            return
+        }
+        scope.launch {
+            io { api.ephemeralPost(session, event.post) }.onSuccess { post ->
+                if (!closed) ephemeral[key] = ephemeral[key].orEmpty().map { if (it.id == post.id) post else it }
+            }
+        }
+    }
+
+    /** The post whose button or menu is being answered; its other buttons wait meanwhile. */
+    var actionRunning: String? by mutableStateOf(null)
+        private set
+
+    /** Presses a button on [post], or picks [option] from a menu. Updates come back over the websocket. */
+    fun runAction(post: Post, action: CardAction, option: String? = null) {
+        if (actionRunning != null) return
+        actionRunning = post.id
+        scope.launch {
+            io { api.postAction(session, post.id, action, option) }.onFailure { error ->
+                if (!handleExpired(error)) notice = (error as? HttpError)?.message?.takeIf { it.isNotBlank() }
+                    ?: "Couldn’t reach the integration. Try again."
+            }
+            actionRunning = null
+        }
+    }
+
     /** The path after opening [target]: just [target], or on top of the current path without repeating it. */
     private fun pathTo(target: ChatTarget, stacked: Boolean): List<ChatTarget> {
         if (!stacked) return listOf(target)
@@ -1358,6 +1400,8 @@ internal class ChatController(
                         )
                         is LiveEvent.Posted -> onPosted(event)
                         is LiveEvent.Ephemeral -> addEphemeral(event.post)
+                        is LiveEvent.PostChanged -> onPostChanged(event)
+                        is LiveEvent.DialogOpened -> notice = "This continues in Mattermost on the web or desktop."
                         is LiveEvent.Viewed -> updateChannel(event.channelId) { it.copy(unread = false, mentions = 0) }
                         is LiveEvent.ThreadChanged -> scheduleSync(
                             directory = false,

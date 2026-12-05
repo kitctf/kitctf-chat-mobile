@@ -620,7 +620,11 @@ private fun MessageRow(
                     BesideOrBelow(footer = { MessageFooter(post) }) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (post.message.isNotEmpty()) MarkdownMessage(post.message, selectable = false)
-                            post.cards.forEach { WebhookCard(it) }
+                            post.cards.forEach { card ->
+                                WebhookCard(card, busy = chat.actionRunning == post.id) { action, option ->
+                                    chat.runAction(post, action, option)
+                                }
+                            }
                             post.files.forEach { file ->
                                 key(file.id) { AttachmentTile(chat, file) { chat.openMedia(post.files, file) } }
                             }
