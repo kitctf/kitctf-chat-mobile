@@ -182,7 +182,9 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                 }
                 // One list, latest first, like a chat app's.
                 items(state.channels, key = { it.id }) { channel ->
+                    // Favourites and muting belong to a team's sidebar, which the list without a team doesn't have.
                     DirectoryRow(channel, chat, Modifier.animateItem(),
+                        organize = chat != null && chat.share == null && state.team != null,
                         leave = chat?.takeIf { it.share == null }?.let { { it.leave(channel) } }) {
                         if (chat?.share != null) chat.shareTo(channel, state.team?.id)
                         else chat?.openChannel(channel, state.team?.id)
@@ -203,22 +205,40 @@ private fun MenuItem(label: String, icon: Painter, onClick: () -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun DirectoryRow(channel: Channel, chat: ChatController?, modifier: Modifier, leave: (() -> Unit)?, open: () -> Unit) {
+private fun DirectoryRow(
+    channel: Channel,
+    chat: ChatController?,
+    modifier: Modifier,
+    organize: Boolean,
+    leave: (() -> Unit)?,
+    open: () -> Unit,
+) {
     var menu by remember { mutableStateOf(false) }
     // Town Square can't be left.
     val canLeave = leave != null && (channel.isDirect || channel.slug != "town-square")
     Box(modifier) {
         DirectoryItem(channel, chat, Modifier.combinedClickable(
             onClick = open,
-            onLongClick = if (canLeave) ({ menu = true }) else null,
+            onLongClick = if (organize || canLeave) ({ menu = true }) else null,
         ))
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(
+            fun pick(action: () -> Unit) = { menu = false; action() }
+            if (chat != null && organize) {
+                DropdownMenuItem(
+                    text = { Text(if (channel.favorite) "Remove from favourites" else "Add to favourites") },
+                    leadingIcon = { Icon(if (channel.favorite) AppIcons.Favorite else AppIcons.AddFavorite, null) },
+                    onClick = pick { chat.setFavorite(channel, !channel.favorite) },
+                )
+                DropdownMenuItem(
+                    text = { Text(if (channel.muted) "Unmute" else "Mute") },
+                    leadingIcon = { Icon(if (channel.muted) AppIcons.Unmute else AppIcons.Muted, null) },
+                    onClick = pick { chat.setMuted(channel, !channel.muted) },
+                )
+            }
+            if (canLeave) DropdownMenuItem(
                 text = { Text(if (channel.isDirect) "Close conversation" else "Leave channel") },
-                onClick = {
-                    menu = false
-                    leave?.invoke()
-                },
+                leadingIcon = { Icon(AppIcons.Logout, null) },
+                onClick = pick { leave?.invoke() },
             )
         }
     }
@@ -251,14 +271,19 @@ private fun DirectoryItem(channel: Channel, chat: ChatController?, modifier: Mod
         ConversationIcon(channel, chat?.peerId(channel), 52.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    channel.name,
-                    Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = if (strong) FontWeight.Bold else FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        channel.name,
+                        Modifier.weight(1f, fill = false),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = if (strong) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (channel.muted) Icon(AppIcons.Muted, "Muted", Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 if (channel.lastPost > 0) Text(
                     activityLabel(channel.lastPost, is24Hour = DateFormat.is24HourFormat(LocalContext.current)),
                     style = MaterialTheme.typography.labelMedium,
@@ -275,6 +300,8 @@ private fun DirectoryItem(channel: Channel, chat: ChatController?, modifier: Mod
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (channel.favorite) Icon(AppIcons.Favorite, "Favourite", Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 UnreadBadge(channel.mentions, channel.unread, channel.muted)
             }
         }

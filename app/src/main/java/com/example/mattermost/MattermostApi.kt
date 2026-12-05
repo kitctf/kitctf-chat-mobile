@@ -60,9 +60,9 @@ internal data class Server(
 )
 
 internal class Session(val server: Server, val token: String)
-/** Channels first by name, then direct messages by their latest message. */
-/** Like a chat app's list: the conversation with the latest message first. */
-internal val channelOrder: Comparator<Channel> = compareByDescending<Channel> { it.lastPost }
+/** Like a chat app's list: favourites on top, then the conversation with the latest message first. */
+internal val channelOrder: Comparator<Channel> = compareByDescending<Channel> { it.favorite }
+    .thenByDescending { it.lastPost }
     .thenBy { it.name.lowercase(Locale.ROOT) }
 
 internal data class Team(val id: String, val name: String, val slug: String = "")
@@ -81,6 +81,7 @@ internal data class Channel(
     val muted: Boolean = false,
     // A direct or group message the user closed, listed only while it has unread messages.
     val closed: Boolean = false,
+    val favorite: Boolean = false,
 ) {
     val isPrivate: Boolean get() = type == "P"
     val isDirect: Boolean get() = type == "D" || type == "G"
@@ -152,12 +153,13 @@ internal class MattermostApi {
             .mapNotNull { peerId(it, me.id) }.toSet()
         val peers = users(session, peerIds)
         val closed = closedConversations(session)
+        val favorites = if (team == null || rows.isEmpty()) emptySet() else favorites(session, me, team)
         return rows.filter {
             it.optLong("delete_at") == 0L && it.optString("type") in setOf("O", "P", "D", "G") &&
                 (team != null || it.optString("type") in setOf("D", "G"))
         }.map { row ->
             val id = row.getString("id")
-            val channel = channel(row, peers[peerId(row, me.id)])
+            val channel = channel(row, peers[peerId(row, me.id)]).copy(favorite = id in favorites)
             val member = members[id] ?: return@map channel
             val muted = member.optJSONObject("notify_props")?.optString("mark_unread") == "mention"
             channel.copy(
@@ -173,6 +175,31 @@ internal class MattermostApi {
                 else -> null
             }
         }.sortedWith(channelOrder)
+    }
+
+    /** The user's favourite channels in [team], from the web app's sidebar, where they are a category. */
+    private fun favorites(session: Session, me: Person, team: Team): Set<String> {
+        val path = "/users/${Uri.encode(me.id)}/teams/${Uri.encode(team.id)}/channels/categories"
+        val categories = JSONObject(request(session, path)).optJSONArray("categories") ?: return emptySet()
+        val favorites = categories.objects { it }.firstOrNull { it.optString("type") == "favorites" } ?: return emptySet()
+        return favorites.optJSONArray("channel_ids")?.let { ids -> List(ids.length()) { ids.getString(it) } }.orEmpty().toSet()
+    }
+
+    /** Adds [channel] to the user's favourites, or takes it out; the server moves it in the sidebar categories too. */
+    fun setFavorite(session: Session, me: Person, channel: Channel, favorite: Boolean) {
+        val preference = JSONObject().put("user_id", me.id).put("category", FAVORITE_CHANNEL).put("name", channel.id)
+            .put("value", favorite.toString())
+        request(session.server.address, "/users/${Uri.encode(me.id)}/preferences", session.token,
+            JSONArray(listOf(preference)).toString().toRequestBody(json), method = "PUT")
+    }
+
+    /** Mutes [channel], so that only mentions mark it unread, as the web app does, or unmutes it. */
+    fun setMuted(session: Session, me: Person, channel: Channel, muted: Boolean) {
+        val props = JSONObject().put("channel_id", channel.id).put("user_id", me.id)
+            .put("mark_unread", if (muted) "mention" else "all")
+        request(session.server.address,
+            "/channels/${Uri.encode(channel.id)}/members/${Uri.encode(me.id)}/notify_props", session.token,
+            props.toString().toRequestBody(json), method = "PUT")
     }
 
     /** The peers of closed direct messages and the ids of closed group messages. */
@@ -690,8 +717,17 @@ internal class MattermostApi {
                         }
                         "multiple_channels_viewed", "channel_created",
                         "channel_updated", "channel_deleted", "direct_added", "group_added",
-                        "user_added", "user_removed", "added_to_team", "leave_team" ->
+                        "user_added", "user_removed", "added_to_team", "leave_team",
+                        "channel_member_updated", "sidebar_category_updated" ->
                             trySend(LiveEvent.Changed(null, true))
+                        // Recent emojis are preferences too, and change with every reaction.
+                        "preferences_changed", "preferences_deleted" -> {
+                            val changed = runCatching { JSONArray(data?.optString("preferences")) }.getOrNull()
+                            val categories = changed?.objects { it.optString("category") }.orEmpty()
+                            if (categories.any { it in setOf(FAVORITE_CHANNEL, DIRECT_SHOW, GROUP_SHOW) }) {
+                                trySend(LiveEvent.Changed(null, true))
+                            }
+                        }
                     }
                 }
 
@@ -910,5 +946,6 @@ internal class MattermostApi {
 }
 
 private const val DIRECT_SHOW = "direct_channel_show"
+private const val FAVORITE_CHANNEL = "favorite_channel"
 private const val GROUP_SHOW = "group_channel_show"
 private const val RECENT_EMOJI = "recent_emojis"

@@ -1103,6 +1103,36 @@ internal class ChatController(
         }
     }
 
+    /** Mutes [channel], so that only mentions mark it unread, or unmutes it. */
+    fun setMuted(channel: Channel, muted: Boolean) {
+        if (closed) return
+        updateChannel(channel.id) { it.copy(muted = muted, unread = it.unread && !muted) }
+        scope.launch {
+            io { api.setMuted(session, me, channel, muted) }
+                .onSuccess { if (!muted) onDirectoryChanged() } // whether it has unread messages
+                .onFailure {
+                    if (handleExpired(it)) return@onFailure
+                    updateChannel(channel.id) { current -> current.copy(muted = channel.muted, unread = channel.unread) }
+                    notice = if (muted) "Couldn’t mute ${channel.title}. Try again."
+                    else "Couldn’t unmute ${channel.title}. Try again."
+                }
+        }
+    }
+
+    /** Pins [channel] to the top of the list as a favourite, or unpins it. */
+    fun setFavorite(channel: Channel, favorite: Boolean) {
+        if (closed) return
+        updateChannel(channel.id) { it.copy(favorite = favorite) }
+        scope.launch {
+            io { api.setFavorite(session, me, channel, favorite) }.onFailure {
+                if (handleExpired(it)) return@onFailure
+                updateChannel(channel.id) { current -> current.copy(favorite = channel.favorite) }
+                notice = if (favorite) "Couldn’t add ${channel.title} to favourites. Try again."
+                else "Couldn’t remove ${channel.title} from favourites. Try again."
+            }
+        }
+    }
+
     fun cancelLeave() {
         leaving = null
     }
