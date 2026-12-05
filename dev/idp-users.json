@@ -1,0 +1,15 @@
+{
+  "ada": {
+    "name": "Ada Admin",
+    "roles": ["system_user", "system_admin"],
+    "channels": ["kitctf:town-square", "kitctf:pwn", "kitctf:web", "kitctf:crypto", "kitctf:secret"]
+  },
+  "alice": {
+    "name": "Alice Example",
+    "channels": ["kitctf:town-square", "kitctf:pwn", "kitctf:web", "kitctf:secret"]
+  },
+  "bob": {
+    "name": "Bob Example",
+    "channels": ["kitctf:town-square", "kitctf:crypto"]
+  }
+}

@@ -3,3 +3,7 @@
 local.properties
 .idea/
 *.iml
+
+# dev VM
+dev/result
+dev/*.qcow2
