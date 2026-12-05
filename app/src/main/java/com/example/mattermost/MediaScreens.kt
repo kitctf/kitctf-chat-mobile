@@ -392,7 +392,10 @@ private fun ZoomableImage(chat: ChatController, file: Viewable, onZoom: (Boolean
     }
 }
 
-/** A picture cropped to fill the [modifier]'s box as a [preview], or all of it, animated if it is a GIF. */
+/**
+ * A picture cropped to fill the [modifier]'s box as a [preview], or all of it, animated if it is a GIF. While it
+ * loads, a smaller version stands in for it: the server's thumbnail for a preview, the preview for the whole picture.
+ */
 @Composable
 private fun MediaImage(chat: ChatController, item: Viewable, preview: Boolean, modifier: Modifier) {
     val key = "${item.id}:$preview"
@@ -400,12 +403,20 @@ private fun MediaImage(chat: ChatController, item: Viewable, preview: Boolean, m
     var bitmap by remember(key) { mutableStateOf(chat.images.get(key)?.let { Result.success(it) }) }
     // Only the viewer animates: moving pictures all over the conversation would be busy, and costly.
     var animation by remember(key) { mutableStateOf<Drawable?>(null) }
+    var placeholder by remember(key) { mutableStateOf(chat.images.get("${item.id}:${if (preview) "thumbnail" else "true"}")) }
     LaunchedEffect(key, attempt) {
         chat.images.get(key)?.takeIf { preview || !item.mayAnimate }?.let {
             bitmap = Result.success(it)
             return@LaunchedEffect
         }
         bitmap = null
+        // Alongside the preview, so that it doesn't hold it up.
+        val thumbnail = if (preview && placeholder == null && item is FileInfo && item.hasPreview) launch {
+            io { decodeBitmap(fetchBytes(chat, item, preview = true, thumbnail = true), 640) }.onSuccess {
+                chat.images.put("${item.id}:thumbnail", it)
+                placeholder = it
+            }
+        } else null
         val loaded = io {
             val data = try {
                 fetchBytes(chat, item, preview)
@@ -416,11 +427,12 @@ private fun MediaImage(chat: ChatController, item: Viewable, preview: Boolean, m
             val moving = if (!preview && item.mayAnimate) decodeAnimation(data) else null
             moving to decodeBitmap(data, if (preview) 640 else 2_560).also { chat.images.put(key, it) }
         }
+        thumbnail?.cancel()
         animation = loaded.getOrNull()?.first
         bitmap = loaded.map { it.second }.onFailure { chat.reportMediaError(it) }
     }
     Box(modifier, contentAlignment = Alignment.Center) {
-        val image = bitmap?.getOrNull()
+        val image = bitmap?.getOrNull() ?: placeholder.takeIf { bitmap == null }
         val moving = animation
         when {
             moving != null -> AndroidView(
@@ -434,6 +446,10 @@ private fun MediaImage(chat: ChatController, item: Viewable, preview: Boolean, m
             bitmap == null -> CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp)
             preview -> Text("Preview unavailable", style = MaterialTheme.typography.bodySmall)
             else -> TextButton(onClick = { attempt++ }) { Text("Couldn’t load image. Retry", color = Color.White) }
+        }
+        // The whole picture is still coming over the preview that stands in for it.
+        if (!preview && bitmap == null && image != null) {
+            CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp)
         }
     }
     DisposableEffect(animation) {
@@ -449,9 +465,13 @@ private val Viewable.mayAnimate: Boolean
         is WebImage -> animated
     }
 
-private fun fetchBytes(chat: ChatController, item: Viewable, preview: Boolean): ByteArray {
+private fun fetchBytes(chat: ChatController, item: Viewable, preview: Boolean, thumbnail: Boolean = false): ByteArray {
     val (url, calls) = when (item) {
-        is FileInfo -> chat.api.fileUrl(chat.session, item, if (preview && item.hasPreview) "/preview" else "") to
+        is FileInfo -> chat.api.fileUrl(chat.session, item, when {
+            thumbnail -> "/thumbnail"
+            preview && item.hasPreview -> "/preview"
+            else -> ""
+        }) to
             chat.api.mediaCalls(chat.session)
         is WebImage -> item.url to chat.api.imageCalls(chat.session)
     }
