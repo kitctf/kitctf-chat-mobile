@@ -96,6 +96,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -300,7 +302,7 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
                     EmptyState(AppIcons.Thread, "No messages yet", "Send the first one.")
                 }
             } else {
-                Box(Modifier.weight(1f).fillMaxWidth()) {
+                Box(Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.chatBackground)) {
                     LazyColumn(
                         state = list,
                         reverseLayout = true,
@@ -491,7 +493,7 @@ private fun JumpButton(visible: Boolean, unseen: Boolean, modifier: Modifier, on
 @Composable
 private fun DayDivider(time: Long) {
     Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
-        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.bubble) {
             Text(
                 dayLabel(time),
                 Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
@@ -538,50 +540,74 @@ private fun MessageRow(
     if (post.system) {
         val emojis = LocalEmojis.current
         val text = remember(post.message, emojis) { emojis.replaceCodes(plainText(post.message)) }
-        Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
-            Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
-                textAlign = TextAlign.Center)
+        Box(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
+            Text(
+                text,
+                Modifier.background(MaterialTheme.colorScheme.bubble.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center,
+            )
         }
         return
     }
 
+    // Like chat apps: the user's own messages on the right, everyone else's on the left. A direct message has only
+    // the two people in it, so it needs neither names nor pictures.
+    val mine = !post.webhook && chat.owns(post)
+    val oneToOne = target.channel.type == "D"
     Row(Modifier.fillMaxWidth().background(highlight)
         .messageLongPress(onLongPress)
-        .padding(start = 16.dp, end = 16.dp, top = if (showAuthor) 10.dp else 2.dp, bottom = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (showAuthor) Avatar(post.author, post.authorId, 36.dp, picture = !post.webhook)
-        else Spacer(Modifier.width(36.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (showAuthor) Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+        .padding(
+            start = if (mine) 56.dp else 12.dp,
+            end = if (mine) 12.dp else 40.dp,
+            top = if (showAuthor) 8.dp else 2.dp,
+            bottom = 2.dp,
+        ),
+        horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+        if (!mine && !oneToOne) {
+            if (showAuthor) Avatar(post.author, post.authorId, 34.dp, picture = !post.webhook)
+            else Spacer(Modifier.width(34.dp))
+            Spacer(Modifier.width(8.dp))
+        }
+        Column(
+            Modifier.weight(1f, fill = false),
+            horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            // The corner by the author's picture is squared off on the first message of a run.
+            val corner = 18.dp
+            val tail = if (showAuthor) 4.dp else corner
+            Surface(
+                shape = if (mine) RoundedCornerShape(corner, tail, corner, corner)
+                else RoundedCornerShape(tail, corner, corner, corner),
+                color = if (mine) MaterialTheme.colorScheme.ownBubble else MaterialTheme.colorScheme.bubble,
             ) {
-                Text(post.author, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    DateUtils.formatDateTime(LocalContext.current, post.created, DateUtils.FORMAT_SHOW_TIME),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (post.message.isNotEmpty()) MarkdownMessage(post.message, selectable = false)
-            post.cards.forEach { WebhookCard(it) }
-            post.files.forEach { file ->
-                key(file.id) { AttachmentTile(chat, file) { chat.openMedia(post.files, file) } }
-            }
-            if (post.edited || post.pinned) Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (post.pinned) Icon(AppIcons.Pin, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(
-                    listOfNotNull("Pinned".takeIf { post.pinned }, "Edited".takeIf { post.edited }).joinToString(" · "),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Column(
+                    Modifier.padding(start = 12.dp, end = 12.dp, top = 7.dp, bottom = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (showAuthor && !mine && !oneToOne) Text(
+                        post.author,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = personColor(post.authorId),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    BesideOrBelow(footer = { MessageFooter(post) }) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (post.message.isNotEmpty()) MarkdownMessage(post.message, selectable = false)
+                            post.cards.forEach { WebhookCard(it) }
+                            post.files.forEach { file ->
+                                key(file.id) { AttachmentTile(chat, file) { chat.openMedia(post.files, file) } }
+                            }
+                        }
+                    }
+                }
             }
             if (post.ephemeral) Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Only visible to you", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
+                Text("Only visible to you", style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 TextButton(onClick = { chat.dismiss(target, post) }) { Text("Dismiss") }
             } else {
@@ -589,6 +615,47 @@ private fun MessageRow(
                 if (openThread != null && post.replies > 0) ThreadLink(post.replies, openThread)
             }
         }
+    }
+}
+
+/**
+ * Places [footer] at the bottom right of [content]: beside it if there is room, as after a short message, or on a
+ * line of its own below it.
+ */
+@Composable
+private fun BesideOrBelow(footer: @Composable () -> Unit, content: @Composable () -> Unit) {
+    val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
+    Layout(contents = listOf(content, footer)) { (contentMeasurables, footerMeasurables), constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val main = contentMeasurables.first().measure(loose)
+        val end = footerMeasurables.first().measure(loose)
+        val beside = main.width + gap + end.width <= constraints.maxWidth
+        val width = (if (beside) main.width + gap + end.width else maxOf(main.width, end.width))
+            .coerceIn(constraints.minWidth, constraints.maxWidth)
+        val height = if (beside) maxOf(main.height, end.height) else main.height + end.height
+        layout(width, height) {
+            main.place(0, 0)
+            end.place(width - end.width, height - end.height)
+        }
+    }
+}
+
+/** The bottom line of a message's bubble: whether it's pinned or edited, and when it was sent. */
+@Composable
+private fun MessageFooter(post: Post) {
+    Row(
+        Modifier.padding(top = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val color = MaterialTheme.colorScheme.onSurfaceVariant
+        if (post.pinned) Icon(AppIcons.Pin, "Pinned", Modifier.size(12.dp), tint = color)
+        if (post.edited) Text("edited ·", style = MaterialTheme.typography.labelSmall, color = color)
+        Text(
+            DateUtils.formatDateTime(LocalContext.current, post.created, DateUtils.FORMAT_SHOW_TIME),
+            style = MaterialTheme.typography.labelSmall,
+            color = color,
+        )
     }
 }
 

@@ -146,7 +146,7 @@ private fun CodeBlock(code: String, language: String) {
     val context = LocalContext.current
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = MaterialTheme.colorScheme.inset,
         shape = MaterialTheme.shapes.small,
     ) {
         Column {
@@ -185,7 +185,7 @@ private fun InlineText(node: Node, style: TextStyle) {
     val emojis = LocalEmojis.current
     val username = LocalUsername.current
     val highlight = MaterialTheme.colorScheme.tertiaryContainer
-    val codeBackground = MaterialTheme.colorScheme.surfaceContainerHighest
+    val codeBackground = MaterialTheme.colorScheme.inset
     val (text, custom) = remember(node, color, links.inApp, links.browser, emojis.table, emojis.custom, username, highlight,
         codeBackground) {
         val custom = mutableSetOf<CustomEmoji>()
@@ -310,7 +310,7 @@ private fun Node.children(): Sequence<Node> = generateSequence(firstChild) { it.
 
 @Composable
 internal fun WebhookCard(card: MessageCard) {
-    Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.small) {
+    Surface(color = MaterialTheme.colorScheme.inset, shape = MaterialTheme.shapes.small) {
         Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (card.title.isNotBlank()) Text(card.title, style = MaterialTheme.typography.titleSmall)
             if (card.text.isNotBlank()) MarkdownMessage(card.text, selectable = false)
@@ -326,12 +326,18 @@ internal fun WebhookCard(card: MessageCard) {
 @Composable
 internal fun MessageReactions(post: Post, chat: ChatController, onAdd: () -> Unit) {
     val groups = post.reactions.groupBy { it.emoji }
+    // Filled like the bubbles, which they hang off.
+    val colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+        containerColor = MaterialTheme.colorScheme.bubble,
+        selectedContainerColor = MaterialTheme.colorScheme.ownBubble,
+        selectedLabelColor = MaterialTheme.colorScheme.onSurface,
+    )
     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         for ((name, reactions) in groups) {
             FilterChip(
                 selected = chat.reacted(reactions),
                 onClick = { chat.react(post, name) },
-                colors = selectedChipColors(),
+                colors = colors,
                 border = selectedChipBorder(chat.reacted(reactions)),
                 label = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -344,6 +350,7 @@ internal fun MessageReactions(post: Post, chat: ChatController, onAdd: () -> Uni
         FilterChip(
             selected = false,
             onClick = onAdd,
+            colors = colors,
             border = selectedChipBorder(false),
             label = { Icon(AppIcons.AddReaction, "Add reaction", Modifier.size(18.dp)) },
         )

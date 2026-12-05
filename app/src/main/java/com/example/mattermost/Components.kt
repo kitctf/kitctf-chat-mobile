@@ -40,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
@@ -135,6 +136,30 @@ internal fun ConversationIcon(channel: Channel, peerId: String?, size: Dp = 40.d
 
 /** The background of something the user picked, like their own reactions: a light tint of the accent colour. */
 internal val ColorScheme.selectedTint: Color get() = primary.copy(alpha = 0.16f)
+
+private val ColorScheme.isDark: Boolean get() = surface.luminance() < 0.5f
+
+/** Behind a conversation's messages, setting off their bubbles. */
+internal val ColorScheme.chatBackground: Color get() = if (isDark) surface else surfaceContainer
+
+/** Other people's messages, and things that sit on the chat background like day labels and the message field. */
+internal val ColorScheme.bubble: Color get() = if (isDark) surfaceContainerHigh else surfaceContainerLowest
+
+/** The user's own messages: a quiet tint of the accent colour. */
+internal val ColorScheme.ownBubble: Color get() = if (isDark) Color(0xFF47282A) else Color(0xFFFBE3E0)
+
+/** Something set into a message, like a code block or a file: a shade that works on any bubble. */
+internal val ColorScheme.inset: Color get() = onSurface.copy(alpha = if (isDark) 0.08f else 0.05f)
+
+private val lightNames = listOf(0xFFB3261E, 0xFF9A4F00, 0xFF7A6300, 0xFF2E7D32, 0xFF00796B, 0xFF1565C0, 0xFF5E35B1, 0xFFAD1457)
+private val darkNames = listOf(0xFFFFB4A9, 0xFFFFB870, 0xFFE9C349, 0xFF8BD48F, 0xFF7DD3C7, 0xFF9CCBFF, 0xFFCBB8FF, 0xFFFFB0CD)
+
+/** The colour of a person's name above their messages, matching the colour of their initial's avatar. */
+@Composable
+internal fun personColor(key: String): Color {
+    val tones = if (isSystemInDarkTheme()) darkNames else lightNames
+    return Color(tones[Math.floorMod(key.hashCode(), tones.size)])
+}
 
 @Composable
 internal fun selectedChipColors() = FilterChipDefaults.filterChipColors(

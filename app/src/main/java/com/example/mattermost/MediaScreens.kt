@@ -86,7 +86,7 @@ internal fun AttachmentTile(chat: ChatController, file: FileInfo, onOpen: () -> 
         // A cropped preview like chat apps show; the viewer shows all of it.
         Box(
             Modifier.fillMaxWidth().height(200.dp).clip(MaterialTheme.shapes.medium)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .background(MaterialTheme.colorScheme.inset)
                 .clickable(onClickLabel = if (file.isVideo) "Play video" else "View image", onClick = onOpen),
             contentAlignment = Alignment.Center,
         ) {
@@ -116,7 +116,7 @@ private fun FileRow(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).then(modifier),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = MaterialTheme.colorScheme.inset,
         shape = MaterialTheme.shapes.medium,
     ) {
         Row(
