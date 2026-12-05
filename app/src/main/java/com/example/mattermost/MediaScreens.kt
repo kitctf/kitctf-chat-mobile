@@ -1,5 +1,12 @@
 package com.example.mattermost
 
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.ui.layout.onSizeChanged
+import kotlin.math.abs
+import kotlin.math.sign
+import androidx.compose.ui.platform.LocalDensity
 import android.text.format.DateUtils
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -335,7 +342,8 @@ private fun saveAttachment(chat: ChatController, context: Context, file: FileInf
 
 /**
  * Pictures and videos full screen, swiping from one to the next, with the message they came with below them. A tap
- * on a picture hides everything else, the system's bars too, and another brings it back.
+ * on a picture hides everything else, the system's bars too, and another brings it back. Dragging a picture up or
+ * down, unless it is zoomed in, throws it away and closes the viewer, like the back button.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -360,11 +368,35 @@ internal fun MediaViewer(chat: ChatController, media: ChatMedia) {
     val file = media.items[pager.currentPage]
     var zoomed by remember(pager.currentPage) { mutableStateOf(false) }
     val scrim = Color.Black.copy(alpha = 0.6f)
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    // How far the picture has been dragged up or down, and how far that is out of the way, from 0 to 1.
+    var drag by remember { mutableFloatStateOf(0f) }
+    var height by remember { mutableIntStateOf(1) }
+    val away = (abs(drag) / height).coerceIn(0f, 1f)
+    val flung = with(LocalDensity.current) { DISMISS_VELOCITY.toPx() }
+    Box(Modifier.fillMaxSize().background(Color.Black).onSizeChanged { height = it.height.coerceAtLeast(1) }) {
         HorizontalPager(
             state = pager,
             userScrollEnabled = !zoomed,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize()
+                .draggable(
+                    rememberDraggableState { drag += it },
+                    Orientation.Vertical,
+                    enabled = !zoomed,
+                    onDragStopped = { velocity ->
+                        val thrown = abs(drag) > height * DISMISS_DISTANCE ||
+                            (abs(velocity) > flung && sign(velocity) == sign(drag))
+                        if (thrown) {
+                            animate(drag, sign(drag) * height, velocity) { value, _ -> drag = value }
+                            chat.back()
+                        } else animate(drag, 0f, velocity) { value, _ -> drag = value }
+                    },
+                )
+                .graphicsLayer {
+                    translationY = drag
+                    val shrink = 1f - away * 0.25f
+                    scaleX = shrink
+                    scaleY = shrink
+                },
             key = { media.items[it].id },
         ) { index ->
             val item = media.items[index]
@@ -377,7 +409,9 @@ internal fun MediaViewer(chat: ChatController, media: ChatMedia) {
                 }
             }
         }
-        AnimatedVisibility(chrome, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
+        // The bars make way while a picture is dragged off.
+        val bars = Modifier.graphicsLayer { alpha = 1f - (away * 4f).coerceAtMost(1f) }
+        AnimatedVisibility(chrome, bars.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
             TopAppBar(
                 navigationIcon = { BackButton(chat::back, tint = Color.White) },
                 title = {
@@ -393,7 +427,7 @@ internal fun MediaViewer(chat: ChatController, media: ChatMedia) {
             )
         }
         val post = media.post
-        if (post != null) AnimatedVisibility(chrome, Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut()) {
+        if (post != null) AnimatedVisibility(chrome, bars.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut()) {
             MediaCaption(post, Modifier.fillMaxWidth().background(scrim).navigationBarsPadding())
         }
     }
@@ -427,6 +461,10 @@ private fun MediaCaption(post: Post, modifier: Modifier) {
         )
     }
 }
+
+/** How far a picture must be dragged, as a share of the screen's height, or how fast thrown, to close the viewer. */
+private const val DISMISS_DISTANCE = 0.15f
+private val DISMISS_VELOCITY = 1_000.dp
 
 private const val DOUBLE_TAP_ZOOM = 2.5f
 
