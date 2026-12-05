@@ -2,6 +2,21 @@ package com.example.mattermost
 
 import android.text.format.DateUtils
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.text.style.TextAlign
+import kotlinx.coroutines.flow.first
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -70,7 +85,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
-import java.util.Calendar
 import kotlinx.coroutines.launch
 
 @Composable
@@ -215,6 +229,16 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
     fun current(post: Post): Post? = posts.firstOrNull { it.id == post.id } ?: timeline.root?.takeIf { it.id == post.id }
         ?: post.takeIf { it.ephemeral }
 
+    // Load older messages when the list nears its oldest loaded message.
+    LaunchedEffect(list, timeline.older, timeline.loading, timeline.loadingOlder, timeline.olderError) {
+        if (timeline.older == null || timeline.loading || timeline.loadingOlder || timeline.olderError) return@LaunchedEffect
+        snapshotFlow {
+            val info = list.layoutInfo
+            (info.visibleItemsInfo.lastOrNull()?.index ?: 0) >= info.totalItemsCount - 6
+        }.first { it }
+        chat.loadOlder(target)
+    }
+
     val latestTime = timeline.posts.firstOrNull()?.created ?: timeline.root?.created ?: 0L
     LaunchedEffect(resumed, atLatest, latestTime, timeline.loading, timeline.root?.following, chat.visiblyAdvanced,
         windowed) {
@@ -265,13 +289,16 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
         bottomBar = { Composer(chat, target) },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            if (offline) {
-                Text(
-                    "Live updates reconnecting…",
-                    modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant)
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    style = MaterialTheme.typography.labelMedium,
-                )
+            if (offline) Row(
+                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Reconnecting…", style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (timeline.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             timeline.error?.let {
@@ -279,8 +306,8 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
             }
             val root = timeline.root
             if (posts.isEmpty() && root == null && !timeline.loading && timeline.error == null) {
-                Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Text("No messages yet. Send the first one.")
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    EmptyState(AppIcons.Thread, "No messages yet", "Send the first one.")
                 }
             } else {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -323,50 +350,33 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
                         }
                         if (root != null) item(key = "root-${root.id}") {
                             Column {
-                                Text(
-                                    "Original message",
-                                    Modifier.padding(start = 16.dp, top = 8.dp, bottom = 2.dp),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    style = MaterialTheme.typography.labelLarge,
-                                )
+                                DayDivider(root.created)
                                 MessageRow(root, chat, target, showAuthor = true, highlighted = root.id == timeline.focus,
                                     onLongPress = { showActions(root) }, onAddReaction = { reactingTo = root })
-                                HorizontalDivider(Modifier.padding(top = 8.dp))
-                                if (posts.isEmpty() && !timeline.loading && timeline.error == null) {
-                                    Text("No replies yet.", Modifier.padding(16.dp))
-                                }
+                                val replies = maxOf(root.replies, posts.count { !it.ephemeral && !it.system })
+                                LabelledDivider(when (replies) {
+                                    0 -> "No replies yet"
+                                    1 -> "1 reply"
+                                    else -> "$replies replies"
+                                }, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
+                        // Older messages load as this comes into view, see above.
                         if (timeline.older != null) item(key = "older") {
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                if (timeline.loadingOlder) LinearProgressIndicator(Modifier.fillMaxWidth())
-                                else TextButton(onClick = { chat.loadOlder(target) }) {
-                                    Text(if (timeline.olderError) "Retry loading older messages" else "Load older messages")
-                                }
+                            Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+                                if (timeline.olderError) TextButton(onClick = { chat.loadOlder(target) }) {
+                                    Text("Retry loading older messages")
+                                } else CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp)
                             }
                         }
                     }
-                    if (windowed) {
-                        Surface(
-                            modifier = Modifier.align(Alignment.BottomCenter).padding(10.dp),
-                            shape = MaterialTheme.shapes.extraLarge,
-                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            shadowElevation = 2.dp,
-                        ) {
-                            TextButton(onClick = { chat.jumpToLatest(target) }) { Text("Jump to latest ↓") }
-                        }
-                    } else if (latest != lastSeenLatest && latest != null && !atLatest) {
-                        val scope = androidx.compose.runtime.rememberCoroutineScope()
-                        Surface(
-                            modifier = Modifier.align(Alignment.BottomCenter).padding(10.dp),
-                            shape = MaterialTheme.shapes.extraLarge,
-                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            shadowElevation = 2.dp,
-                        ) {
-                            TextButton(onClick = {
-                                scope.launch { list.animateScrollToItem(0) }
-                            }) { Text("New messages ↓") }
-                        }
+                    val scope = rememberCoroutineScope()
+                    JumpButton(
+                        visible = windowed || !atLatest,
+                        unseen = !windowed && latest != lastSeenLatest && latest != null,
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                    ) {
+                        if (windowed) chat.jumpToLatest(target) else scope.launch { list.animateScrollToItem(0) }
                     }
                 }
             }
@@ -393,34 +403,51 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
     selecting?.let { SelectTextDialog(it.message) { selecting = null } }
 }
 
+/** Jumps to the latest message; [unseen] marks that new ones arrived while scrolled back. */
+@Composable
+private fun JumpButton(visible: Boolean, unseen: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    AnimatedVisibility(visible, modifier, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
+        BadgedBox(badge = { if (unseen) Badge(containerColor = MaterialTheme.colorScheme.primary) }) {
+            SmallFloatingActionButton(
+                onClick = onClick,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            ) {
+                Icon(AppIcons.ArrowDown, if (unseen) "New messages, jump to latest" else "Jump to latest")
+            }
+        }
+    }
+}
+
 @Composable
 private fun DayDivider(time: Long) {
-    val label = DateUtils.getRelativeTimeSpanString(time, System.currentTimeMillis(), DateUtils.DAY_IN_MILLIS)
-    val day = DateUtils.formatDateTime(LocalContext.current, time, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_YEAR)
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        HorizontalDivider(Modifier.weight(1f))
-        Text(if (label.toString() == "Today" || label.toString() == "Yesterday") label.toString() else day,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        HorizontalDivider(Modifier.weight(1f))
+    Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            Text(
+                dayLabel(time),
+                Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
 @Composable
 private fun NewMessagesDivider() {
-    val color = MaterialTheme.colorScheme.error
+    LabelledDivider("New messages", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primary)
+}
+
+@Composable
+private fun LabelledDivider(label: String, line: Color, text: Color) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        HorizontalDivider(Modifier.weight(1f), color = color)
-        Text("New messages", style = MaterialTheme.typography.labelSmall, color = color)
-        HorizontalDivider(Modifier.weight(1f), color = color)
+        HorizontalDivider(Modifier.weight(1f), color = line)
+        Text(label, style = MaterialTheme.typography.labelMedium, color = text)
+        HorizontalDivider(Modifier.weight(1f), color = line)
     }
 }
 
@@ -436,34 +463,30 @@ private fun MessageRow(
     onAddReaction: () -> Unit = {},
 ) {
     val highlight by animateColorAsState(
-        if (highlighted) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent,
         label = "highlight",
     )
     if (post.system) {
-        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-            Text(post.message, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        val emojis = LocalEmojis.current
+        val text = remember(post.message, emojis) { emojis.replaceCodes(plainText(post.message)) }
+        Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
+            Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center)
         }
         return
     }
 
     Row(Modifier.fillMaxWidth().background(highlight)
         .messageLongPress(onLongPress)
-        .padding(start = 16.dp, end = 16.dp, top = if (showAuthor) 8.dp else 1.dp, bottom = if (highlighted) 4.dp else 0.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(
-            modifier = Modifier.size(34.dp).then(if (showAuthor) {
-                Modifier.background(MaterialTheme.colorScheme.secondaryContainer, CircleShape)
-            } else Modifier),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (showAuthor) Text(post.author.take(1).uppercase(), style = MaterialTheme.typography.labelLarge)
-        }
+        .padding(start = 16.dp, end = 16.dp, top = if (showAuthor) 10.dp else 2.dp, bottom = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (showAuthor) Avatar(post.author, post.authorId, 36.dp) else Spacer(Modifier.width(36.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (showAuthor) Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(post.author, Modifier.weight(1f, fill = false), fontWeight = FontWeight.SemiBold,
+                Text(post.author, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleSmall,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     DateUtils.formatDateTime(LocalContext.current, post.created, DateUtils.FORMAT_SHOW_TIME),
@@ -476,11 +499,17 @@ private fun MessageRow(
             post.files.forEach { file ->
                 key(file.id) { AttachmentTile(chat, file) { chat.openMedia(post.files, file) } }
             }
-            if (post.edited || post.pinned) Text(
-                listOfNotNull("Pinned".takeIf { post.pinned }, "edited".takeIf { post.edited }).joinToString(" · "),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (post.edited || post.pinned) Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (post.pinned) Icon(AppIcons.Pin, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    listOfNotNull("Pinned".takeIf { post.pinned }, "Edited".takeIf { post.edited }).joinToString(" · "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             if (post.ephemeral) Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Only visible to you", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -621,12 +650,6 @@ private fun Composer(chat: ChatController, target: ChatTarget) {
             }
         }
     }
-}
-
-private fun sameDay(first: Long, second: Long): Boolean {
-    val a = Calendar.getInstance().apply { timeInMillis = first }
-    val b = Calendar.getInstance().apply { timeInMillis = second }
-    return a.get(Calendar.YEAR) == b.get(Calendar.YEAR) && a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
 }
 
 @Composable
