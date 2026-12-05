@@ -176,7 +176,8 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
             onRefresh = model::refresh,
             modifier = Modifier.fillMaxSize().padding(padding),
         ) {
-            LazyColumn(Modifier.fillMaxSize(), lists[if (tabbed) tab else CHANNEL_TAB],
+            val list = lists[if (tabbed) tab else CHANNEL_TAB]
+            LazyColumn(Modifier.fillMaxSize().touchStopsScroll(list), list,
                 contentPadding = PaddingValues(bottom = 88.dp)) {
                 chat?.share?.let { share -> item(key = "share") { ShareBanner(share, chat) } }
                 if (chat != null && state.team != null && chat.share == null) item(key = "search") {

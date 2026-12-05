@@ -1,5 +1,6 @@
 package com.example.mattermost
 
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.runtime.getValue
@@ -83,7 +84,8 @@ internal fun ThreadInboxScreen(chat: ChatController, channels: List<Channel>) {
                 else EmptyState(AppIcons.Thread, "No followed threads", "Threads you start, reply to or follow show up here.")
             }
 
-            LazyColumn {
+            val list = rememberLazyListState()
+            LazyColumn(Modifier.touchStopsScroll(list), list) {
                 items(threads, key = { it.second.root.id }) { (channel, thread) ->
                     ThreadRow(channel, thread) { chat.openInboxThread(channel, thread) }
                 }

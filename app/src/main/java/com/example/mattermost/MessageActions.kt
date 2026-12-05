@@ -89,6 +89,8 @@ internal fun Modifier.messageLongPress(onLongPress: () -> Unit, claim: LongPress
     .pointerInput(onLongPress, claim) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            // The touch that stopped the list scrolling; see touchStopsScroll.
+            if (down.isConsumed) return@awaitEachGesture
             // Before the parts of the message see the press; one of them may claim it.
             claim?.claimed = false
             val held = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {

@@ -358,7 +358,7 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
                     LazyColumn(
                         state = list,
                         reverseLayout = true,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().touchStopsScroll(list),
                         contentPadding = PaddingValues(vertical = 8.dp),
                     ) {
                         if (windowed) item(key = NEWER_ITEM) {

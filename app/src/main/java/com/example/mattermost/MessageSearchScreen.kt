@@ -1,5 +1,6 @@
 package com.example.mattermost
 
+import androidx.compose.foundation.lazy.rememberLazyListState
 import android.text.format.DateFormat
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -106,15 +107,18 @@ internal fun MessageSearchScreen(chat: ChatController, search: MessageSearch) {
                     if (mentions) "No mentions yet" else "No results",
                     if (mentions) null else "No messages match “${search.submitted}”.",
                 )
-                else -> LazyColumn(Modifier.weight(1f)) {
-                    items(search.results, key = { it.post.id }) { result ->
-                        SearchResultRow(result, terms, opening = search.opening == result.post.id,
-                            enabled = search.opening == null) { chat.openSearchResult(result) }
-                    }
-                    if (search.more || (search.loading && search.results.isNotEmpty())) item(key = "more") {
-                        Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
-                            if (search.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-                            else TextButton(onClick = { chat.submitMessageSearch(more = true) }) { Text("Load more results") }
+                else -> {
+                    val list = rememberLazyListState()
+                    LazyColumn(Modifier.weight(1f).touchStopsScroll(list), list) {
+                        items(search.results, key = { it.post.id }) { result ->
+                            SearchResultRow(result, terms, opening = search.opening == result.post.id,
+                                enabled = search.opening == null) { chat.openSearchResult(result) }
+                        }
+                        if (search.more || (search.loading && search.results.isNotEmpty())) item(key = "more") {
+                            Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
+                                if (search.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                                else TextButton(onClick = { chat.submitMessageSearch(more = true) }) { Text("Load more results") }
+                            }
                         }
                     }
                 }

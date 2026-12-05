@@ -1,5 +1,6 @@
 package com.example.mattermost
 
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import android.content.res.AssetManager
 import android.graphics.Bitmap
 import androidx.compose.foundation.shape.CircleShape
@@ -163,9 +164,11 @@ internal fun EmojiPicker(recent: List<String>, onDismiss: () -> Unit, onPick: (S
         )
         if (emojis.table == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp))
         else if (items.isEmpty()) Text("No matching emojis.", Modifier.padding(16.dp))
+        val grid = rememberLazyGridState()
         LazyVerticalGrid(
             columns = GridCells.Adaptive(48.dp),
-            modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp),
+            state = grid,
+            modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp).touchStopsScroll(grid),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
         ) {
             items(

@@ -1,5 +1,10 @@
 package com.example.mattermost
 
+import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.runtime.LaunchedEffect
@@ -48,6 +53,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+
+/**
+ * Lets a touch that stops [state] scrolling do only that, as in Android's own lists: the items under the finger
+ * don't take it as a tap or a long press. The list sees touches before its items do, and they ignore a used one.
+ */
+internal fun Modifier.touchStopsScroll(state: ScrollableState): Modifier = pointerInput(state) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        if (state.isScrollInProgress) down.consume()
+    }
+}
 
 /** Icons that aren't in Material's core set; see `res/drawable/ic_*.xml`. */
 internal object AppIcons {

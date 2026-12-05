@@ -1,5 +1,6 @@
 package com.example.mattermost
 
+import androidx.compose.foundation.lazy.rememberLazyListState
 import android.text.format.DateUtils
 import androidx.compose.animation.core.animate
 import androidx.compose.foundation.gestures.Orientation
@@ -190,11 +191,14 @@ private fun CatchUpCard(chat: ChatController, channel: Channel) {
                 Modifier.padding(16.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            else -> LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
-                items(page.posts, key = { it.id }) { CatchUpPost(it) }
-                if (page.more) item {
-                    TextButton(onClick = chat::catchUpOpen, modifier = Modifier.padding(horizontal = 8.dp)) {
-                        Text("Open to read the rest")
+            else -> {
+                val list = rememberLazyListState()
+                LazyColumn(Modifier.touchStopsScroll(list), list, contentPadding = PaddingValues(vertical = 8.dp)) {
+                    items(page.posts, key = { it.id }) { CatchUpPost(it) }
+                    if (page.more) item {
+                        TextButton(onClick = chat::catchUpOpen, modifier = Modifier.padding(horizontal = 8.dp)) {
+                            Text("Open to read the rest")
+                        }
                     }
                 }
             }
