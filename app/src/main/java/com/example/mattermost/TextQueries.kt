@@ -2,6 +2,35 @@ package com.example.mattermost
 
 import java.util.Locale
 
+/** The `@name` being typed: [start] is the index of `@`, [end] the end of the word under the cursor. */
+internal data class MentionQuery(val start: Int, val end: Int, val prefix: String)
+
+internal data class TextEdit(val text: String, val cursor: Int)
+
+private fun Char.isHandleChar() = isLetterOrDigit() || this == '.' || this == '_' || this == '-'
+
+/** Returns the mention typed directly before [cursor], or null if the cursor isn't inside one. */
+internal fun findMention(text: String, cursor: Int): MentionQuery? {
+    if (cursor !in 0..text.length) return null
+    var at = cursor
+    while (at > 0 && text[at - 1].isHandleChar()) at--
+    if (at == 0 || text[at - 1] != '@') return null
+    val start = at - 1
+    // An `@` inside a word (an email address, say) isn't a mention.
+    if (start > 0 && !text[start - 1].isWhitespace() && text[start - 1] !in "([{\"'") return null
+    if (cursor - at > 64) return null
+    var end = cursor
+    while (end < text.length && text[end].isHandleChar()) end++
+    return MentionQuery(start, end, text.substring(at, cursor).lowercase(Locale.ROOT))
+}
+
+/** Replaces [query] in [text] with `@handle ` and returns the new text with the cursor after it. */
+internal fun completeMention(text: String, query: MentionQuery, handle: String): TextEdit {
+    val inserted = "@$handle "
+    val rest = text.substring(query.end).let { if (it.startsWith(" ")) it.substring(1) else it }
+    return TextEdit(text.substring(0, query.start) + inserted + rest, query.start + inserted.length)
+}
+
 private val searchModifiers = listOf("from:", "in:", "on:", "before:", "after:", "-")
 
 /** The words of a Mattermost search query that match message text, without modifiers like `from:`. */

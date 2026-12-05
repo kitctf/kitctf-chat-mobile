@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,10 +15,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -28,6 +31,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -50,7 +54,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -422,6 +428,13 @@ private fun Composer(chat: ChatController, target: ChatTarget) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
         chat.attach(target, it)
     }
+    // The field keeps the cursor; the draft stays the source of truth for the text (it changes after sending
+    // and when a saved draft is restored).
+    var field by remember(target.key) { mutableStateOf(TextFieldValue(draft.message, TextRange(draft.message.length))) }
+    val value = if (field.text == draft.message) field else TextFieldValue(draft.message, TextRange(draft.message.length))
+    val query = if (draft.sending || !value.selection.collapsed) null else findMention(value.text, value.selection.start)
+    LaunchedEffect(target.key, query) { chat.suggestMentions(target, query) }
+    val mentions = chat.mentions?.takeIf { it.key == target.key && it.query == query && it.options.isNotEmpty() }
     Surface(tonalElevation = 2.dp) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
             draft.files.forEach { file ->
@@ -443,14 +456,24 @@ private fun Composer(chat: ChatController, target: ChatTarget) {
                 Text(it, Modifier.padding(bottom = 4.dp), style = MaterialTheme.typography.labelMedium)
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
+            mentions?.let { suggestions ->
+                MentionList(suggestions.options) { option ->
+                    val edit = completeMention(value.text, suggestions.query, option.handle)
+                    field = TextFieldValue(edit.text, TextRange(edit.cursor))
+                    chat.edit(target, edit.text)
+                }
+            }
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (chat.attachmentsAllowed) TextButton(
                     onClick = { picker.launch(arrayOf("*/*")) },
                     enabled = !draft.sending && draft.files.size < 5,
                 ) { Text("Attach") }
                 OutlinedTextField(
-                    value = draft.message,
-                    onValueChange = { chat.edit(target, it) },
+                    value = value,
+                    onValueChange = {
+                        field = it
+                        if (it.text != draft.message) chat.edit(target, it.text)
+                    },
                     modifier = Modifier.weight(1f),
                     placeholder = { Text(if (target.root == null) "Message" else "Reply") },
                     maxLines = 5,
@@ -469,4 +492,25 @@ private fun sameDay(first: Long, second: Long): Boolean {
     val a = Calendar.getInstance().apply { timeInMillis = first }
     val b = Calendar.getInstance().apply { timeInMillis = second }
     return a.get(Calendar.YEAR) == b.get(Calendar.YEAR) && a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
+}
+
+@Composable
+private fun MentionList(options: List<MentionOption>, pick: (MentionOption) -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+        shape = MaterialTheme.shapes.medium,
+        tonalElevation = 4.dp,
+    ) {
+        LazyColumn(Modifier.heightIn(max = 220.dp)) {
+            items(options, key = { it.handle }) { option ->
+                ListItem(
+                    modifier = Modifier.clickable { pick(option) },
+                    headlineContent = { Text(option.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    supportingContent = {
+                        Text(option.detail, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    },
+                )
+            }
+        }
+    }
 }

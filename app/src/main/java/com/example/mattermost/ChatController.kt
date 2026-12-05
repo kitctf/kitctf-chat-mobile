@@ -66,6 +66,8 @@ internal class ChatController(
         private set
     var messageSearch: MessageSearch? by mutableStateOf(null)
         private set
+    var mentions: MentionSuggestions? by mutableStateOf(null)
+        private set
     private val timelines = mutableStateMapOf<String, ChatTimeline>()
     private val drafts = mutableStateMapOf<String, Draft>().apply { putAll(initialDrafts) }
     private val draftWrites = mutableMapOf<String, Job>()
@@ -81,6 +83,9 @@ internal class ChatController(
     private var syncJob: Job? = null
     private var searchJob: Job? = null
     private var messageSearchJob: Job? = null
+    private var mentionJob: Job? = null
+    private val mentionCache = mutableMapOf<String, List<MentionOption>>()
+    private val channelMentions = mutableMapOf<String, Boolean>()
     private val anchoring = mutableSetOf<String>()
     private var dirtyDirectory = false
     private var dirtyChannel = false
@@ -352,6 +357,74 @@ internal class ChatController(
                 if (fetchAgain.remove(target.key)) refresh(target, quiet = true, reconcile = reconcileAgain.remove(target.key))
             }
         }
+    }
+
+    /** Looks up `@` suggestions for [query] in [target]'s channel, or hides them when [query] is null. */
+    fun suggestMentions(target: ChatTarget, query: MentionQuery?) {
+        mentionJob?.cancel()
+        val team = target.teamId ?: inboxTeam
+        if (query == null || team == null || closed) {
+            mentions = null
+            return
+        }
+        val channel = target.channel
+        val cacheKey = "${channel.id}\n${query.prefix}"
+        mentionCache[cacheKey]?.let {
+            mentions = MentionSuggestions(target.key, query, it)
+            return
+        }
+        mentions = mentions?.takeIf { it.key == target.key }?.copy(query = query)
+        val everyoneKnown = channelMentions[channel.id]
+        mentionJob = scope.launch {
+            delay(150)
+            io {
+                val (members, others) = api.autocompleteUsers(session, team, channel.id, query.prefix)
+                // Null when the permission check failed: offer no channel-wide mentions, and ask again next time.
+                val everyone = when {
+                    channel.type != "O" && channel.type != "P" -> false
+                    everyoneKnown != null -> everyoneKnown
+                    else -> try {
+                        api.channelMentionsAllowed(session, team, channel)
+                    } catch (e: java.io.IOException) {
+                        if (e is HttpError && e.status == 401) throw e
+                        null
+                    }
+                }
+                Triple(members, others, everyone)
+            }.onSuccess { (members, others, everyone) ->
+                if (closed) return@onSuccess
+                if (everyone != null) channelMentions[channel.id] = everyone
+                val options = mentionOptions(query.prefix, members, others, everyone == true)
+                if (mentionCache.size > 200) mentionCache.clear()
+                if (everyone != null) mentionCache[cacheKey] = options
+                mentions = MentionSuggestions(target.key, query, options)
+            }.onFailure {
+                if (!handleExpired(it)) mentions = null
+            }
+        }
+    }
+
+    private fun mentionOptions(
+        prefix: String,
+        members: List<Person>,
+        others: List<Person>,
+        everyone: Boolean,
+    ): List<MentionOption> {
+        fun person(person: Person, member: Boolean) = MentionOption(
+            person.username,
+            person.name,
+            when {
+                person.id == me.id -> "@${person.username} · you"
+                member -> "@${person.username}"
+                else -> "@${person.username} · not in this channel"
+            },
+        )
+        val special = if (!everyone) emptyList() else listOf(
+            MentionOption("here", "@here", "Notifies everyone online in this channel"),
+            MentionOption("channel", "@channel", "Notifies everyone in this channel"),
+            MentionOption("all", "@all", "Notifies everyone in this channel"),
+        ).filter { it.handle.startsWith(prefix) }
+        return members.map { person(it, true) } + special + others.map { person(it, false) }
     }
 
     fun openMedia(files: List<FileInfo>, file: FileInfo) {
@@ -729,6 +802,8 @@ internal class ChatController(
         stopLive()
         searchJob?.cancel()
         messageSearchJob?.cancel()
+        mentionJob?.cancel()
+        mentionCache.clear()
         drafts.clear()
         timelines.clear()
         images.evictAll()

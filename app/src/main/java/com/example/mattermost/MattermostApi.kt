@@ -227,6 +227,40 @@ internal class MattermostApi {
         return channel(row, peer?.let { users(session, setOf(it))[it] })
     }
 
+    /** Users for `@` autocomplete: channel members first, then team members outside the channel. */
+    fun autocompleteUsers(
+        session: Session,
+        teamId: String,
+        channelId: String,
+        prefix: String,
+    ): Pair<List<Person>, List<Person>> {
+        val path = "/users/autocomplete?in_team=${Uri.encode(teamId)}&in_channel=${Uri.encode(channelId)}" +
+            "&name=${Uri.encode(prefix)}&limit=25"
+        val response = JSONObject(request(session, path))
+        return response.optJSONArray("users")?.objects(::person).orEmpty() to
+            response.optJSONArray("out_of_channel")?.objects(::person).orEmpty()
+    }
+
+    /**
+     * Whether the user may notify a whole channel with @here, @channel and @all. Like the web app, this
+     * checks the permission across the user's system, team and channel roles, which include the roles
+     * of any team or channel scheme.
+     */
+    fun channelMentionsAllowed(session: Session, teamId: String, channel: Channel): Boolean {
+        val roles = listOf(
+            "/users/me",
+            "/teams/${Uri.encode(teamId)}/members/me",
+            "/channels/${Uri.encode(channel.id)}/members/me",
+        ).flatMap { JSONObject(request(session, it)).optString("roles").split(' ') }
+            .filter { it.isNotBlank() }.distinct()
+        if (roles.isEmpty()) return false
+        val body = JSONArray(roles).toString().toRequestBody(json)
+        return JSONArray(request(session, "/roles/names", body)).objects { role ->
+            val permissions = role.optJSONArray("permissions") ?: JSONArray()
+            List(permissions.length()) { permissions.optString(it) }
+        }.any { "use_channel_mentions" in it }
+    }
+
     fun thread(session: Session, root: Post): TimelinePage {
         val response = JSONObject(request(session, "/posts/${Uri.encode(root.id)}/thread?collapsedThreads=true"))
         return TimelinePage(parsePosts(session, response).map { it.second })

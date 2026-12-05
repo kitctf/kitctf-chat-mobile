@@ -90,6 +90,9 @@ internal data class MessageSearch(
     val error: String? = null,
 )
 
+internal data class MentionOption(val handle: String, val label: String, val detail: String)
+internal data class MentionSuggestions(val key: String, val query: MentionQuery, val options: List<MentionOption>)
+
 internal data class ChatMedia(val files: List<FileInfo>, val index: Int)
 internal data class FollowedThread(
     val channelId: String,
