@@ -36,6 +36,10 @@ import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.runtime.key
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -158,27 +162,75 @@ internal fun LinkPreviewCard(chat: ChatController, preview: LinkPreview, onOpenI
 
 @Composable
 internal fun AttachmentTile(chat: ChatController, file: FileInfo, onOpen: () -> Unit) {
-    if (file.isImage || file.isVideo && file.hasPreview) {
-        // A cropped preview like chat apps show; the viewer shows all of it.
-        Box(
-            Modifier.fillMaxWidth().height(200.dp).clip(MaterialTheme.shapes.medium)
-                .background(MaterialTheme.colorScheme.inset)
-                .clickable(onClickLabel = if (file.isVideo) "Play video" else "View image", onClick = onOpen),
-            contentAlignment = Alignment.Center,
-        ) {
-            MediaImage(chat, file, preview = true, modifier = Modifier.fillMaxSize())
-            if (file.isVideo) Box(
-                Modifier.size(52.dp).background(Color.Black.copy(alpha = .55f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Filled.PlayArrow, null, Modifier.size(32.dp), tint = Color.White) }
-        }
-        return
-    }
     if (file.isVideo) {
         FileRow(file, rememberVectorPainter(Icons.Filled.PlayArrow), "Video", Modifier.clickable(onClickLabel = "Play video", onClick = onOpen))
         return
     }
     SaveAttachment(chat, file)
+}
+
+/** How many tiles each row of a message's gallery of [count] pictures has; the last tile stands in for the rest. */
+internal fun galleryRows(count: Int): List<Int> = when (count) {
+    0 -> emptyList()
+    1 -> listOf(1)
+    2 -> listOf(2)
+    3 -> listOf(1, 2)
+    4 -> listOf(2, 2)
+    5 -> listOf(2, 3)
+    else -> listOf(3, 3)
+}
+
+/**
+ * A message's pictures and videos, tiled like in chat apps: cropped previews in rows of up to three, the last one
+ * saying how many more there are. Tapping one opens the viewer, which shows them whole and swipes through them all.
+ */
+@Composable
+internal fun MediaGallery(chat: ChatController, files: List<FileInfo>, onOpen: (FileInfo) -> Unit) {
+    val rows = galleryRows(files.size)
+    val shown = rows.sum()
+    Column(
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        var start = 0
+        for (size in rows) {
+            val height = when (size) {
+                1 -> 200.dp
+                2 -> if (rows.size == 1) 160.dp else 130.dp
+                else -> 100.dp
+            }
+            Row(Modifier.fillMaxWidth().height(height), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                for (index in start until start + size) {
+                    val file = files[index]
+                    key(file.id) {
+                        GalleryTile(chat, file, more = if (index == shown - 1) files.size - shown else 0,
+                            Modifier.weight(1f).fillMaxHeight()) { onOpen(file) }
+                    }
+                }
+            }
+            start += size
+        }
+    }
+}
+
+@Composable
+private fun GalleryTile(chat: ChatController, file: FileInfo, more: Int, modifier: Modifier, onOpen: () -> Unit) {
+    Box(
+        modifier.background(MaterialTheme.colorScheme.inset)
+            .clickable(onClickLabel = if (file.isVideo) "Play video" else "View image", onClick = onOpen)
+            .semantics { contentDescription = if (more > 0) "${file.name}, and $more more" else file.name },
+        contentAlignment = Alignment.Center,
+    ) {
+        MediaImage(chat, file, preview = true, modifier = Modifier.fillMaxSize())
+        if (file.isVideo && more == 0) Box(
+            Modifier.size(44.dp).background(Color.Black.copy(alpha = .55f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Filled.PlayArrow, null, Modifier.size(28.dp), tint = Color.White) }
+        if (more > 0) Box(
+            Modifier.fillMaxSize().background(Color.Black.copy(alpha = .5f)),
+            contentAlignment = Alignment.Center,
+        ) { Text("+$more", color = Color.White, style = MaterialTheme.typography.headlineSmall) }
+    }
 }
 
 /** A file that isn't shown inline: its icon, name and [detail], and anything [trailing] adds. */

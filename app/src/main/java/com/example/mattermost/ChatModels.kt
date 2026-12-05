@@ -19,6 +19,8 @@ internal data class FileInfo(
 ) : Viewable {
     val isImage: Boolean get() = mime.startsWith("image/") && mime != "image/svg+xml"
     val isVideo: Boolean get() = mime.startsWith("video/")
+    /** Whether a message shows it as a picture, in its gallery, rather than as a file. */
+    val isVisual: Boolean get() = isImage || isVideo && hasPreview
 }
 
 internal data class Post(
