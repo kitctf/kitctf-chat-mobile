@@ -112,9 +112,11 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.PlayerView
 import java.io.IOException
-import java.io.File
 import kotlinx.coroutines.launch
 import okhttp3.Request
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import androidx.compose.material3.IconButton
 import okio.Buffer
 
 /** A picture from the web in a message, cropped to the size of a chat photo. */
@@ -189,7 +191,7 @@ internal fun AttachmentTile(chat: ChatController, file: FileInfo, onOpen: () -> 
         FileRow(file, rememberVectorPainter(Icons.Filled.PlayArrow), "Video", Modifier.clickable(onClickLabel = "Play video", onClick = onOpen))
         return
     }
-    SaveAttachment(chat, file)
+    AttachmentFile(chat, file)
 }
 
 /** How many tiles each row of a message's gallery of [count] pictures has; the last tile stands in for the rest. */
@@ -288,55 +290,67 @@ private fun FileRow(
     }
 }
 
+/**
+ * A file that isn't shown inline. A tap downloads it and opens it in an app that can show it; the button next to it
+ * saves a copy wherever the user picks.
+ */
 @Composable
-private fun SaveAttachment(chat: ChatController, file: FileInfo) {
+private fun AttachmentFile(chat: ChatController, file: FileInfo) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var status by remember(file.id) { mutableStateOf<String?>(null) }
-    var saving by remember(file.id) { mutableStateOf(false) }
-    val type = file.mime.ifBlank { "application/octet-stream" }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(type)) { uri ->
-        if (uri != null) {
-            saving = true
-            status = null
-            scope.launch {
-                io { saveAttachment(chat, context, file, uri) }
-                    .onSuccess { status = "Saved" }
-                    .onFailure {
-                        chat.reportMediaError(it)
-                        status = "Couldn’t save this file"
-                    }
-                saving = false
-            }
+    var busy by remember(file.id) { mutableStateOf(false) }
+    val type = Downloads.type(file)
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(type)) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        busy = true
+        status = null
+        scope.launch {
+            io { Downloads.save(chat, context, file, uri) }
+                .onSuccess { status = "Saved" }
+                .onFailure {
+                    chat.reportMediaError(it)
+                    status = "Couldn’t save this file"
+                }
+            busy = false
         }
+    }
+    val open = {
+        busy = true
+        status = null
+        scope.launch {
+            io { Downloads.fetch(chat, context, file) }
+                .onSuccess { uri ->
+                    val view = Intent(Intent.ACTION_VIEW)
+                        .setDataAndType(uri, type)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    try {
+                        context.startActivity(view)
+                    } catch (_: ActivityNotFoundException) {
+                        status = "No app can open this file"
+                    }
+                }
+                .onFailure {
+                    chat.reportMediaError(it)
+                    status = "Couldn’t download this file"
+                }
+            busy = false
+        }
+        Unit
     }
     val size = Formatter.formatShortFileSize(context, file.size)
     FileRow(
         file,
         AppIcons.File,
         listOfNotNull(size, status).joinToString(" · "),
-        Modifier.clickable(enabled = !saving, onClickLabel = "Save file") { launcher.launch(file.name) },
+        Modifier.clickable(enabled = !busy, onClickLabel = "Open file", onClick = open),
     ) {
         Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-            if (saving) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            else Icon(AppIcons.Download, "Save file", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            else IconButton({ save.launch(Downloads.safeName(file.name)) }) {
+                Icon(AppIcons.Download, "Save a copy", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
-    }
-}
-
-private fun saveAttachment(chat: ChatController, context: Context, file: FileInfo, destination: Uri) {
-    val request = Request.Builder().url(chat.api.fileUrl(chat.session, file)).build()
-    val staging = File.createTempFile("attachment-", ".part", context.cacheDir)
-    try {
-        chat.api.mediaCalls(chat.session).newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw HttpError(response.code)
-            val body = response.body ?: throw IOException()
-            staging.outputStream().use { output -> body.byteStream().copyTo(output) }
-        }
-        val output = context.contentResolver.openOutputStream(destination, "w") ?: throw IOException()
-        output.use { stream -> staging.inputStream().use { it.copyTo(stream) } }
-    } finally {
-        staging.delete()
     }
 }
 
