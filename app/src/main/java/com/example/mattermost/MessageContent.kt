@@ -3,6 +3,7 @@ package com.example.mattermost
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -472,7 +473,7 @@ internal val ReactionOverlap = 9.dp
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-internal fun MessageReactions(post: Post, chat: ChatController, bubble: Color, onAdd: () -> Unit) {
+internal fun MessageReactions(post: Post, chat: ChatController, bubble: Color, onAdd: () -> Unit, onShow: (String) -> Unit) {
     val groups = post.reactions.groupBy { it.emoji }
     androidx.compose.foundation.layout.FlowRow(
         horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -487,6 +488,7 @@ internal fun MessageReactions(post: Post, chat: ChatController, bubble: Color, o
                 selected = mine,
                 onClickLabel = if (mine) "Remove reaction" else "React with :$name:",
                 onClick = { chat.react(post, name) },
+                onLongClick = { onShow(name) },
             ) {
                 EmojiGlyph(name, 16.dp)
                 if (reactions.size > 1) Text(
@@ -496,12 +498,14 @@ internal fun MessageReactions(post: Post, chat: ChatController, bubble: Color, o
                 )
             }
         }
-        ReactionPill(color = bubble, description = "Add reaction", selected = null, onClickLabel = null, onClick = onAdd) {
+        ReactionPill(color = bubble, description = "Add reaction", selected = null, onClickLabel = null, onClick = onAdd,
+            onLongClick = null) {
             Icon(AppIcons.AddReaction, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ReactionPill(
     color: Color,
@@ -509,6 +513,7 @@ private fun ReactionPill(
     selected: Boolean?,
     onClickLabel: String?,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)?,
     content: @Composable () -> Unit,
 ) {
     val shape = androidx.compose.foundation.shape.CircleShape
@@ -517,10 +522,16 @@ private fun ReactionPill(
             .border(2.dp, MaterialTheme.colorScheme.chatBackground, shape)
             .padding(2.dp)
             .clip(shape)
+            .claimLongPress(LocalLongPressClaim.current.takeIf { onLongClick != null })
             .background(color)
             // The user's own reactions get an outline, since the fill alone looks much like their own bubbles.
             .then(if (selected == true) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, shape) else Modifier)
-            .clickable(onClickLabel = onClickLabel, onClick = onClick)
+            .combinedClickable(
+                onClickLabel = onClickLabel,
+                onLongClickLabel = if (onLongClick != null) "See who reacted" else null,
+                onLongClick = onLongClick,
+                onClick = onClick,
+            )
             .clearAndSetSemantics {
                 contentDescription = description
                 role = androidx.compose.ui.semantics.Role.Button

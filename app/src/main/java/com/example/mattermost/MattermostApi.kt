@@ -895,7 +895,8 @@ internal class MattermostApi {
         }
     }
 
-    private fun users(session: Session, ids: Set<String>): Map<String, Person> =
+    /** The people with [ids], by id; those that no longer exist are left out. */
+    fun users(session: Session, ids: Set<String>): Map<String, Person> =
         if (ids.isEmpty()) emptyMap() else ids.chunked(100).flatMap { batch ->
             val body = JSONArray(batch).toString().toRequestBody(json)
             JSONArray(request(session, "/users/ids", body)).objects(::person)

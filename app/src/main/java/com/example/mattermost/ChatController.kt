@@ -772,6 +772,8 @@ internal class ChatController(
 
     fun reacted(reactions: List<Reaction>): Boolean = reactions.any { it.userId == me.id }
 
+    fun isMe(userId: String): Boolean = userId == me.id
+
     fun loadEmoji(assets: AssetManager) {
         scope.launch {
             io { EmojiTable.load(assets) }.onSuccess { emojis = emojis.copy(table = it) }
@@ -858,6 +860,16 @@ internal class ChatController(
         recentEmoji = recentUsage.asReversed().map { it.first }
         val usage = recentUsage
         scope.launch { io { api.saveRecentEmoji(session, me, usage) } }
+    }
+
+    private val knownPeople = mutableMapOf(me.id to me)
+
+    /** The people with [ids], such as who reacted to a message, from those already looked up or else the server. */
+    suspend fun people(ids: Set<String>): Map<String, Person> {
+        val missing = ids - knownPeople.keys
+        if (missing.isNotEmpty()) io { api.users(session, missing) }.onSuccess { knownPeople += it }
+            .onFailure { handleExpired(it) }
+        return ids.mapNotNull { knownPeople[it] }.associateBy { it.id }
     }
 
     fun react(post: Post, emoji: String) {

@@ -289,6 +289,8 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
     // Message actions and the emoji picker live here rather than in the list items, which come and go as they scroll.
     var actionsFor by remember(target.key) { mutableStateOf<Post?>(null) }
     var reactingTo by remember(target.key) { mutableStateOf<Post?>(null) }
+    // A message and the emoji whose reactions show first.
+    var reactionsOf by remember(target.key) { mutableStateOf<Pair<Post, String>?>(null) }
     var selecting by remember(target.key) { mutableStateOf<Post?>(null) }
     val haptics = LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
@@ -391,6 +393,7 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
                                     highlighted = post.id == timeline.focus && !timeline.focusUnread,
                                     onLongPress = { showActions(post) },
                                     onAddReaction = { reactingTo = post },
+                                    onShowReactions = { reactionsOf = post to it },
                                 )
                             }
                         }
@@ -398,7 +401,8 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
                             Column {
                                 DayDivider(root.created)
                                 MessageRow(root, chat, target, showAuthor = true, highlighted = root.id == timeline.focus,
-                                    onLongPress = { showActions(root) }, onAddReaction = { reactingTo = root })
+                                    onLongPress = { showActions(root) }, onAddReaction = { reactingTo = root },
+                                    onShowReactions = { reactionsOf = root to it })
                                 val replies = maxOf(root.replies, posts.count { !it.ephemeral && !it.system })
                                 LabelledDivider(when (replies) {
                                     0 -> "No replies yet"
@@ -445,6 +449,11 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
             reactingTo = null
             current(shown)?.let { chat.react(it, emoji) }
         }
+    }
+    reactionsOf?.let { (shown, emoji) ->
+        val post = current(shown)?.takeIf { it.reactions.isNotEmpty() }
+        if (post == null) reactionsOf = null
+        else ReactionsSheet(post, emoji, chat) { reactionsOf = null }
     }
     selecting?.let { SelectTextDialog(it.message) { selecting = null } }
 }
@@ -597,6 +606,7 @@ private fun MessageRow(
     highlighted: Boolean = false,
     onLongPress: () -> Unit = {},
     onAddReaction: () -> Unit = {},
+    onShowReactions: (emoji: String) -> Unit = {},
 ) {
     val highlight by animateColorAsState(
         if (highlighted) MaterialTheme.colorScheme.selectedTint else Color.Transparent,
@@ -622,8 +632,9 @@ private fun MessageRow(
     // the two people in it, so it needs neither names nor pictures.
     val mine = !post.webhook && chat.owns(post)
     val oneToOne = target.channel.type == "D"
+    val claim = remember { LongPressClaim() }
     Row(Modifier.fillMaxWidth().background(highlight)
-        .messageLongPress(onLongPress)
+        .messageLongPress(onLongPress, claim)
         .padding(
             start = if (mine) 56.dp else 12.dp,
             end = if (mine) 12.dp else 40.dp,
@@ -650,7 +661,11 @@ private fun MessageRow(
             val bubbleColor = if (mine) MaterialTheme.colorScheme.ownBubble else MaterialTheme.colorScheme.bubble
             val reactions = !post.ephemeral && post.reactions.isNotEmpty()
             HangingBelow(alignEnd = mine, hanging = if (!reactions) null else {
-                { MessageReactions(post, chat, bubbleColor, onAddReaction) }
+                {
+                    CompositionLocalProvider(LocalLongPressClaim provides claim) {
+                        MessageReactions(post, chat, bubbleColor, onAddReaction, onShowReactions)
+                    }
+                }
             }) {
                 Surface(
                     shape = if (mine) RoundedCornerShape(round, top, bottom, round)

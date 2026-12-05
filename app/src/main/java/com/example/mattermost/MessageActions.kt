@@ -1,5 +1,6 @@
 package com.example.mattermost
 
+import androidx.compose.runtime.staticCompositionLocalOf
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.Build
@@ -63,15 +64,33 @@ private val defaultQuickReactions = listOf("+1", "heart", "joy", "eyes", "tada",
 internal fun quickReactions(recent: List<String>, count: Int = 6): List<String> =
     (recent + defaultQuickReactions).distinct().take(count)
 
+/** Where a part of a message, such as a reaction, keeps long presses for itself; see [claimLongPress]. */
+internal class LongPressClaim {
+    var claimed = false
+}
+
+internal val LocalLongPressClaim = staticCompositionLocalOf<LongPressClaim?> { null }
+
+/** Keeps long presses on this part of a message from opening the message's actions. */
+internal fun Modifier.claimLongPress(claim: LongPressClaim?): Modifier = if (claim == null) this else pointerInput(claim) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false)
+        claim.claimed = true
+    }
+}
+
 /**
  * Calls [onLongPress] when the message is held down. Unlike `combinedClickable`, the release that ends a long
- * press doesn't reach the message's content, so holding a link or an attachment doesn't also open it.
+ * press doesn't reach the message's content, so holding a link or an attachment doesn't also open it. Parts that
+ * have long presses of their own mark them with [claimLongPress] and [claim].
  */
-internal fun Modifier.messageLongPress(onLongPress: () -> Unit): Modifier = this
+internal fun Modifier.messageLongPress(onLongPress: () -> Unit, claim: LongPressClaim? = null): Modifier = this
     .semantics(mergeDescendants = true) { onLongClick("Message actions") { onLongPress(); true } }
-    .pointerInput(onLongPress) {
+    .pointerInput(onLongPress, claim) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            // Before the parts of the message see the press; one of them may claim it.
+            claim?.claimed = false
             val held = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
                 while (true) {
                     val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id }
@@ -81,7 +100,7 @@ internal fun Modifier.messageLongPress(onLongPress: () -> Unit): Modifier = this
                 }
                 false
             } ?: true
-            if (!held) return@awaitEachGesture
+            if (!held || claim?.claimed == true) return@awaitEachGesture
             onLongPress()
             do {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
