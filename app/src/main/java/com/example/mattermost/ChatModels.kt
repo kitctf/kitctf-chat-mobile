@@ -183,6 +183,39 @@ internal data class FollowedThread(
     val unreadMentions: Int,
 )
 
+/**
+ * Going through the unread [channels] one at a time, like Slack's Catch up: the one at [index] is on screen, and
+ * [read] of those before it were marked read.
+ */
+internal data class CatchUp(
+    val channels: List<Channel>,
+    val teamId: String?,
+    val index: Int = 0,
+    val read: Int = 0,
+) {
+    val current: Channel? get() = channels.getOrNull(index)
+}
+
+/** What's new in a conversation on the Catch up screen: its unread [posts], oldest first, and whether there are [more]. */
+internal data class CatchUpPage(
+    val posts: List<Post> = emptyList(),
+    val more: Boolean = false,
+    val loading: Boolean = true,
+    val error: Boolean = false,
+)
+
+/** The conversations to catch up on: those with mentions first, then the rest, each by latest activity. */
+internal fun catchUpQueue(channels: List<Channel>): List<Channel> =
+    channels.filter { it.unread || it.mentions > 0 }
+        .sortedWith(compareByDescending<Channel> { it.mentions > 0 }.thenByDescending { it.lastPost })
+
+/**
+ * The messages others sent after [lastViewed] among [posts], newest first as the server sends them, in reading
+ * order.
+ */
+internal fun unreadPosts(posts: List<Post>, lastViewed: Long, me: String): List<Post> =
+    posts.filter { it.created > lastViewed && it.authorId != me }.sortedBy { it.created }
+
 internal data class ThreadInbox(
     val threads: List<FollowedThread> = emptyList(),
     val older: String? = null,

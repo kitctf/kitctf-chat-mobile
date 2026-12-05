@@ -85,6 +85,9 @@ internal class ChatController(
         private set
     var inbox: ThreadInbox by mutableStateOf(ThreadInbox())
         private set
+    var catchUp: CatchUp? by mutableStateOf(null)
+        private set
+    private val catchUpPages = mutableStateMapOf<String, CatchUpPage>()
     var followBusy: Boolean by mutableStateOf(false)
         private set
     var visiblyAdvanced: Int by mutableStateOf(0)
@@ -246,6 +249,7 @@ internal class ChatController(
         if (inboxTeam == teamId) return
         inboxTeam = teamId
         inbox = ThreadInbox()
+        closeCatchUp()
         messageSearchJob?.cancel()
         if (messageSearch != null) messageSearch = if (teamId == null) null else MessageSearch()
         reloadInbox()
@@ -316,6 +320,81 @@ internal class ChatController(
         }
     }
 
+    /** Starts going through the unread ones among [channels]. */
+    fun openCatchUp(channels: List<Channel>, teamId: String?) {
+        if (closed) return
+        catchUpPages.clear()
+        catchUp = CatchUp(catchUpQueue(channels), teamId)
+        loadCatchUp()
+    }
+
+    fun catchUpPage(channel: Channel): CatchUpPage = catchUpPages[channel.id] ?: CatchUpPage()
+
+    fun retryCatchUp(channel: Channel) {
+        catchUpPages.remove(channel.id)
+        loadCatchUp()
+    }
+
+    /** Loads what's new in the conversation on screen and in the next one, so that it is there when it comes up. */
+    private fun loadCatchUp() {
+        val state = catchUp ?: return
+        for (channel in state.channels.drop(state.index).take(2)) {
+            if (channel.id in catchUpPages) continue
+            catchUpPages[channel.id] = CatchUpPage()
+            scope.launch {
+                io { api.unread(session, channel, me) }.onSuccess { (page, lastViewed) ->
+                    catchUpPages[channel.id] = CatchUpPage(unreadPosts(page.posts, lastViewed, me.id),
+                        more = page.newer != null, loading = false)
+                }.onFailure {
+                    if (!handleExpired(it)) catchUpPages[channel.id] = CatchUpPage(loading = false, error = true)
+                }
+            }
+        }
+    }
+
+    /** Marks the conversation on screen read and moves on to the next. */
+    fun catchUpRead() {
+        val state = catchUp ?: return
+        val channel = state.current ?: return
+        catchUp = state.copy(index = state.index + 1, read = state.read + 1)
+        loadCatchUp()
+        scope.launch {
+            io { api.markViewed(session, channel) }.onSuccess {
+                if (!updateChannel(channel.id) { it.copy(unread = false, mentions = 0) }) onDirectoryChanged()
+            }.onFailure {
+                if (!handleExpired(it)) notice = "Couldn’t mark ${channel.title} as read."
+            }
+        }
+    }
+
+    /** Leaves the conversation on screen unread and moves on to the next. */
+    fun catchUpSkip() {
+        val state = catchUp ?: return
+        if (state.current == null) return
+        catchUp = state.copy(index = state.index + 1)
+        loadCatchUp()
+    }
+
+    /** Opens the conversation on screen, which reads it; coming back from it shows the next one. */
+    fun catchUpOpen() {
+        val state = catchUp ?: return
+        val channel = state.current ?: return
+        catchUp = state.copy(index = state.index + 1, read = state.read + 1)
+        loadCatchUp()
+        openChannel(channel, state.teamId)
+    }
+
+    fun closeCatchUp() {
+        catchUp = null
+        catchUpPages.clear()
+    }
+
+    /** Leaves Catch up for the followed threads, which it doesn't go through. */
+    fun catchUpThreads() {
+        closeCatchUp()
+        openInbox()
+    }
+
     fun toggleFollow(target: ChatTarget) {
         val team = target.teamId ?: return
         val root = timeline(target).root ?: return
@@ -362,6 +441,7 @@ internal class ChatController(
                 }
             }
             inboxOpen -> inboxOpen = false
+            catchUp != null -> closeCatchUp()
             messageSearch != null -> closeMessageSearch()
             share != null -> cancelShare()
         }
@@ -1027,6 +1107,7 @@ internal class ChatController(
         path = emptyList()
         media = null
         inboxOpen = false
+        closeCatchUp()
         messageSearch = null
         directorySearch = null
         channelBrowse = null
@@ -1526,6 +1607,7 @@ internal class ChatController(
         ephemeral.clear()
         drafts.clear()
         timelines.clear()
+        catchUpPages.clear()
         images.evictAll()
     }
 

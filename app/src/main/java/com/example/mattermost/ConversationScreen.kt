@@ -135,6 +135,7 @@ internal fun SignedInScreen(workspace: Screen.Channels, model: AppViewModel) {
     val stateHolder = rememberSaveableStateHolder()
     val messageSearch = chat.messageSearch
     BackHandler(enabled = target != null || media != null || chat.directorySearch != null || chat.inboxOpen ||
+        chat.catchUp != null ||
         messageSearch != null || chat.share != null || chat.info != null) {
         chat.back()
     }
@@ -176,6 +177,7 @@ private fun SignedInContent(
     val media = chat.media
     val messageSearch = chat.messageSearch
     val info = chat.info
+    val catchUp = chat.catchUp
     when {
         media != null -> MediaViewer(chat, media)
         info != null -> ChannelInfoScreen(chat, info)
@@ -185,6 +187,7 @@ private fun SignedInContent(
         chat.inboxOpen -> stateHolder.SaveableStateProvider("threads") {
             ThreadInboxScreen(chat, workspace.channels)
         }
+        catchUp != null -> CatchUpScreen(chat, catchUp)
         messageSearch != null -> stateHolder.SaveableStateProvider("search") {
             MessageSearchScreen(chat, messageSearch)
         }

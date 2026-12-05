@@ -1,5 +1,6 @@
 package com.example.mattermost
 
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardActions
@@ -195,6 +196,10 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                         }
                     }
                 }
+                val unread = state.channels.count { it.unread || it.mentions > 0 }
+                if (chat != null && chat.share == null && unread > 0) item(key = "catch-up") {
+                    CatchUpBanner(unread, Modifier.animateItem()) { chat.openCatchUp(state.channels, state.team?.id) }
+                }
                 state.error?.let {
                     item { ErrorMessage(it, Modifier.padding(16.dp), model::refresh) }
                 }
@@ -374,6 +379,32 @@ private fun DirectoryRow(
                 leadingIcon = { Icon(AppIcons.Logout, null) },
                 onClick = pick { leave?.invoke() },
             )
+        }
+    }
+}
+
+/** Opens Catch up, which goes through the [unread] conversations one at a time. */
+@Composable
+private fun CatchUpBanner(unread: Int, modifier: Modifier, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+    ) {
+        Row(
+            Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(AppIcons.MarkUnread, null)
+            Column(Modifier.weight(1f)) {
+                Text("Catch up", style = MaterialTheme.typography.titleSmall)
+                Text(if (unread == 1) "1 unread conversation" else "$unread unread conversations",
+                    style = MaterialTheme.typography.bodySmall)
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
         }
     }
 }
