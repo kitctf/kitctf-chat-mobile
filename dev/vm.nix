@@ -51,12 +51,17 @@ in
 
     # Prod gets the GitLab/Keycloak settings from this secret env file; point it at the mock IdP.
     # Variables from an EnvironmentFile override the module's `Environment=` ones.
+    # The plugin directories are the ones the NixOS module writes into its config file. Mattermost reads its config
+    # from the database instead (MM_CONFIG), where a fresh one has `./client/plugins`, a read-only store path, and no
+    # plugin starts.
     services.mattermost.environmentFile = lib.mkForce (pkgs.writeText "mattermost-dev.env" ''
       MM_SERVICESETTINGS_SITEURL=http://localhost:8065
       MM_SERVICESETTINGS_ENABLELOCALMODE=true
       MM_SERVICESETTINGS_LOCALMODESOCKETLOCATION=${socket}
       MM_SERVICESETTINGS_ENABLEUSERACCESSTOKENS=true
       MM_SERVICESETTINGS_ALLOWEDUNTRUSTEDINTERNALCONNECTIONS=127.0.0.1 localhost
+      MM_PLUGINSETTINGS_DIRECTORY=/var/lib/mattermost/data/.plugins/server
+      MM_PLUGINSETTINGS_CLIENTDIRECTORY=/var/lib/mattermost/data/.plugins/client
       MM_GITLABSETTINGS_ENABLE=true
       MM_GITLABSETTINGS_ID=mattermost
       MM_GITLABSETTINGS_SECRET=dev-secret
