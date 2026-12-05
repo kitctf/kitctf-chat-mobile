@@ -284,9 +284,10 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("Reconnecting…", style = MaterialTheme.typography.labelMedium,
+                // A still icon rather than a spinner: this can show for a long time, and an endless animation
+                // redraws the screen every frame.
+                Icon(AppIcons.Offline, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Waiting for connection…", style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (timeline.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
