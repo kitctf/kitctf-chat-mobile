@@ -294,6 +294,11 @@ internal fun plainText(message: String): String {
         for (child in node.children()) when (child) {
             is TextNode -> text.append(child.literal)
             is Code -> text.append(child.literal)
+            // Code blocks hold their text themselves, and a message may be nothing else.
+            is FencedCodeBlock, is IndentedCodeBlock -> {
+                if (text.isNotEmpty()) text.append(' ')
+                text.append(if (child is FencedCodeBlock) child.literal else (child as IndentedCodeBlock).literal)
+            }
             is SoftLineBreak, is HardLineBreak -> text.append(' ')
             is Paragraph, is Heading -> {
                 if (text.isNotEmpty()) text.append(' ')
