@@ -73,6 +73,10 @@ internal class ChatController(
     /** A short message for a toast, such as why a link didn't open. */
     var notice: String? by mutableStateOf(null)
         private set
+    // A link for the browser, such as where a slash command points outside the app.
+    var browse: String? by mutableStateOf(null)
+        private set
+    private val ephemeral = mutableStateMapOf<String, List<Post>>()
     private val timelines = mutableStateMapOf<String, ChatTimeline>()
     private val drafts = mutableStateMapOf<String, Draft>().apply { putAll(initialDrafts) }
     private val draftWrites = mutableMapOf<String, Job>()
@@ -385,7 +389,12 @@ internal class ChatController(
         linkJob = scope.launch {
             when (link) {
                 is ServerLink.Post -> openPostLink(link.id)
-                is ServerLink.Channel -> openChannelLink { api.channelByName(session, link.team, link.name, me) }
+                is ServerLink.Channel -> openChannelLink {
+                    // A direct message's name is the two user ids, and it belongs to no team.
+                    val ids = link.name.split("__")
+                    if (ids.size == 2) api.direct(session, me, api.person(session, ids.firstOrNull { it != me.id } ?: me.id))
+                    else api.channelByName(session, link.team, link.name, me)
+                }
                 is ServerLink.Direct -> openChannelLink {
                     api.direct(session, me, api.user(session, link.username))
                 }
@@ -428,6 +437,35 @@ internal class ChatController(
 
     fun clearNotice() {
         notice = null
+    }
+
+    fun clearBrowse() {
+        browse = null
+    }
+
+    /** The posts to show in [target]: its timeline plus any replies only this user sees. */
+    fun posts(target: ChatTarget): List<Post> {
+        val timeline = timeline(target)
+        val extra = ephemeral[target.key].orEmpty()
+        return if (extra.isEmpty() || timeline.newer != null) timeline.posts else ordered(timeline.posts + extra)
+    }
+
+    fun dismiss(target: ChatTarget, post: Post) {
+        ephemeral[target.key] = ephemeral[target.key].orEmpty().filter { it.id != post.id }
+    }
+
+    private fun addEphemeral(row: org.json.JSONObject) {
+        scope.launch {
+            io { api.ephemeralPost(session, row) }.onSuccess { post ->
+                if (closed) return@onSuccess
+                val key = post.rootId.ifBlank { post.channelId }
+                ephemeral[key] = ephemeral[key].orEmpty().filter { it.id != post.id } + post
+                val target = target
+                if (target?.key == key && timeline(target).newer == null) update(target) {
+                    it.copy(jumpToLatest = it.jumpToLatest + 1)
+                }
+            }
+        }
     }
 
     /** The path after opening [target]: just [target], or on top of the current path without repeating it. */
@@ -799,7 +837,7 @@ internal class ChatController(
     fun edit(target: ChatTarget, message: String) {
         val draft = draft(target)
         if (!draft.sending) {
-            saveDraft(target, draft.copy(message = message, error = null)
+            saveDraft(target, draft.copy(message = message, error = null, unknownCommand = false)
                 .let { if (draft.error != null) it.copy(pendingId = Draft().pendingId) else it })
         }
     }
@@ -858,9 +896,15 @@ internal class ChatController(
         withContext(Dispatchers.IO) { draftStore.write(target.key, draft, revision) }
     }
 
-    fun send(target: ChatTarget) {
+    fun send(target: ChatTarget, asMessage: Boolean = false) {
         var draft = draft(target)
         if (closed || draft.sending || (draft.message.isBlank() && draft.files.isEmpty())) return
+        // A leading space sends a message that starts with a slash, as in Mattermost.
+        if (!asMessage && draft.files.isEmpty() && draft.message.startsWith("/")) {
+            runCommand(target, draft)
+            return
+        }
+        draft = draft.copy(unknownCommand = false)
         draft = draft.copy(sending = true, progress = "Sending…", error = null)
         drafts[target.key] = draft
         scope.launch {
@@ -909,6 +953,52 @@ internal class ChatController(
         }
     }
 
+    private fun runCommand(target: ChatTarget, start: Draft) {
+        val team = target.teamId ?: inboxTeam
+        if (team == null) {
+            saveDraft(target, start.copy(error = "Open a team to run commands."))
+            return
+        }
+        val draft = start.copy(sending = true, progress = "Running command…", error = null, unknownCommand = false)
+        drafts[target.key] = draft
+        scope.launch {
+            io { api.command(session, target, team, draft.message.trim()) }.onSuccess { goto ->
+                if (closed) return@onSuccess
+                drafts.remove(target.key)
+                val revision = ++draftRevision
+                io { draftStore.write(target.key, null, revision) }
+                if (goto != null) goTo(goto)
+                else if (timelines[target.key]?.newer == null) refresh(target, quiet = true)
+            }.onFailure { e ->
+                if (closed || handleExpired(e)) return@onFailure
+                val unknown = e is HttpError && e.id == "api.command.execute_command.not_found.app_error"
+                val name = draft.message.trim().substringBefore(' ')
+                saveDraft(target, draft.copy(
+                    sending = false,
+                    progress = null,
+                    unknownCommand = unknown,
+                    error = when {
+                        unknown -> "There is no $name command."
+                        e is HttpError && e.message != null -> e.message
+                        else -> "Couldn’t run the command. Your draft is still here."
+                    },
+                ))
+            }
+        }
+    }
+
+    /** Opens where a command points: in the app if it can, else in the browser. */
+    private fun goTo(url: String) {
+        val link = runCatching { java.net.URI(url) }.getOrNull()
+        val base = runCatching { java.net.URI(session.server.address.url) }.getOrNull()
+        // Behind a proxy the server may name itself without the port the app uses.
+        val local = if (link?.host != null && base != null && link.host.equals(base.host, ignoreCase = true)) {
+            "${base.scheme}://${base.rawAuthority}${link.rawPath.orEmpty()}" +
+                link.rawQuery?.let { "?$it" }.orEmpty()
+        } else url
+        if (!openLink(local)) browse = url
+    }
+
     fun startLive() {
         if (closed || liveJob?.isActive == true) return
         liveJob = scope.launch {
@@ -932,6 +1022,7 @@ internal class ChatController(
                             reconcile = event.reconcile && event.channelId == target?.channel?.id,
                         )
                         is LiveEvent.Posted -> onPosted(event)
+                        is LiveEvent.Ephemeral -> addEphemeral(event.post)
                         is LiveEvent.Viewed -> updateChannel(event.channelId) { it.copy(unread = false, mentions = 0) }
                         is LiveEvent.ThreadChanged -> scheduleSync(
                             directory = false,
@@ -962,6 +1053,7 @@ internal class ChatController(
         mentionJob?.cancel()
         linkJob?.cancel()
         mentionCache.clear()
+        ephemeral.clear()
         drafts.clear()
         timelines.clear()
         images.evictAll()

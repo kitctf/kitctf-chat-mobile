@@ -30,6 +30,8 @@ internal data class Post(
     val cards: List<MessageCard> = emptyList(),
     val channelId: String = "",
     val rootId: String = "",
+    // Shown only to this user and only until the app restarts, like a slash command's reply.
+    val ephemeral: Boolean = false,
 )
 
 internal data class Reaction(val userId: String, val emoji: String)
@@ -55,6 +57,8 @@ internal data class Draft(
     val sending: Boolean = false,
     val progress: String? = null,
     val error: String? = null,
+    // The message was an unknown slash command, so it may be meant as a message.
+    val unknownCommand: Boolean = false,
 )
 
 internal data class ChatTimeline(
@@ -131,4 +135,5 @@ internal sealed interface LiveEvent {
         val mentions: Set<String>,
     ) : LiveEvent
     data class Viewed(val channelId: String) : LiveEvent
+    data class Ephemeral(val post: org.json.JSONObject) : LiveEvent
 }

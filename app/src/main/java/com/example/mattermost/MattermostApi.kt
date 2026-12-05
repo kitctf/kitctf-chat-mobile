@@ -98,6 +98,8 @@ internal class MattermostApi {
         .pingInterval(25, TimeUnit.SECONDS)
         .build()
     private val mediaHttp = http.newBuilder().readTimeout(45, TimeUnit.SECONDS).build()
+    // The server waits up to 30 seconds for a command's integration to answer.
+    private val commandHttp = http.newBuilder().readTimeout(40, TimeUnit.SECONDS).build()
     private val json = "application/json; charset=utf-8".toMediaType()
 
     fun connect(address: ServerAddress): Server {
@@ -375,6 +377,28 @@ internal class MattermostApi {
         return post(result, me.name, draft.files.mapNotNull { it.uploaded })
     }
 
+    /** Runs the slash command [command] in [target]; returns where the server wants the app to go, if anywhere. */
+    fun command(session: Session, target: ChatTarget, teamId: String, command: String): String? {
+        val payload = JSONObject()
+            .put("channel_id", target.channel.id)
+            .put("team_id", teamId)
+            .put("root_id", target.root?.id.orEmpty())
+            .put("parent_id", target.root?.id.orEmpty())
+            .put("command", command)
+        val result = JSONObject(request(session, "/commands/execute", payload.toString().toRequestBody(json), commandHttp))
+        return result.optString("goto_location").takeIf { it.isNotBlank() }
+    }
+
+    /** A post that only this user sees, sent over the websocket. */
+    fun ephemeralPost(session: Session, row: JSONObject): Post {
+        val userId = row.optString("user_id")
+        val author = if (row.optString("type") == "system_ephemeral" || userId.isBlank()) null
+        else runCatching { users(session, setOf(userId))[userId]?.name }.getOrNull()
+        return post(row, author ?: "System", emptyList()).copy(system = false, ephemeral = true)
+    }
+
+    fun person(session: Session, id: String): Person = person(JSONObject(request(session, "/users/${Uri.encode(id)}")))
+
     fun edit(session: Session, post: Post, message: String): Post {
         val body = JSONObject().put("message", message).toString().toRequestBody(json)
         val response = request(session.server.address, "/posts/${Uri.encode(post.id)}/patch",
@@ -458,6 +482,9 @@ internal class MattermostApi {
                         "post_edited" -> trySend(LiveEvent.Changed(channel, false, reconcile = true))
                         "post_deleted" -> trySend(LiveEvent.Changed(channel, true, reconcile = true))
                         "reaction_added", "reaction_removed" -> trySend(LiveEvent.Changed(channel, false))
+                        "ephemeral_message" -> data?.optString("post")
+                            ?.let { runCatching { JSONObject(it) }.getOrNull() }
+                            ?.let { trySend(LiveEvent.Ephemeral(it)) }
                         "channel_viewed" -> data?.optString("channel_id")?.takeIf { it.isNotBlank() }
                             ?.let { trySend(LiveEvent.Viewed(it)) }
                         "thread_updated", "thread_read_changed", "thread_follow_changed" -> {

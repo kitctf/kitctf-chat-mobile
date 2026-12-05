@@ -60,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
@@ -96,6 +97,13 @@ internal fun SignedInScreen(workspace: Screen.Channels, model: AppViewModel) {
         chat.notice?.let {
             Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
             chat.clearNotice()
+        }
+    }
+    val browser = LocalUriHandler.current
+    LaunchedEffect(chat.browse) {
+        chat.browse?.let {
+            runCatching { browser.openUri(it) }
+            chat.clearBrowse()
         }
     }
     val openLink = remember(chat) { chat::openLink }
@@ -135,7 +143,7 @@ private fun SignedInContent(
 @Composable
 private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
     val timeline = chat.timeline(target)
-    val posts = timeline.posts
+    val posts = chat.posts(target)
     val list = rememberLazyListState()
     val atLatest by remember(list) { derivedStateOf { list.firstVisibleItemIndex == 0 } }
     var lastSeenLatest by rememberSaveable(target.key) { mutableStateOf<String?>(null) }
@@ -183,7 +191,7 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
             chat.clearFocus(target, shownFocus)
         }
     }
-    val latestTime = posts.firstOrNull()?.created ?: timeline.root?.created ?: 0L
+    val latestTime = timeline.posts.firstOrNull()?.created ?: timeline.root?.created ?: 0L
     LaunchedEffect(resumed, atLatest, latestTime, timeline.loading, timeline.root?.following, chat.visiblyAdvanced,
         windowed) {
         if (resumed && atLatest && !windowed && !timeline.loading && timeline.error == null && latestTime != 0L) {
@@ -409,7 +417,11 @@ private fun MessageRow(
             }
             if (post.edited) Text("edited", style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            MessageReactions(post, chat) {
+            if (post.ephemeral) Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Only visible to you", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = { chat.dismiss(target, post) }) { Text("Dismiss") }
+            } else MessageReactions(post, chat) {
                 if (openThread != null) TextButton(onClick = openThread, contentPadding = PaddingValues(horizontal = 4.dp)) {
                     Text(when (post.replies) {
                         0 -> "Reply in thread"
@@ -524,6 +536,9 @@ private fun Composer(chat: ChatController, target: ChatTarget) {
                 }
             }
             draft.error?.let { ErrorMessage(it, Modifier.padding(bottom = 6.dp)) }
+            if (draft.unknownCommand) TextButton(onClick = { chat.send(target, asMessage = true) }) {
+                Text("Send as a message")
+            }
             draft.progress?.let {
                 Text(it, Modifier.padding(bottom = 4.dp), style = MaterialTheme.typography.labelMedium)
                 LinearProgressIndicator(Modifier.fillMaxWidth())
