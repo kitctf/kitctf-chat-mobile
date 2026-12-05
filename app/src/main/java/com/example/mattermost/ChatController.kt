@@ -13,6 +13,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -695,6 +697,39 @@ internal class ChatController(
                 recentEmoji = usage.asReversed().map { it.first }
             }
         }
+    }
+
+    private val avatarLoads = mutableMapOf<String, Deferred<Bitmap?>>()
+    private val missingAvatars = mutableSetOf<String>()
+
+    /**
+     * [userId]'s profile picture, or null if they have none, the app hasn't seen them yet, or it didn't load. Each
+     * picture loads once at a time, and one that failed isn't tried again until it changes.
+     */
+    suspend fun avatar(userId: String): Bitmap? {
+        val version = api.pictureVersion(userId)?.takeIf { it > 0 } ?: return null
+        val key = "avatar:$userId:$version"
+        images.get(key)?.let { return it }
+        if (key in missingAvatars) return null
+        val load = avatarLoads.getOrPut(key) {
+            scope.async {
+                io { decodeSmall(api.userImage(session, userId, version), 192) }
+                    .onSuccess { images.put(key, it) }
+                    .onFailure { missingAvatars += key }
+                    .getOrNull()
+                    .also { avatarLoads.remove(key) }
+            }
+        }
+        return load.await()
+    }
+
+    private fun decodeSmall(data: ByteArray, size: Int): Bitmap {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
+        var sample = 1
+        while (minOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= size) sample *= 2
+        return BitmapFactory.decodeByteArray(data, 0, data.size, BitmapFactory.Options().apply { inSampleSize = sample })
+            ?: throw java.io.IOException()
     }
 
     private suspend fun emojiBitmap(emoji: CustomEmoji): Bitmap? {

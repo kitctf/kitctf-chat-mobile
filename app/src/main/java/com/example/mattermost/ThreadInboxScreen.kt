@@ -81,7 +81,7 @@ private fun ThreadRow(channel: Channel, thread: FollowedThread, open: () -> Unit
     val preview = remember(root.message, emojis) { emojis.replaceCodes(plainText(root.message)) }
     ListItem(
         modifier = Modifier.clickable(onClick = open),
-        leadingContent = { Avatar(root.author, root.authorId, 40.dp) },
+        leadingContent = { Avatar(root.author, root.authorId, 40.dp, picture = !root.webhook) },
         overlineContent = { Text(channel.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         headlineContent = {
             Text(

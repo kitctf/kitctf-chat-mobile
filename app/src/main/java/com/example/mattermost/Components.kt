@@ -1,5 +1,16 @@
 package com.example.mattermost
 
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -68,9 +79,23 @@ internal fun BackButton(onClick: () -> Unit, tint: Color = Color.Unspecified) {
 private val lightAvatars = listOf(0xFFF4C7C3, 0xFFF9D9B4, 0xFFF3E5AB, 0xFFC8E6C9, 0xFFB2DFDB, 0xFFBBDEFB, 0xFFD1C4E9, 0xFFF8BBD0)
 private val darkAvatars = listOf(0xFF7A2E2A, 0xFF7A4E1E, 0xFF6B5A12, 0xFF2E5E33, 0xFF1F5C57, 0xFF23507A, 0xFF4B3B78, 0xFF7A2A4B)
 
-/** A person's picture: their initial on a colour that stays the same for them. */
+/** Loads a user's profile picture by id; null keeps their initial. */
+internal val LocalAvatars = staticCompositionLocalOf<suspend (String) -> Bitmap?> { { null } }
+
+/**
+ * A person's picture: their profile picture if they set one, otherwise their initial on a colour that stays the
+ * same for them. [key] is their user id; [picture] false always shows the initial.
+ */
 @Composable
-internal fun Avatar(name: String, key: String, size: Dp = 36.dp, modifier: Modifier = Modifier) {
+internal fun Avatar(name: String, key: String, size: Dp = 36.dp, modifier: Modifier = Modifier, picture: Boolean = true) {
+    val load = LocalAvatars.current
+    var image by remember(key, picture) { mutableStateOf<Bitmap?>(null) }
+    if (picture) LaunchedEffect(key, load) { image = load(key) }
+    val loaded = image
+    if (loaded != null) {
+        Image(loaded.asImageBitmap(), null, modifier.size(size).clip(CircleShape), contentScale = ContentScale.Crop)
+        return
+    }
     val dark = isSystemInDarkTheme()
     val tones = if (dark) darkAvatars else lightAvatars
     val color = Color(tones[Math.floorMod(key.hashCode(), tones.size)])

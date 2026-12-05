@@ -144,9 +144,11 @@ internal fun SignedInScreen(workspace: Screen.Channels, model: AppViewModel) {
         }
     }
     val openLink = remember(chat) { chat::openLink }
+    val avatars = remember(chat) { chat::avatar }
     CompositionLocalProvider(
         LocalLinkHandler provides openLink,
         LocalEmojis provides chat.emojis,
+        LocalAvatars provides avatars,
         LocalUsername provides chat.username,
     ) {
         SignedInContent(chat, workspace, model, stateHolder)
@@ -546,7 +548,8 @@ private fun MessageRow(
         .messageLongPress(onLongPress)
         .padding(start = 16.dp, end = 16.dp, top = if (showAuthor) 10.dp else 2.dp, bottom = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (showAuthor) Avatar(post.author, post.authorId, 36.dp) else Spacer(Modifier.width(36.dp))
+        if (showAuthor) Avatar(post.author, post.authorId, 36.dp, picture = !post.webhook)
+        else Spacer(Modifier.width(36.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (showAuthor) Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

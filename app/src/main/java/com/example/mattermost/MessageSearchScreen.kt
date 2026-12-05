@@ -145,7 +145,7 @@ private fun SearchResultRow(
     Column {
         ListItem(
             modifier = Modifier.clickable(enabled = enabled, onClick = open),
-            leadingContent = { Avatar(post.author, post.authorId, 40.dp) },
+            leadingContent = { Avatar(post.author, post.authorId, 40.dp, picture = !post.webhook) },
             overlineContent = {
                 val place = if (post.rootId.isNotBlank()) "${result.channel.title} · reply in thread" else result.channel.title
                 Text(place, maxLines = 1, overflow = TextOverflow.Ellipsis)

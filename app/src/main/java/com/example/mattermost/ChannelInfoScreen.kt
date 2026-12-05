@@ -105,7 +105,7 @@ private fun PinnedRow(post: Post, open: () -> Unit) {
     val preview = remember(post.message, emojis) { emojis.replaceCodes(plainText(post.message)) }
     ListItem(
         modifier = Modifier.clickable(onClick = open),
-        leadingContent = { Avatar(post.author, post.authorId, 40.dp) },
+        leadingContent = { Avatar(post.author, post.authorId, 40.dp, picture = !post.webhook) },
         overlineContent = {
             Text(
                 post.author + " · " + DateUtils.formatDateTime(LocalContext.current, post.created,

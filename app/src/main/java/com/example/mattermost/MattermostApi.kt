@@ -2,6 +2,7 @@ package com.example.mattermost
 
 import android.content.ContentResolver
 import android.net.Uri
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
@@ -546,6 +547,24 @@ internal class MattermostApi {
         return emojis
     }
 
+    // When each user seen so far last changed their profile picture; 0 if they never set one.
+    private val pictures = ConcurrentHashMap<String, Long>()
+
+    /** When [userId] last changed their profile picture: 0 if they have none, null for a user not seen yet. */
+    fun pictureVersion(userId: String): Long? = pictures[userId]
+
+    fun userImage(session: Session, userId: String, version: Long): ByteArray {
+        val request = Request.Builder()
+            .url("${session.server.address.url}/api/v4/users/${Uri.encode(userId)}/image?_=$version")
+            .header("Authorization", "Bearer ${session.token}").build()
+        return mediaHttp.newCall(request).execute().use {
+            if (!it.isSuccessful) throw HttpError(it.code)
+            val body = it.body ?: throw IOException()
+            if (body.contentLength() > 2 * 1024 * 1024) throw FileTooLarge()
+            body.bytes()
+        }
+    }
+
     fun emojiImage(session: Session, emoji: CustomEmoji): ByteArray {
         val request = Request.Builder().url("${session.server.address.url}/api/v4/emoji/${Uri.encode(emoji.id)}/image")
             .header("Authorization", "Bearer ${session.token}").build()
@@ -673,6 +692,7 @@ internal class MattermostApi {
         }.associateBy { it.id }
 
     private fun person(row: JSONObject): Person {
+        pictures[row.getString("id")] = row.optLong("last_picture_update")
         val username = row.getString("username")
         val fullName = listOf(row.optString("first_name"), row.optString("last_name"))
             .filter { it.isNotBlank() }.joinToString(" ")
@@ -704,7 +724,8 @@ internal class MattermostApi {
 
     private fun post(row: JSONObject, author: String, files: List<FileInfo>): Post {
         val props = row.optJSONObject("props")
-        val override = props?.optString("override_username").orEmpty().takeIf { props?.optBoolean("from_webhook") == true }
+        val webhook = props?.optBoolean("from_webhook") == true
+        val override = props?.optString("override_username").orEmpty().takeIf { webhook }
         val cards = props?.optJSONArray("attachments")?.objects { card ->
             val fields = card.optJSONArray("fields")?.objects {
                 it.optString("title") to it.optString("value")
@@ -724,6 +745,7 @@ internal class MattermostApi {
             edited = row.optLong("edit_at") != 0L,
             system = type.startsWith("system_"),
             replies = row.optInt("reply_count"),
+            webhook = webhook,
             files = files,
             following = row.optBoolean("is_following"),
             reactions = reactions,

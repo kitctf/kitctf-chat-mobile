@@ -130,7 +130,7 @@ internal fun MessageActionSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Avatar(post.author, post.authorId, 36.dp)
+                Avatar(post.author, post.authorId, 36.dp, picture = !post.webhook)
                 Column(Modifier.weight(1f)) {
                     Text(post.author, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(date, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

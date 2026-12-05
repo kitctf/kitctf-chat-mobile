@@ -33,6 +33,8 @@ internal data class Post(
     // Shown only to this user and only until the app restarts, like a slash command's reply.
     val ephemeral: Boolean = false,
     val pinned: Boolean = false,
+    // Posted by an integration under a name of its choosing, so the author's picture doesn't belong to it.
+    val webhook: Boolean = false,
 )
 
 internal data class Reaction(val userId: String, val emoji: String)
