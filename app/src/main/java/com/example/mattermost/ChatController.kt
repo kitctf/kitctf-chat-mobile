@@ -448,6 +448,11 @@ internal class ChatController(
         return true
     }
 
+    /** Opens a link that Android handed to the app. */
+    fun openExternalLink(url: String) {
+        if (!openLink(url)) notice = "This link is for a different server."
+    }
+
     private suspend fun openPostLink(id: String) {
         io {
             val post = api.post(session, id)

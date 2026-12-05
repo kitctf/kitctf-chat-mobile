@@ -14,12 +14,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         model = ViewModelProvider(this)[AppViewModel::class.java]
-        if (savedInstanceState == null) model.receiveShare(intent)
+        if (savedInstanceState == null) model.receiveIntent(intent)
         setContent { MattermostApp(model) }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        model.receiveShare(intent)
+        model.receiveIntent(intent)
     }
 }

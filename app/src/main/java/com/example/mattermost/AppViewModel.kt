@@ -51,8 +51,9 @@ internal class AppViewModel(
     var screen: Screen by mutableStateOf(Screen.Progress("Opening Mattermost…"))
         private set
 
-    // A share that arrived before the user signed in.
+    // A share or link that arrived before the user signed in.
     private var pendingShare: IncomingShare? = null
+    private var pendingLink: String? = null
 
     init {
         viewModelScope.launch { io { Shares.sweep(application) } }
@@ -155,7 +156,14 @@ internal class AppViewModel(
         viewModelScope.launch { loadWorkspace(active, current = current, selected = team) }
     }
 
-    fun receiveShare(intent: Intent) {
+    fun receiveIntent(intent: Intent) {
+        if (intent.action != Intent.ACTION_VIEW) return receiveShare(intent)
+        val url = intent.dataString ?: return
+        val active = chat
+        if (active != null) active.openExternalLink(url) else pendingLink = url
+    }
+
+    private fun receiveShare(intent: Intent) {
         val context = getApplication<Application>()
         viewModelScope.launch {
             val share = io { Shares.read(context, intent) }.getOrNull() ?: return@launch
@@ -227,6 +235,8 @@ internal class AppViewModel(
                         }
                         pendingShare?.let(controller::startShare)
                         pendingShare = null
+                        pendingLink?.let(controller::openExternalLink)
+                        pendingLink = null
                     }
                 }
                 screen = workspace
@@ -270,6 +280,7 @@ internal class AppViewModel(
             io { api.logout(active) }
             io { Shares.sweep(getApplication(), all = true) }
             pendingShare = null
+            pendingLink = null
         }
         expiring = false
         screen = Screen.SignIn(active.server, if (expired) "Your session expired. Sign in again." else null)

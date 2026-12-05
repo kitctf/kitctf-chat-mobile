@@ -39,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,6 +49,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: ChatController?) {
     var menuOpen by remember { mutableStateOf(false) }
+    val context = LocalContext.current
     var teamOpen by remember { mutableStateOf(false) }
     val sections = listOf(
         "Channels" to state.channels.filterNot { it.isDirect },
@@ -100,6 +102,13 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                             menuOpen = false
                             chat.openChannelBrowse()
                         })
+                        if (chatLinksNeedApproval(context)) DropdownMenuItem(
+                            text = { Text("Open chat links in this app") },
+                            onClick = {
+                                menuOpen = false
+                                openLinkSettings(context)
+                            },
+                        )
                         DropdownMenuItem(text = { Text("Refresh") }, onClick = {
                             menuOpen = false
                             model.refresh()
