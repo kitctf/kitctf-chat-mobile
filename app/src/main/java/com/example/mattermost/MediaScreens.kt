@@ -1,5 +1,9 @@
 package com.example.mattermost
 
+import androidx.compose.animation.core.animate
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.IntSize
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.content.Context
@@ -368,6 +372,8 @@ internal fun MediaViewer(chat: ChatController, media: ChatMedia) {
     }
 }
 
+private const val DOUBLE_TAP_ZOOM = 2.5f
+
 @Composable
 private fun ZoomableImage(chat: ChatController, file: Viewable, onZoom: (Boolean) -> Unit) {
     var scale by remember(file.id) { mutableFloatStateOf(1f) }
@@ -377,7 +383,25 @@ private fun ZoomableImage(chat: ChatController, file: Viewable, onZoom: (Boolean
         translation = if (scale > 1f) translation + pan else Offset.Zero
         onZoom(scale > 1f)
     }
-    Box(Modifier.fillMaxSize().transformable(transform, canPan = { scale > 1f })) {
+    val scope = rememberCoroutineScope()
+    // A double tap zooms in on where it lands, keeping that spot under the finger, or back out.
+    val doubleTap = { at: Offset, size: IntSize ->
+        val fromScale = scale
+        val fromTranslation = translation
+        val toScale = if (scale > 1f) 1f else DOUBLE_TAP_ZOOM
+        val center = Offset(size.width / 2f, size.height / 2f)
+        val toTranslation = if (toScale > 1f) (at - center) * (1f - toScale) else Offset.Zero
+        onZoom(toScale > 1f)
+        scope.launch {
+            animate(0f, 1f) { progress, _ ->
+                scale = fromScale + (toScale - fromScale) * progress
+                translation = fromTranslation + (toTranslation - fromTranslation) * progress
+            }
+        }
+    }
+    Box(Modifier.fillMaxSize()
+        .pointerInput(file.id) { detectTapGestures(onDoubleTap = { doubleTap(it, size) }) }
+        .transformable(transform, canPan = { scale > 1f })) {
         MediaImage(
             chat, file, preview = false,
             modifier = Modifier.fillMaxSize().graphicsLayer {
