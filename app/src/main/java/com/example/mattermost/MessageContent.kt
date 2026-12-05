@@ -80,6 +80,7 @@ import org.commonmark.node.HardLineBreak
 import org.commonmark.node.Heading
 import org.commonmark.node.HtmlBlock
 import org.commonmark.node.HtmlInline
+import org.commonmark.node.Image
 import org.commonmark.node.IndentedCodeBlock
 import org.commonmark.node.Link
 import org.commonmark.node.Node
@@ -124,8 +125,8 @@ private fun Blocks(node: Node) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for (block in node.children()) {
             when (block) {
-                is Paragraph -> InlineText(block, MaterialTheme.typography.bodyLarge)
-                is Heading -> InlineText(block, MaterialTheme.typography.titleMedium)
+                is Paragraph -> ParagraphBlock(block)
+                is Heading -> InlineText(remember(block) { block.children().toList() }, MaterialTheme.typography.titleMedium)
                 is FencedCodeBlock -> CodeBlock(block.literal, block.info.orEmpty())
                 is IndentedCodeBlock -> CodeBlock(block.literal, "")
                 is ThematicBreak -> HorizontalDivider()
@@ -152,6 +153,50 @@ private fun Blocks(node: Node) {
             }
         }
     }
+}
+
+/**
+ * Shows a Markdown image as a picture, given its URL and alternative text. Without one, as where a message has no
+ * room for pictures, images show as their text.
+ */
+internal val LocalMessageImage = staticCompositionLocalOf<(@Composable (url: String, alt: String) -> Unit)?> { null }
+
+/** A paragraph's text, with its images as pictures between the lines of text around them. */
+@Composable
+private fun ParagraphBlock(paragraph: Paragraph) {
+    val showImage = LocalMessageImage.current
+    val parts = remember(paragraph, showImage != null) {
+        if (showImage == null) listOf(TextRun(paragraph.children().toList())) else imagesApart(paragraph)
+    }
+    for (part in parts) when (part) {
+        is Image -> showImage?.invoke(part.destination, plainText(part).ifBlank { "Image" })
+        is TextRun -> InlineText(part.nodes, MaterialTheme.typography.bodyLarge)
+    }
+}
+
+private class TextRun(val nodes: List<Node>)
+
+/** The paragraph's images, and runs of the text between them without the line breaks around them. */
+private fun imagesApart(paragraph: Paragraph): List<Any> {
+    val parts = mutableListOf<Any>()
+    var run = mutableListOf<Node>()
+    fun endRun() {
+        val blank = { node: Node -> node is SoftLineBreak || node is HardLineBreak || node is TextNode && node.literal.isBlank() }
+        val text = run.dropWhile(blank).dropLastWhile(blank).toMutableList()
+        // The spaces that went between the text and a picture.
+        (text.firstOrNull() as? TextNode)?.let { text[0] = TextNode(it.literal.trimStart()) }
+        (text.lastOrNull() as? TextNode)?.let { text[text.lastIndex] = TextNode(it.literal.trimEnd()) }
+        if (text.isNotEmpty()) parts += TextRun(text)
+        run = mutableListOf()
+    }
+    for (child in paragraph.children()) {
+        if (child is Image) {
+            endRun()
+            parts += child
+        } else run += child
+    }
+    endRun()
+    return parts
 }
 
 @Composable
@@ -192,19 +237,19 @@ private fun CodeBlock(code: String, language: String) {
 }
 
 @Composable
-private fun InlineText(node: Node, style: TextStyle) {
+private fun InlineText(nodes: List<Node>, style: TextStyle) {
     val color = MaterialTheme.colorScheme.primary
     val links = Links(LocalLinkHandler.current, LocalUriHandler.current)
     val emojis = LocalEmojis.current
     val username = LocalUsername.current
     val highlight = MaterialTheme.colorScheme.tertiaryContainer
     val codeBackground = MaterialTheme.colorScheme.inset
-    val (text, custom) = remember(node, color, links.inApp, links.browser, emojis.table, emojis.custom, username, highlight,
+    val (text, custom) = remember(nodes, color, links.inApp, links.browser, emojis.table, emojis.custom, username, highlight,
         codeBackground) {
         val custom = mutableSetOf<CustomEmoji>()
         val mentionStyle = Mentions(username.lowercase(), SpanStyle(color = color, fontWeight = FontWeight.SemiBold),
             SpanStyle(color = color, fontWeight = FontWeight.SemiBold, background = highlight))
-        buildAnnotatedString { Inline(color, codeBackground, links, emojis, custom, mentionStyle).append(this, node) } to custom
+        buildAnnotatedString { Inline(color, codeBackground, links, emojis, custom, mentionStyle).append(this, nodes) } to custom
     }
     val inline = remember(custom) {
         custom.associate { emoji ->
@@ -228,8 +273,8 @@ private class Inline(
     val custom: MutableSet<CustomEmoji>,
     val mentions: Mentions,
 ) {
-    fun append(builder: AnnotatedString.Builder, node: Node, scanUrls: Boolean = true) {
-        builder.appendInline(node, scanUrls)
+    fun append(builder: AnnotatedString.Builder, nodes: List<Node>) {
+        builder.appendInline(nodes.asSequence(), scanUrls = true)
     }
 
     private fun AnnotatedString.Builder.appendText(literal: String) {
@@ -252,8 +297,8 @@ private class Inline(
         append(literal.substring(last))
     }
 
-    private fun AnnotatedString.Builder.appendInline(node: Node, scanUrls: Boolean) {
-        for (child in node.children()) {
+    private fun AnnotatedString.Builder.appendInline(nodes: Sequence<Node>, scanUrls: Boolean) {
+        for (child in nodes) {
             when (child) {
                 is TextNode -> {
                     // The same characters as appendText adds: custom emojis keep their :name: as alternative text.
@@ -277,16 +322,16 @@ private class Inline(
                 is Code -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBackground)) {
                     append(child.literal)
                 }
-                is Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { appendInline(child, scanUrls) }
-                is StrongEmphasis -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { appendInline(child, scanUrls) }
+                is Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { appendInline(child.children(), scanUrls) }
+                is StrongEmphasis -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { appendInline(child.children(), scanUrls) }
                 is Link -> {
                     val start = length
-                    appendInline(child, scanUrls = false)
+                    appendInline(child.children(), scanUrls = false)
                     addWebLink(child.destination, start, length, color, links)
                 }
                 is SoftLineBreak, is HardLineBreak -> append('\n')
                 is HtmlInline -> append(child.literal)
-                else -> appendInline(child, scanUrls)
+                else -> appendInline(child.children(), scanUrls)
             }
         }
     }
@@ -301,7 +346,9 @@ private fun AnnotatedString.Builder.addWebLink(url: String, start: Int, end: Int
 }
 
 /** The text of a Markdown message on one line, without its markup, for previews like a channel header. */
-internal fun plainText(message: String): String {
+internal fun plainText(message: String): String = plainText(markdown.parse(message))
+
+private fun plainText(root: Node): String {
     val text = StringBuilder()
     fun walk(node: Node) {
         for (child in node.children()) when (child) {
@@ -320,7 +367,7 @@ internal fun plainText(message: String): String {
             else -> walk(child)
         }
     }
-    walk(markdown.parse(message))
+    walk(root)
     return text.toString().replace(Regex("\\s+"), " ").trim()
 }
 

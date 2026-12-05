@@ -622,7 +622,18 @@ private fun MessageRow(
                     )
                     BesideOrBelow(footer = { MessageFooter(post) }) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            if (post.message.isNotEmpty()) MarkdownMessage(post.message, selectable = false)
+                            if (post.message.isNotEmpty()) {
+                                val showImage = remember(post.images) {
+                                    @Composable { url: String, alt: String ->
+                                        val image = (post.images[url] ?: WebImage(url)).copy(name = alt)
+                                        WebImageTile(chat, image) { chat.openImage(image) }
+                                    }
+                                }
+                                CompositionLocalProvider(LocalMessageImage provides showImage) {
+                                    MarkdownMessage(post.message, selectable = false)
+                                }
+                            }
+                            post.preview?.let { LinkPreviewCard(chat, it, chat::openImage) }
                             post.cards.forEach { card ->
                                 WebhookCard(card, busy = chat.actionRunning == post.id) { action, option ->
                                     chat.runAction(post, action, option)

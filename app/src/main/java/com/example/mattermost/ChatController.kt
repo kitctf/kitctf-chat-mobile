@@ -755,6 +755,10 @@ internal class ChatController(
         if (index >= 0) media = ChatMedia(visual, index)
     }
 
+    fun openImage(image: WebImage) {
+        media = ChatMedia(listOf(image), 0)
+    }
+
     /** The other person in a direct message, or null for other channels. */
     fun peerId(channel: Channel): String? =
         if (channel.type == "D") channel.slug.split("__").firstOrNull { it != me.id } ?: me.id else null

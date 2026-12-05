@@ -3,6 +3,16 @@ package com.example.mattermost
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.content.Context
+import android.graphics.ImageDecoder
+import android.graphics.drawable.AnimatedImageDrawable
+import android.graphics.drawable.Animatable
+import android.graphics.drawable.Drawable
+import android.os.Build
+import android.widget.ImageView
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.platform.LocalUriHandler
+import java.nio.ByteBuffer
 import android.net.Uri
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
@@ -80,6 +90,72 @@ import kotlinx.coroutines.launch
 import okhttp3.Request
 import okio.Buffer
 
+/** A picture from the web in a message, cropped to the size of a chat photo. */
+@Composable
+internal fun WebImageTile(chat: ChatController, image: WebImage, onOpen: () -> Unit) {
+    // As wide as the message allows, in the picture's shape within limits; a box of a photo's height if unknown.
+    val ratio = if (image.width > 0 && image.height > 0) (image.width.toFloat() / image.height).coerceIn(.6f, 2.5f) else null
+    Box(
+        Modifier.heightIn(max = 280.dp).fillMaxWidth()
+            .then(if (ratio != null) Modifier.aspectRatio(ratio) else Modifier.height(200.dp))
+            .clip(MaterialTheme.shapes.medium)
+            .background(MaterialTheme.colorScheme.inset)
+            .clickable(onClickLabel = "View image", onClick = onOpen),
+        contentAlignment = Alignment.Center,
+    ) {
+        MediaImage(chat, image, preview = true, modifier = Modifier.fillMaxSize())
+        if (image.animated) Text(
+            "GIF",
+            Modifier.align(Alignment.BottomStart).padding(8.dp)
+                .background(Color.Black.copy(alpha = .55f), MaterialTheme.shapes.extraSmall)
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+            color = Color.White,
+            style = MaterialTheme.typography.labelSmall,
+        )
+    }
+}
+
+/** The server's preview of a link: the page's site, title, description and picture, or only a picture. */
+@Composable
+internal fun LinkPreviewCard(chat: ChatController, preview: LinkPreview, onOpenImage: (WebImage) -> Unit) {
+    val image = preview.image
+    if (preview.title.isBlank() && preview.description.isBlank()) {
+        if (image != null) WebImageTile(chat, image) { onOpenImage(image) }
+        return
+    }
+    val uriHandler = LocalUriHandler.current
+    val inApp = LocalLinkHandler.current
+    Surface(
+        modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable(onClickLabel = "Open link") {
+            if (!inApp(preview.url)) runCatching { uriHandler.openUri(preview.url) }
+        },
+        color = MaterialTheme.colorScheme.inset,
+        shape = MaterialTheme.shapes.medium,
+    ) {
+        Column {
+            // Wide pictures lead the card like a page's banner; small ones would only be blurry there.
+            val wide = image != null && (image.width == 0 || image.width >= 400)
+            if (wide) WebImageTile(chat, image) { onOpenImage(image) }
+            Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    val site = preview.site.ifBlank { Uri.parse(preview.url).host.orEmpty().removePrefix("www.") }
+                    if (site.isNotBlank()) Text(site, style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (preview.title.isNotBlank()) Text(preview.title, style = MaterialTheme.typography.titleSmall,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (preview.description.isNotBlank()) Text(preview.description,
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 3, overflow = TextOverflow.Ellipsis)
+                }
+                if (image != null && !wide) Box(
+                    Modifier.size(64.dp).clip(MaterialTheme.shapes.small)
+                        .clickable(onClickLabel = "View image") { onOpenImage(image) },
+                ) { MediaImage(chat, image, preview = true, modifier = Modifier.fillMaxSize()) }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun AttachmentTile(chat: ChatController, file: FileInfo, onOpen: () -> Unit) {
     if (file.isImage || file.isVideo && file.hasPreview) {
@@ -90,7 +166,7 @@ internal fun AttachmentTile(chat: ChatController, file: FileInfo, onOpen: () -> 
                 .clickable(onClickLabel = if (file.isVideo) "Play video" else "View image", onClick = onOpen),
             contentAlignment = Alignment.Center,
         ) {
-            AttachmentImage(chat, file, preview = true, modifier = Modifier.fillMaxSize())
+            MediaImage(chat, file, preview = true, modifier = Modifier.fillMaxSize())
             if (file.isVideo) Box(
                 Modifier.size(52.dp).background(Color.Black.copy(alpha = .55f), CircleShape),
                 contentAlignment = Alignment.Center,
@@ -201,8 +277,8 @@ internal fun MediaViewer(chat: ChatController, media: ChatMedia) {
             if (lightStatus != null) bars.isAppearanceLightStatusBars = lightStatus
         }
     }
-    val pager = rememberPagerState(initialPage = media.index) { media.files.size }
-    val file = media.files[pager.currentPage]
+    val pager = rememberPagerState(initialPage = media.index) { media.items.size }
+    val file = media.items[pager.currentPage]
     var zoomed by remember(pager.currentPage) { mutableStateOf(false) }
     Scaffold(
         containerColor = Color.Black,
@@ -212,8 +288,8 @@ internal fun MediaViewer(chat: ChatController, media: ChatMedia) {
                 title = {
                     Column {
                         Text(file.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (media.files.size > 1) Text(
-                            "${pager.currentPage + 1} of ${media.files.size}",
+                        if (media.items.size > 1) Text(
+                            "${pager.currentPage + 1} of ${media.items.size}",
                             style = MaterialTheme.typography.labelMedium,
                         )
                     }
@@ -226,11 +302,11 @@ internal fun MediaViewer(chat: ChatController, media: ChatMedia) {
             state = pager,
             userScrollEnabled = !zoomed,
             modifier = Modifier.fillMaxSize().padding(padding),
-            key = { media.files[it].id },
+            key = { media.items[it].id },
         ) { index ->
-            val item = media.files[index]
+            val item = media.items[index]
             Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-                if (item.isVideo) {
+                if (item is FileInfo && item.isVideo) {
                     if (pager.settledPage == index) VideoPlayer(chat, item)
                 } else {
                     ZoomableImage(chat, item) { if (index == pager.currentPage) zoomed = it }
@@ -241,7 +317,7 @@ internal fun MediaViewer(chat: ChatController, media: ChatMedia) {
 }
 
 @Composable
-private fun ZoomableImage(chat: ChatController, file: FileInfo, onZoom: (Boolean) -> Unit) {
+private fun ZoomableImage(chat: ChatController, file: Viewable, onZoom: (Boolean) -> Unit) {
     var scale by remember(file.id) { mutableFloatStateOf(1f) }
     var translation by remember(file.id) { mutableStateOf(Offset.Zero) }
     val transform = rememberTransformableState { zoom, pan, _ ->
@@ -250,7 +326,7 @@ private fun ZoomableImage(chat: ChatController, file: FileInfo, onZoom: (Boolean
         onZoom(scale > 1f)
     }
     Box(Modifier.fillMaxSize().transformable(transform, canPan = { scale > 1f })) {
-        AttachmentImage(
+        MediaImage(
             chat, file, preview = false,
             modifier = Modifier.fillMaxSize().graphicsLayer {
                 scaleX = scale
@@ -264,44 +340,71 @@ private fun ZoomableImage(chat: ChatController, file: FileInfo, onZoom: (Boolean
     }
 }
 
+/** A picture cropped to fill the [modifier]'s box as a [preview], or all of it, animated if it is a GIF. */
 @Composable
-private fun AttachmentImage(chat: ChatController, file: FileInfo, preview: Boolean, modifier: Modifier) {
-    val key = "${file.id}:$preview"
+private fun MediaImage(chat: ChatController, item: Viewable, preview: Boolean, modifier: Modifier) {
+    val key = "${item.id}:$preview"
     var attempt by remember(key) { mutableIntStateOf(0) }
     var bitmap by remember(key) { mutableStateOf(chat.images.get(key)?.let { Result.success(it) }) }
+    // Only the viewer animates: moving pictures all over the conversation would be busy, and costly.
+    var animation by remember(key) { mutableStateOf<Drawable?>(null) }
     LaunchedEffect(key, attempt) {
-        chat.images.get(key)?.let {
+        chat.images.get(key)?.takeIf { preview || !item.mayAnimate }?.let {
             bitmap = Result.success(it)
             return@LaunchedEffect
         }
         bitmap = null
-        bitmap = io {
-            val suffix = if (preview && file.hasPreview) "/preview" else ""
-            val loaded = try {
-                fetchImage(chat, file, suffix, preview)
+        val loaded = io {
+            val data = try {
+                fetchBytes(chat, item, preview)
             } catch (e: HttpError) {
-                if (e.status != 404 || suffix.isEmpty()) throw e
-                fetchImage(chat, file, "", preview)
+                if (e.status != 404 || !(preview && item is FileInfo && item.hasPreview)) throw e
+                fetchBytes(chat, item, preview = false) // the server has no preview of it (yet)
             }
-            chat.images.put(key, loaded)
-            loaded
-        }.onFailure { chat.reportMediaError(it) }
+            val moving = if (!preview && item.mayAnimate) decodeAnimation(data) else null
+            moving to decodeBitmap(data, if (preview) 640 else 2_560).also { chat.images.put(key, it) }
+        }
+        animation = loaded.getOrNull()?.first
+        bitmap = loaded.map { it.second }.onFailure { chat.reportMediaError(it) }
     }
     Box(modifier, contentAlignment = Alignment.Center) {
         val image = bitmap?.getOrNull()
+        val moving = animation
         when {
-            image != null -> Image(image.asImageBitmap(), file.name, Modifier.fillMaxSize(),
+            moving != null -> AndroidView(
+                factory = { ImageView(it).apply { scaleType = ImageView.ScaleType.FIT_CENTER } },
+                modifier = Modifier.fillMaxSize(),
+                update = { it.setImageDrawable(moving) },
+                onRelease = { it.setImageDrawable(null) },
+            )
+            image != null -> Image(image.asImageBitmap(), item.name, Modifier.fillMaxSize(),
                 contentScale = if (preview) ContentScale.Crop else ContentScale.Fit)
             bitmap == null -> CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp)
             preview -> Text("Preview unavailable", style = MaterialTheme.typography.bodySmall)
             else -> TextButton(onClick = { attempt++ }) { Text("Couldn’t load image. Retry", color = Color.White) }
         }
     }
+    DisposableEffect(animation) {
+        val running = animation as? Animatable
+        running?.start()
+        onDispose { running?.stop() }
+    }
 }
 
-private fun fetchImage(chat: ChatController, file: FileInfo, suffix: String, preview: Boolean): Bitmap {
-    val request = Request.Builder().url(chat.api.fileUrl(chat.session, file, suffix)).build()
-    val data = chat.api.mediaCalls(chat.session).newCall(request).execute().use { response ->
+private val Viewable.mayAnimate: Boolean
+    get() = when (this) {
+        is FileInfo -> mime == "image/gif" || mime == "image/webp"
+        is WebImage -> animated
+    }
+
+private fun fetchBytes(chat: ChatController, item: Viewable, preview: Boolean): ByteArray {
+    val (url, calls) = when (item) {
+        is FileInfo -> chat.api.fileUrl(chat.session, item, if (preview && item.hasPreview) "/preview" else "") to
+            chat.api.mediaCalls(chat.session)
+        is WebImage -> item.url to chat.api.imageCalls(chat.session)
+    }
+    val request = Request.Builder().url(url).build()
+    return calls.newCall(request).execute().use { response ->
         if (!response.isSuccessful) throw HttpError(response.code)
         val source = response.body?.source() ?: throw IOException()
         val limit = 32L * 1024 * 1024
@@ -312,13 +415,28 @@ private fun fetchImage(chat: ChatController, file: FileInfo, suffix: String, pre
         if (buffer.size > limit) throw FileTooLarge()
         buffer.readByteArray()
     }
+}
+
+/** The picture in [data], scaled down by powers of two until it is at most [max] pixels on its longer side. */
+private fun decodeBitmap(data: ByteArray, max: Int): Bitmap {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
-    val max = if (preview) 640 else 2_560
     var sample = 1
     while (maxOf(bounds.outWidth, bounds.outHeight) / sample > max) sample *= 2
     val options = BitmapFactory.Options().apply { inSampleSize = sample }
     return BitmapFactory.decodeByteArray(data, 0, data.size, options) ?: throw IOException()
+}
+
+/** An animation of the GIF or WebP in [data], or null if it is a still picture or the system can't animate it. */
+private fun decodeAnimation(data: ByteArray): Drawable? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
+    return runCatching {
+        ImageDecoder.decodeDrawable(ImageDecoder.createSource(ByteBuffer.wrap(data))) { decoder, info, _ ->
+            var sample = 1
+            while (maxOf(info.size.width, info.size.height) / sample > 1_280) sample *= 2
+            decoder.setTargetSampleSize(sample)
+        }
+    }.getOrNull()?.takeIf { it is AnimatedImageDrawable }
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)

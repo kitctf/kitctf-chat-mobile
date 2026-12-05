@@ -7,6 +7,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
 import okhttp3.Call
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
@@ -101,6 +102,11 @@ internal class MattermostApi {
         .pingInterval(25, TimeUnit.SECONDS)
         .build()
     private val mediaHttp = http.newBuilder().readTimeout(45, TimeUnit.SECONDS).build()
+    // Other sites: no cookies or credentials, which OkHttp only sends when asked to.
+    private val webHttp = OkHttpClient.Builder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build()
     // The server waits up to 30 seconds for a command's integration to answer.
     private val commandHttp = http.newBuilder().readTimeout(40, TimeUnit.SECONDS).build()
     private val json = "application/json; charset=utf-8".toMediaType()
@@ -623,14 +629,34 @@ internal class MattermostApi {
             JSONArray(listOf(preference)).toString().toRequestBody(json), method = "PUT")
     }
 
+    /** Calls for the server's files and its image proxy, signed in. */
     fun mediaCalls(session: Session): Call.Factory = object : Call.Factory {
-        private val server = session.server.address.url.toHttpUrl()
         override fun newCall(request: Request): Call {
-            val url = request.url
-            check(url.scheme == server.scheme && url.host == server.host && url.port == server.port &&
-                url.encodedPath.startsWith(server.encodedPath.trimEnd('/') + "/api/v4/files/"))
+            check(serverMedia(session, request.url))
             return mediaHttp.newCall(request.newBuilder().header("Authorization", "Bearer ${session.token}").build())
         }
+    }
+
+    /**
+     * Calls for the pictures messages show: through the server if it proxies them, otherwise straight to the site
+     * they are on, without anything that identifies the user to it.
+     */
+    fun imageCalls(session: Session): Call.Factory {
+        val signedIn = mediaCalls(session)
+        return Call.Factory { request ->
+            if (serverMedia(session, request.url)) signedIn.newCall(request) else webHttp.newCall(request)
+        }
+    }
+
+    private fun HttpUrl.isOnServer(session: Session): Boolean {
+        val server = session.server.address.url.toHttpUrl()
+        return scheme == server.scheme && host == server.host && port == server.port
+    }
+
+    private fun serverMedia(session: Session, url: HttpUrl): Boolean {
+        val api = session.server.address.url.toHttpUrl().encodedPath.trimEnd('/') + "/api/v4/"
+        return url.isOnServer(session) &&
+            (url.encodedPath.startsWith(api + "files/") || url.encodedPath == api + "image")
     }
 
     fun live(session: Session) = callbackFlow {
@@ -779,6 +805,19 @@ internal class MattermostApi {
         val reactions = row.optJSONObject("metadata")?.optJSONArray("reactions")?.objects {
             Reaction(it.getString("user_id"), it.getString("emoji_name"))
         }.orEmpty()
+        val metadata = row.optJSONObject("metadata")
+        val images = metadata?.optJSONObject("images")?.let { all ->
+            all.keys().asSequence().associateWith { url ->
+                val image = all.optJSONObject(url)
+                WebImage(
+                    url,
+                    width = image?.optInt("width") ?: 0,
+                    height = image?.optInt("height") ?: 0,
+                    animated = (image?.optInt("frame_count") ?: 0) > 1,
+                )
+            }
+        }.orEmpty()
+        val preview = metadata?.optJSONArray("embeds")?.objects { linkPreview(it, images) }?.firstNotNullOfOrNull { it }
         val type = row.optString("type")
         return Post(
             id = row.getString("id"),
@@ -797,7 +836,32 @@ internal class MattermostApi {
             channelId = row.optString("channel_id"),
             rootId = row.optString("root_id"),
             pinned = row.optBoolean("is_pinned"),
+            images = images,
+            preview = preview,
         )
+    }
+
+    /** A link preview from one of the server's embeds, or null for embeds that aren't one. */
+    private fun linkPreview(embed: JSONObject, images: Map<String, WebImage>): LinkPreview? {
+        val url = embed.optString("url").takeIf { it.isNotBlank() } ?: return null
+        fun image(url: String) = images[url] ?: WebImage(url)
+        return when (embed.optString("type")) {
+            "image" -> LinkPreview(url, image = image(url))
+            "opengraph" -> {
+                val data = embed.optJSONObject("data") ?: return null
+                val picture = data.optJSONArray("images")?.objects {
+                    it.optString("secure_url").ifBlank { it.optString("url") }
+                }?.firstOrNull { it.isNotBlank() }
+                LinkPreview(
+                    url,
+                    site = data.optString("site_name"),
+                    title = data.optString("title"),
+                    description = data.optString("description"),
+                    image = picture?.let(::image),
+                ).takeIf { it.title.isNotBlank() || it.description.isNotBlank() || it.image != null }
+            }
+            else -> null
+        }
     }
 
     private fun files(row: JSONObject): List<FileInfo> =

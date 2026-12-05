@@ -4,13 +4,19 @@ import android.net.Uri
 import java.util.UUID
 
 internal data class Person(val id: String, val username: String, val name: String)
+/** Something the media viewer shows: an attachment or a picture from the web. */
+internal sealed interface Viewable {
+    val id: String
+    val name: String
+}
+
 internal data class FileInfo(
-    val id: String,
-    val name: String,
+    override val id: String,
+    override val name: String,
     val mime: String,
     val size: Long,
     val hasPreview: Boolean,
-) {
+) : Viewable {
     val isImage: Boolean get() = mime.startsWith("image/") && mime != "image/svg+xml"
     val isVideo: Boolean get() = mime.startsWith("video/")
 }
@@ -35,6 +41,32 @@ internal data class Post(
     val pinned: Boolean = false,
     // Posted by an integration under a name of its choosing, so the author's picture doesn't belong to it.
     val webhook: Boolean = false,
+    // The pictures the message links to or shows, by URL.
+    val images: Map<String, WebImage> = emptyMap(),
+    val preview: LinkPreview? = null,
+)
+
+/**
+ * A picture from the web that a message shows, with the size the server measured, or 0 if it didn't. The URL can
+ * be the server's image proxy.
+ */
+internal data class WebImage(
+    val url: String,
+    override val name: String = "Image",
+    val width: Int = 0,
+    val height: Int = 0,
+    val animated: Boolean = false,
+) : Viewable {
+    override val id: String get() = url
+}
+
+/** The server's preview of the first link in a message: the page's [title] and so on, or just an [image]. */
+internal data class LinkPreview(
+    val url: String,
+    val site: String = "",
+    val title: String = "",
+    val description: String = "",
+    val image: WebImage? = null,
 )
 
 internal data class Reaction(val userId: String, val emoji: String)
@@ -138,7 +170,7 @@ internal data class MentionSuggestions(val key: String, val query: MentionQuery,
 internal data class CommandOption(val complete: String, val label: String, val hint: String, val description: String)
 internal data class CommandSuggestions(val key: String, val input: String, val options: List<CommandOption>)
 
-internal data class ChatMedia(val files: List<FileInfo>, val index: Int)
+internal data class ChatMedia(val items: List<Viewable>, val index: Int)
 internal data class FollowedThread(
     val channelId: String,
     val root: Post,
