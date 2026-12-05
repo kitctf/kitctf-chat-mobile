@@ -1,5 +1,7 @@
 package com.example.mattermost
 
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.requiredSize
@@ -38,6 +40,11 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun MattermostApp(model: AppViewModel) {
+    // Compose listens for the system bars only while something reads them, and stops when nothing does. Leaving
+    // the media viewer, which hides the bars, removes its readers just as the bars come back; the listener missed
+    // the end of that animation and from then on ignored the bars, laying every screen out under them. Reading
+    // them here keeps it listening for as long as the app runs.
+    WindowInsets.systemBars
     KitctfTheme {
         when (val screen = model.screen) {
             is Screen.Connecting -> ConnectScreen(screen, model::editAddress, model::connect)
