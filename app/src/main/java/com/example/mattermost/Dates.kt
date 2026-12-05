@@ -42,3 +42,22 @@ internal fun dayLabel(
         else -> format("MMMM d, yyyy")
     }
 }
+
+/** When a conversation was last active, for the channel list: "16:39" today, then "Yesterday", "Mon", "Dec 5". */
+internal fun activityLabel(
+    time: Long,
+    now: Long = System.currentTimeMillis(),
+    is24Hour: Boolean = true,
+    zone: TimeZone = TimeZone.getDefault(),
+    locale: Locale = Locale.getDefault(),
+): String {
+    val days = daysBetween(time, now, zone)
+    fun format(pattern: String) = SimpleDateFormat(pattern, locale).apply { timeZone = zone }.format(Date(time))
+    return when {
+        days <= 0 -> format(if (is24Hour) "HH:mm" else "h:mm a")
+        days == 1 -> "Yesterday"
+        days in 2..6 -> format("EEE")
+        calendar(time, zone).get(Calendar.YEAR) == calendar(now, zone).get(Calendar.YEAR) -> format("MMM d")
+        else -> format("MMM d, yyyy")
+    }
+}

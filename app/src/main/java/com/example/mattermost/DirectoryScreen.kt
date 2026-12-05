@@ -1,5 +1,23 @@
 package com.example.mattermost
 
+import android.text.format.DateFormat
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -55,92 +73,101 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
         "Channels" to state.channels.filterNot { it.isDirect },
         "Direct messages" to state.channels.filter { it.isDirect },
     )
-    Scaffold(topBar = {
-        TopAppBar(
-            title = {
-                Box {
-                    Column(modifier = Modifier.then(
-                        if (state.teams.size > 1 && !state.busy) Modifier.clickable { teamOpen = true } else Modifier,
-                    )) {
-                        val teamLabel = state.team?.name ?: "Mattermost"
-                        Text(
-                            if (state.teams.size > 1) "$teamLabel ▾" else teamLabel,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (state.username.isNotBlank()) Text(
-                            "@${state.username}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    DropdownMenu(expanded = teamOpen, onDismissRequest = { teamOpen = false }) {
-                        state.teams.forEach { team ->
-                            DropdownMenuItem(text = { Text(team.name) }, onClick = {
-                                teamOpen = false
-                                model.selectTeam(team)
-                            })
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Box {
+                        Column(Modifier.clip(MaterialTheme.shapes.small).then(
+                            if (state.teams.size > 1 && !state.busy) Modifier.clickable(onClickLabel = "Switch team") {
+                                teamOpen = true
+                            } else Modifier,
+                        )) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(state.team?.name ?: "Mattermost", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false))
+                                if (state.teams.size > 1) Icon(Icons.Filled.ArrowDropDown, null)
+                            }
+                            if (state.username.isNotBlank()) Text(
+                                "@${state.username}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        DropdownMenu(expanded = teamOpen, onDismissRequest = { teamOpen = false }) {
+                            state.teams.forEach { team ->
+                                DropdownMenuItem(text = { Text(team.name) }, onClick = {
+                                    teamOpen = false
+                                    model.selectTeam(team)
+                                })
+                            }
                         }
                     }
-                }
-            },
-            actions = {
-                if (chat != null && state.team != null) {
-                    TextButton(onClick = chat::openInbox) {
-                        Text(if (chat.inbox.unread > 0) "Threads (${chat.inbox.unread})" else "Threads")
+                },
+                actions = {
+                    if (chat != null && state.team != null) IconButton(onClick = chat::openInbox) {
+                        val unread = chat.inbox.unread
+                        BadgedBox(badge = {
+                            if (unread > 0) Badge(containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary) { Text(unread.toString()) }
+                        }) {
+                            Icon(AppIcons.Thread, if (unread > 0) "Threads, $unread unread" else "Threads")
+                        }
                     }
-                }
-                if (chat != null) TextButton(onClick = chat::startSearch) { Text("New DM") }
-                Box {
-                    TextButton(onClick = { menuOpen = true }, enabled = !state.busy) { Text("Options") }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        if (chat != null && state.team != null) DropdownMenuItem(text = { Text("Recent mentions") }, onClick = {
-                            menuOpen = false
-                            chat.openRecentMentions()
-                        })
-                        if (chat != null && state.team != null) DropdownMenuItem(text = { Text("Browse channels") }, onClick = {
-                            menuOpen = false
-                            chat.openChannelBrowse()
-                        })
-                        if (chatLinksNeedApproval(context)) DropdownMenuItem(
-                            text = { Text("Open chat links in this app") },
-                            onClick = {
+                    Box {
+                        IconButton(onClick = { menuOpen = true }, enabled = !state.busy) {
+                            Icon(Icons.Filled.MoreVert, "More options")
+                        }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            val pick = { action: () -> Unit ->
                                 menuOpen = false
-                                openLinkSettings(context)
-                            },
-                        )
-                        DropdownMenuItem(text = { Text("Refresh") }, onClick = {
-                            menuOpen = false
-                            model.refresh()
-                        })
-                        DropdownMenuItem(text = { Text("Sign out") }, onClick = {
-                            menuOpen = false
-                            model.signOut()
-                        })
+                                action()
+                            }
+                            if (chat != null && state.team != null) {
+                                MenuItem("Recent mentions", AppIcons.Mention) { pick(chat::openRecentMentions) }
+                                MenuItem("Browse channels", AppIcons.Channel) { pick(chat::openChannelBrowse) }
+                            }
+                            if (chatLinksNeedApproval(context)) {
+                                MenuItem("Open chat links in this app", AppIcons.Link) { pick { openLinkSettings(context) } }
+                            }
+                            MenuItem("Refresh", rememberVectorPainter(Icons.Filled.Refresh)) { pick(model::refresh) }
+                            HorizontalDivider()
+                            MenuItem("Sign out", AppIcons.Logout) { pick(model::signOut) }
+                        }
                     }
-                }
-            },
-        )
-    }) { padding ->
+                },
+            )
+        },
+        floatingActionButton = {
+            if (chat != null && chat.share == null) FloatingActionButton(
+                onClick = chat::startSearch,
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            ) { Icon(AppIcons.NewMessage, "New direct message") }
+        },
+    ) { padding ->
         PullToRefreshBox(
             isRefreshing = state.busy,
             onRefresh = model::refresh,
             modifier = Modifier.fillMaxSize().padding(padding),
         ) {
-            LazyColumn(Modifier.fillMaxSize()) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 88.dp)) {
                 chat?.share?.let { share -> item(key = "share") { ShareBanner(share, chat) } }
                 if (chat != null && state.team != null && chat.share == null) item(key = "search") {
                     Surface(
                         onClick = chat::openMessageSearch,
-                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
-                        shape = RoundedCornerShape(24.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     ) {
-                        Text(
-                            "Search messages",
-                            Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Row(
+                            Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Search messages", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
                 state.error?.let {
@@ -148,24 +175,19 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                 }
                 if (!state.busy && state.error == null && state.channels.isEmpty()) {
                     item {
-                        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            val title = if (state.team == null) "No teams yet" else "No joined channels"
-                            Text(title, style = MaterialTheme.typography.titleMedium)
-                            Text("Channel access comes from your KITCTF groups.")
-                        }
+                        EmptyState(
+                            AppIcons.Channel,
+                            if (state.team == null) "No teams yet" else "No joined channels",
+                            "Channel access comes from your KITCTF groups.",
+                            action = if (chat != null && state.team != null) "Browse channels" to chat::openChannelBrowse else null,
+                        )
                     }
                 }
                 sections.forEach { (label, channels) ->
-                    if (channels.isNotEmpty()) item {
-                        Text(
-                            label,
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 6.dp),
-                            color = MaterialTheme.colorScheme.primary,
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
+                    if (channels.isNotEmpty()) item { SectionHeader(label) }
                     items(channels, key = { it.id }) { channel ->
-                        DirectoryRow(channel, leave = chat?.takeIf { it.share == null }?.let { { it.leave(channel) } }) {
+                        DirectoryRow(channel, chat?.peerId(channel),
+                            leave = chat?.takeIf { it.share == null }?.let { { it.leave(channel) } }) {
                             if (chat?.share != null) chat.shareTo(channel, state.team?.id)
                             else chat?.openChannel(channel, state.team?.id)
                         }
@@ -179,15 +201,20 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
     chat?.channelBrowse?.let { ChannelBrowseDialog(it, chat) }
 }
 
+@Composable
+private fun MenuItem(label: String, icon: Painter, onClick: () -> Unit) {
+    DropdownMenuItem(text = { Text(label) }, leadingIcon = { Icon(icon, null) }, onClick = onClick)
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun DirectoryRow(channel: Channel, leave: (() -> Unit)?, open: () -> Unit) {
+private fun DirectoryRow(channel: Channel, peerId: String?, leave: (() -> Unit)?, open: () -> Unit) {
     val strong = channel.unread || channel.mentions > 0
     var menu by remember { mutableStateOf(false) }
     // Town Square can't be left.
     val canLeave = leave != null && (channel.isDirect || channel.slug != "town-square")
     Box {
-        DirectoryItem(channel, strong, Modifier.combinedClickable(
+        DirectoryItem(channel, peerId, strong, Modifier.combinedClickable(
             onClick = open,
             onLongClick = if (canLeave) ({ menu = true }) else null,
         ))
@@ -204,34 +231,29 @@ private fun DirectoryRow(channel: Channel, leave: (() -> Unit)?, open: () -> Uni
 }
 
 @Composable
-private fun DirectoryItem(channel: Channel, strong: Boolean, modifier: Modifier) {
+private fun DirectoryItem(channel: Channel, peerId: String?, strong: Boolean, modifier: Modifier) {
+    val context = LocalContext.current
     ListItem(
         modifier = modifier,
         headlineContent = {
             Text(
                 channel.name,
-                fontWeight = if (strong) FontWeight.Bold else FontWeight.Normal,
+                fontWeight = if (strong) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         },
-        supportingContent = if (channel.isPrivate) ({ Text("Private channel") }) else null,
-        trailingContent = if (channel.mentions > 0 || channel.unread) ({
-            UnreadBadge(channel.mentions, channel.unread, channel.muted)
-        }) else null,
-        leadingContent = {
-            val marker = when {
-                channel.isPrivate -> "◆"
-                channel.isDirect -> channel.name.take(1).uppercase()
-                else -> "#"
-            }
-            Box(
-                modifier = Modifier.size(36.dp).background(
-                    MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(10.dp),
-                ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(marker, color = MaterialTheme.colorScheme.onPrimaryContainer)
+        leadingContent = { ConversationIcon(channel, peerId, 40.dp) },
+        trailingContent = {
+            // Side by side, so that unread rows are as tall as the others.
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (channel.lastPost > 0) Text(
+                    activityLabel(channel.lastPost, is24Hour = DateFormat.is24HourFormat(context)),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (strong && !channel.muted) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                UnreadBadge(channel.mentions, channel.unread, channel.muted)
             }
         },
     )
@@ -244,15 +266,17 @@ private fun ShareBanner(share: IncomingShare, chat: ChatController) {
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.secondaryContainer,
     ) {
-        Column(Modifier.padding(start = 16.dp, top = 12.dp, end = 8.dp, bottom = 4.dp)) {
-            Text("Choose a conversation to share to", style = MaterialTheme.typography.titleSmall)
+        Column(Modifier.padding(start = 16.dp, top = 4.dp, end = 4.dp, bottom = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Choose a conversation to share to", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                IconButton(onClick = chat::cancelShare) { Icon(Icons.Filled.Close, "Cancel sharing") }
+            }
             val parts = listOfNotNull(
                 share.text.takeIf { it.isNotBlank() }?.let { "Text: ${it.lineSequence().first().take(80)}" },
                 share.files.size.takeIf { it > 0 }?.let { if (it == 1) "1 file" else "$it files" },
             )
-            Text(parts.joinToString(" · "), maxLines = 2, overflow = TextOverflow.Ellipsis,
+            Text(parts.joinToString(" · "), Modifier.padding(end = 12.dp), maxLines = 2, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall)
-            TextButton(onClick = chat::cancelShare, modifier = Modifier.align(Alignment.End)) { Text("Cancel") }
         }
     }
 }
@@ -283,7 +307,8 @@ private fun ChannelBrowseDialog(state: ChannelBrowse, chat: ChatController) {
                         ListItem(
                             modifier = Modifier.clickable(enabled = state.joining == null) { chat.joinChannel(channel) },
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                            headlineContent = { Text(channel.title) },
+                            leadingContent = { ConversationIcon(channel, null, 36.dp) },
+                            headlineContent = { Text(channel.name) },
                             supportingContent = channel.purpose.takeIf { it.isNotBlank() }?.let {
                                 { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                             },
@@ -324,6 +349,7 @@ private fun DirectSearchDialog(state: DirectSearch, chat: ChatController) {
                         ListItem(
                             modifier = Modifier.clickable(enabled = !state.creating) { chat.startDirect(person) },
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            leadingContent = { Avatar(person.name, person.id, 36.dp) },
                             headlineContent = { Text(person.name) },
                             supportingContent = { Text("@${person.username}") },
                         )
