@@ -32,6 +32,12 @@ internal class AppViewModel(application: Application) : AndroidViewModel(applica
     private var person: Person? = null
     private var workspaceLoading = false
     private var expiring = false
+    private data class WorkspaceLoad(
+        val person: Person,
+        val workspace: Screen.Channels,
+        val draftStore: DraftStore?,
+        val drafts: Map<String, Draft>,
+    )
     var chat: ChatController? by mutableStateOf(null)
         private set
 
@@ -160,18 +166,22 @@ internal class AppViewModel(application: Application) : AndroidViewModel(applica
         workspaceLoading = true
         val previous = if (selected == current.team) current else current.copy(team = selected, channels = emptyList())
         if (!quiet) screen = previous.copy(busy = true, error = null)
+        val initialLoad = chat == null
+        val context = getApplication<Application>()
         try {
             io {
                 val user = knownPerson ?: api.me(active)
                 val teams = api.teams(active)
                 val team = teams.firstOrNull { it.id == selected?.id } ?: teams.firstOrNull()
-                user to Screen.Channels(user.username, teams, team, api.channels(active, team, user))
-            }.onSuccess { (user, workspace) ->
+                val drafts = if (initialLoad) DraftStore(context, active.server, user) else null
+                WorkspaceLoad(user, Screen.Channels(user.username, teams, team, api.channels(active, team, user)),
+                    drafts, drafts?.read().orEmpty())
+            }.onSuccess { (user, workspace, draftStore, drafts) ->
                 if (session !== active || expiring) return@onSuccess
                 person = user
-                if (chat == null) {
+                if (chat == null && draftStore != null) {
                     chat = ChatController(
-                        api, active, user, getApplication<Application>().contentResolver, viewModelScope,
+                        api, active, user, context.contentResolver, viewModelScope, draftStore, drafts,
                         onUnauthorized = { expire(active) },
                         onDirectoryChanged = {
                             val state = screen as? Screen.Channels

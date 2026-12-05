@@ -12,15 +12,13 @@ import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONObject
 
 internal class SessionStore(context: Context, private val localHttp: Boolean) {
+    private val cipher = RecordCipher("mattermost_session")
     private val preferences = context.getSharedPreferences("mattermost_session", Context.MODE_PRIVATE)
 
     fun load(): Session? {
         val payload = preferences.getString("session", null) ?: return null
         return try {
-            val (iv, encrypted) = payload.split(".").map { Base64.decode(it, Base64.NO_WRAP) }
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
-            val json = JSONObject(String(cipher.doFinal(encrypted), Charsets.UTF_8))
+            val json = JSONObject(cipher.decrypt(payload))
             val server = Server(
                 ServerAddress.parse(json.getString("url"), localHttp),
                 json.getString("name"),
@@ -41,10 +39,7 @@ internal class SessionStore(context: Context, private val localHttp: Boolean) {
             .put("attachments", session.server.attachments)
             .put("maxFileSize", session.server.maxFileSize)
             .put("token", session.token)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key())
-        val payload = listOf(cipher.iv, cipher.doFinal(json.toString().toByteArray(Charsets.UTF_8)))
-            .joinToString(".") { Base64.encodeToString(it, Base64.NO_WRAP) }
+        val payload = cipher.encrypt(json.toString())
         check(preferences.edit().putString("session", payload).commit())
     }
 
@@ -52,8 +47,24 @@ internal class SessionStore(context: Context, private val localHttp: Boolean) {
         check(preferences.edit().remove("session").commit())
     }
 
+}
+
+internal class RecordCipher(private val alias: String) {
+    fun decrypt(payload: String): String {
+        val (iv, encrypted) = payload.split(".").map { Base64.decode(it, Base64.NO_WRAP) }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
+        return String(cipher.doFinal(encrypted), Charsets.UTF_8)
+    }
+
+    fun encrypt(value: String): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key())
+        return listOf(cipher.iv, cipher.doFinal(value.toByteArray(Charsets.UTF_8)))
+            .joinToString(".") { Base64.encodeToString(it, Base64.NO_WRAP) }
+    }
+
     private fun key(): SecretKey {
-        val alias = "mattermost_session"
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (store.getKey(alias, null) as? SecretKey)?.let { return it }
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {

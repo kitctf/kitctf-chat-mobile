@@ -40,6 +40,8 @@ internal class ChatController(
     private val me: Person,
     private val content: ContentResolver,
     private val scope: CoroutineScope,
+    private val draftStore: DraftStore,
+    initialDrafts: Map<String, Draft>,
     private val onUnauthorized: () -> Unit,
     private val onDirectoryChanged: () -> Unit,
 ) {
@@ -62,12 +64,14 @@ internal class ChatController(
     var visiblyAdvanced: Int by mutableStateOf(0)
         private set
     private val timelines = mutableStateMapOf<String, ChatTimeline>()
-    private val drafts = mutableStateMapOf<String, Draft>()
+    private val drafts = mutableStateMapOf<String, Draft>().apply { putAll(initialDrafts) }
+    private val draftWrites = mutableMapOf<String, Job>()
     private val fetches = mutableSetOf<String>()
     private val fetchAgain = mutableSetOf<String>()
     private val reconcileAgain = mutableSetOf<String>()
     private val seen = mutableMapOf<String, Long>()
     private val reading = mutableSetOf<String>()
+    private var draftRevision = 0L
     private var inboxTeam: String? = null
     private var inboxAgain = false
     private var liveJob: Job? = null
@@ -381,8 +385,8 @@ internal class ChatController(
     fun edit(target: ChatTarget, message: String) {
         val draft = draft(target)
         if (!draft.sending) {
-            drafts[target.key] = draft.copy(message = message, error = null)
-                .let { if (draft.error != null) it.copy(pendingId = Draft().pendingId) else it }
+            saveDraft(target, draft.copy(message = message, error = null)
+                .let { if (draft.error != null) it.copy(pendingId = Draft().pendingId) else it })
         }
     }
 
@@ -394,11 +398,11 @@ internal class ChatController(
                 val draft = draft(target)
                 if (draft.sending) return@onSuccess
                 val combined = (draft.files + files).distinctBy { it.uri }
-                drafts[target.key] = draft.copy(
+                saveDraft(target, draft.copy(
                     files = combined.take(5),
                     error = if (combined.size > 5) "You can attach up to five files." else null,
                     pendingId = if (draft.error != null && combined.take(5) != draft.files) Draft().pendingId else draft.pendingId,
-                )
+                ))
             }.onFailure {
                 if (!closed) drafts[target.key] = draft(target).copy(
                     error = when (it) {
@@ -413,11 +417,31 @@ internal class ChatController(
 
     fun removeAttachment(target: ChatTarget, uri: Uri) {
         val draft = draft(target)
-        if (!draft.sending) drafts[target.key] = draft.copy(
+        if (!draft.sending) saveDraft(target, draft.copy(
             files = draft.files.filterNot { it.uri == uri },
             error = null,
             pendingId = if (draft.error != null) Draft().pendingId else draft.pendingId,
-        )
+        ))
+    }
+
+    private fun saveDraft(target: ChatTarget, draft: Draft) {
+        drafts[target.key] = draft
+        val revision = ++draftRevision
+        draftWrites.remove(target.key)?.cancel()
+        draftWrites[target.key] = scope.launch {
+            delay(180)
+            io { draftStore.write(target.key, draft, revision) }.onFailure {
+                if (!closed && drafts[target.key] == draft) {
+                    drafts[target.key] = draft.copy(error = "Couldn’t save this draft on the device.")
+                }
+            }
+            draftWrites.remove(target.key)
+        }
+    }
+
+    private suspend fun persistSend(target: ChatTarget, draft: Draft?) {
+        val revision = ++draftRevision
+        withContext(Dispatchers.IO) { draftStore.write(target.key, draft, revision) }
     }
 
     fun send(target: ChatTarget) {
@@ -427,6 +451,7 @@ internal class ChatController(
         drafts[target.key] = draft
         scope.launch {
             try {
+                persistSend(target, draft)
                 val files = draft.files.toMutableList()
                 for (index in files.indices) {
                     val file = files[index]
@@ -438,12 +463,15 @@ internal class ChatController(
                     files[index] = file.copy(uploaded = uploaded)
                     draft = draft.copy(files = files.toList())
                     drafts[target.key] = draft
+                    persistSend(target, draft)
                 }
                 draft = draft.copy(progress = "Sending…")
                 drafts[target.key] = draft
                 val posted = withContext(Dispatchers.IO) { api.send(session, target, draft, me) }
                 if (closed) return@launch
                 drafts.remove(target.key)
+                val revision = ++draftRevision
+                io { draftStore.write(target.key, null, revision) }
                 update(target) {
                     it.copy(posts = ordered(it.posts + posted), jumpToLatest = it.jumpToLatest + 1)
                 }
@@ -458,7 +486,7 @@ internal class ChatController(
                     e is HttpError && e.status == 403 -> "You don’t have permission to post here."
                     else -> "Couldn’t send. Your draft is still here."
                 }
-                drafts[target.key] = draft.copy(sending = false, progress = null, error = message)
+                saveDraft(target, draft.copy(sending = false, progress = null, error = message))
             }
         }
     }
