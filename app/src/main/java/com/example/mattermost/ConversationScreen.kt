@@ -213,6 +213,27 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
     LaunchedEffect(atLatest, latest) {
         if (atLatest || lastSeenLatest == null) lastSeenLatest = latest
     }
+    // New messages come into view while the list is scrolled all the way down, like in chat apps. On its own, the
+    // list would keep the message at the bottom in place and put new ones below the screen.
+    LaunchedEffect(list) {
+        var bottom: Any? = null // The message at the bottom while scrolled all the way down.
+        snapshotFlow {
+            // Not the first laid-out item: that can be one just below the screen.
+            val index = list.firstVisibleItemIndex
+            list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
+                ?.let { Triple(index, it.key, list.firstVisibleItemScrollOffset) }
+        }.collect { first ->
+            val (index, key, offset) = first ?: return@collect
+            when {
+                index == 0 && offset == 0 -> bottom = key
+                bottom == null -> {}
+                // The user scrolled: the same message moved up, or others took its place.
+                index == 0 && key == bottom || index > 0 && key != bottom -> bottom = null
+                // Something new came in below it.
+                else -> list.animateScrollToItem(0)
+            }
+        }
+    }
     LaunchedEffect(timeline.jumpToLatest) {
         if (timeline.jumpToLatest != lastJump) {
             lastJump = timeline.jumpToLatest
