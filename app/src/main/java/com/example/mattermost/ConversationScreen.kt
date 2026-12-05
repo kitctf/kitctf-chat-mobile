@@ -170,8 +170,10 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
             ?: if (timeline.root?.id == focus) posts.size + leading else return@LaunchedEffect
         shownFocus = timeline.focusRequest
         list.scrollToItem(index)
-        // Lift the post from the bottom edge so that the context below it shows too.
-        list.scrollBy(-list.layoutInfo.viewportSize.height / 3f)
+        // Lift the post from the bottom edge so that the context below it shows too. The first unread post goes
+        // near the top, with the messages after it below.
+        val lift = if (timeline.focusUnread) 0.75f else 1 / 3f
+        list.scrollBy(-list.layoutInfo.viewportSize.height * lift)
     }
     LaunchedEffect(shownFocus) {
         if (shownFocus != 0) {
@@ -259,6 +261,7 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
                             // One child per item: a reversed LazyColumn would also reverse the item's own children.
                             Column {
                                 if (newDay) DayDivider(post.created)
+                                if (post.id == timeline.unreadFrom) NewMessagesDivider()
                                 MessageRow(
                                     post = post,
                                     chat = chat,
@@ -266,7 +269,7 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
                                         older.author != post.author || older.system ||
                                         post.created - older.created > 5 * 60_000,
                                     openThread = if (!isThread && !post.system) ({ chat.openThread(target, post) }) else null,
-                                    highlighted = post.id == timeline.focus,
+                                    highlighted = post.id == timeline.focus && !timeline.focusUnread,
                                 )
                             }
                         }
@@ -335,6 +338,20 @@ private fun DayDivider(time: Long) {
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         HorizontalDivider(Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun NewMessagesDivider() {
+    val color = MaterialTheme.colorScheme.error
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        HorizontalDivider(Modifier.weight(1f), color = color)
+        Text("New messages", style = MaterialTheme.typography.labelSmall, color = color)
+        HorizontalDivider(Modifier.weight(1f), color = color)
     }
 }
 

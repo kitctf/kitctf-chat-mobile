@@ -306,6 +306,26 @@ internal class MattermostApi {
             JSONObject().put("channel_id", channel.id).put("collapsed_threads_supported", true))
     }
 
+    /**
+     * Loads the channel's root posts around the user's last-read point. Also returns when the user last
+     * viewed the channel: later posts are unread.
+     */
+    fun unread(session: Session, channel: Channel, me: Person): Pair<TimelinePage, Long> {
+        val member = JSONObject(request(session, "/channels/${Uri.encode(channel.id)}/members/me"))
+        val response = JSONObject(request(session, "/users/${Uri.encode(me.id)}/channels/${Uri.encode(channel.id)}" +
+            "/posts/unread?limit_before=30&limit_after=50&collapsedThreads=true"))
+        val roots = parsePosts(session, response).filter { it.first.isBlank() }.map { it.second }
+        val order = response.getJSONArray("order")
+        // As in posts(): the newest post continues the window, even if it was filtered out.
+        val newest = if (order.length() == 0) null else order.getString(0)
+        val page = TimelinePage(
+            roots,
+            older = roots.lastOrNull()?.id?.takeIf { response.optString("prev_post_id").isNotBlank() },
+            newer = newest?.takeIf { response.optString("next_post_id").isNotBlank() },
+        )
+        return page to member.optLong("last_viewed_at")
+    }
+
     fun send(session: Session, target: ChatTarget, draft: Draft, me: Person): Post {
         val payload = JSONObject()
             .put("channel_id", target.channel.id)

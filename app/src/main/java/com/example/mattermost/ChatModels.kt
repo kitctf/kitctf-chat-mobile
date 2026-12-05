@@ -74,6 +74,12 @@ internal data class ChatTimeline(
     val newerError: Boolean = false,
     val focus: String? = null,
     val focusRequest: Int = 0,
+    // The focused post is the first unread one: scroll to it without highlighting it.
+    val focusUnread: Boolean = false,
+    // The first unread post, which gets a "New messages" line above it.
+    val unreadFrom: String? = null,
+    // Set while loading a thread that has unread replies after this time, to scroll to the first of them.
+    val unreadSince: Long? = null,
 )
 
 internal data class SearchResult(val channel: Channel, val post: Post)

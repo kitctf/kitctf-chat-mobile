@@ -107,12 +107,58 @@ internal class ChatController(
 
     fun openChannel(channel: Channel, teamId: String? = inboxTeam) {
         val target = ChatTarget(channel, teamId = teamId)
+        if (channel.unread && !closed && target.key !in anchoring) {
+            openUnread(target)
+            return
+        }
+        timelines[target.key]?.let { timelines[target.key] = it.copy(unreadFrom = null, focusUnread = false) }
         show(target, listOf(target))
+    }
+
+    /** Opens [target] at the user's last-read point, with a line above the first unread post. */
+    private fun openUnread(target: ChatTarget) {
+        val previous = timelines[target.key]
+        timelines[target.key] = ChatTimeline(
+            target,
+            focusRequest = previous?.focusRequest ?: 0,
+            jumpToLatest = previous?.jumpToLatest ?: 0,
+        )
+        path = listOf(target)
+        anchoring += target.key
+        scope.launch {
+            io { api.unread(session, target.channel, me) }.onSuccess { (page, lastViewed) ->
+                anchoring -= target.key
+                update(target) {
+                    withUnread(it.copy(posts = ordered(page.posts), older = page.older, newer = page.newer,
+                        loading = false, error = null), lastViewed)
+                }
+            }.onFailure { error ->
+                anchoring -= target.key
+                // Show the latest messages instead.
+                if (!handleExpired(error)) refresh(target)
+            }
+        }
+    }
+
+    /** Focuses the oldest loaded post by someone else after [since], if there is one. */
+    private fun withUnread(timeline: ChatTimeline, since: Long): ChatTimeline {
+        val first = timeline.posts.lastOrNull { it.created > since && it.authorId != me.id }
+            ?: return timeline.copy(unreadFrom = null, unreadSince = null)
+        return timeline.copy(unreadFrom = first.id, unreadSince = null, focus = first.id,
+            focusRequest = timeline.focusRequest + 1, focusUnread = true)
     }
 
     fun openThread(target: ChatTarget, post: Post) {
         val thread = ChatTarget(target.channel, post, target.teamId)
-        show(thread, listOf(target, thread))
+        showThread(thread, listOf(target, thread), inbox.threads.firstOrNull { it.root.id == post.id })
+    }
+
+    /** Shows a thread, and scrolls to its first unread reply if [followed] has unread replies. */
+    private fun showThread(target: ChatTarget, newPath: List<ChatTarget>, followed: FollowedThread?) {
+        val since = followed?.takeIf { it.unreadReplies > 0 }?.lastViewedAt
+        timelines[target.key] = (timelines[target.key] ?: ChatTimeline(target))
+            .copy(unreadFrom = null, unreadSince = since, focusUnread = false)
+        show(target, newPath)
     }
 
     fun setTeam(teamId: String?) {
@@ -133,7 +179,7 @@ internal class ChatController(
     fun openInboxThread(channel: Channel, thread: FollowedThread) {
         seen[thread.root.id] = thread.lastViewedAt
         val target = ChatTarget(channel, thread.root, inboxTeam)
-        show(target, listOf(target))
+        showThread(target, listOf(target), thread)
     }
 
     fun reloadInbox(older: Boolean = false) {
@@ -361,6 +407,8 @@ internal class ChatController(
         timelines[target.key] = (previous ?: ChatTimeline(target)).copy(
             focus = focus,
             focusRequest = (previous?.focusRequest ?: 0) + 1,
+            focusUnread = false,
+            unreadSince = null,
         )
         path = pathTo(target, stacked)
         refresh(target)
@@ -375,7 +423,7 @@ internal class ChatController(
         val current = timelines[target.key] ?: return
         if (current.newer == null || target.key in anchoring) return
         timelines[target.key] = ChatTimeline(target, jumpToLatest = current.jumpToLatest + 1,
-            focusRequest = current.focusRequest)
+            focusRequest = current.focusRequest, unreadFrom = current.unreadFrom)
         refresh(target, reconcile = false)
     }
 
@@ -633,7 +681,7 @@ internal class ChatController(
                         val kept = if (!reconcile && target.root == null && page.older != null && boundary != null && overlaps) {
                             current.posts.filter { it.created < boundary }
                         } else emptyList()
-                        current.copy(
+                        val next = current.copy(
                             posts = ordered(kept + latest),
                             root = root?.copy(following = root.following || inbox.threads.any { it.root.id == root.id })
                                 ?: current.root,
@@ -641,6 +689,7 @@ internal class ChatController(
                             loading = false,
                             error = null,
                         )
+                        next.unreadSince?.let { withUnread(next, it) } ?: next
                     }
                 }.onFailure { error ->
                     if (!handleExpired(error) && target.key !in anchoring) update(target) {
