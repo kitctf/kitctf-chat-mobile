@@ -272,10 +272,12 @@ internal class ChatController(
         }
         val previous = inbox
         val cursor = if (older) previous.older ?: return else null
+        val unreadOnly = previous.unreadOnly
         inbox = previous.copy(loading = true, error = null)
         scope.launch {
-            io { api.followedThreads(session, team, cursor) }.onSuccess { page ->
-                if (!closed && inboxTeam == team) {
+            io { api.followedThreads(session, team, cursor, unreadOnly) }.onSuccess { page ->
+                // A page for the other list arrives after the user switched lists; that list is loading already.
+                if (!closed && inboxTeam == team && inbox.unreadOnly == unreadOnly) {
                     if (older) {
                         inbox = page.copy(threads = (previous.threads + page.threads).distinctBy { it.root.id })
                     } else {
@@ -283,13 +285,33 @@ internal class ChatController(
                     }
                 }
             }.onFailure {
-                if (!handleExpired(it) && inboxTeam == team) {
+                if (!handleExpired(it) && inboxTeam == team && inbox.unreadOnly == unreadOnly) {
                     inbox = previous.copy(error = "Couldn’t load followed threads. Try again.")
                 }
             }
             if (inboxTeam == team && inboxAgain) {
                 inboxAgain = false
                 reloadInbox()
+            }
+        }
+    }
+
+    /** Lists only the threads with unread replies, or all of them. */
+    fun showUnreadThreads(unreadOnly: Boolean) {
+        if (inbox.unreadOnly == unreadOnly) return
+        inbox = ThreadInbox(unread = inbox.unread, unreadOnly = unreadOnly)
+        inboxAgain = false
+        reloadInbox()
+    }
+
+    fun markAllThreadsRead() {
+        val team = inboxTeam ?: return
+        if (closed) return
+        scope.launch {
+            io { api.markAllThreadsRead(session, team) }.onSuccess {
+                if (inboxTeam == team) reloadInbox()
+            }.onFailure {
+                if (!handleExpired(it)) notice = "Couldn’t mark threads as read. Try again."
             }
         }
     }

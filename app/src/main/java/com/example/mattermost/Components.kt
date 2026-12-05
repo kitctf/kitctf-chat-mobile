@@ -77,6 +77,7 @@ internal object AppIcons {
     val Camera: Painter @Composable get() = painterResource(R.drawable.ic_photo_camera)
     val Play: Painter @Composable get() = painterResource(R.drawable.ic_play_arrow)
     val MoveTo: Painter @Composable get() = painterResource(R.drawable.ic_drive_file_move)
+    val MarkAllRead: Painter @Composable get() = painterResource(R.drawable.ic_done_all)
 }
 
 @Composable

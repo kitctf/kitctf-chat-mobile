@@ -518,8 +518,8 @@ internal class MattermostApi {
         return TimelinePage(parsePosts(session, response).map { it.second })
     }
 
-    fun followedThreads(session: Session, teamId: String, before: String?): ThreadInbox {
-        val cursor = before?.let { "&before=${Uri.encode(it)}" }.orEmpty()
+    fun followedThreads(session: Session, teamId: String, before: String?, unreadOnly: Boolean = false): ThreadInbox {
+        val cursor = before?.let { "&before=${Uri.encode(it)}" }.orEmpty() + if (unreadOnly) "&unread=true" else ""
         val path = "/users/me/teams/${Uri.encode(teamId)}/threads?per_page=30$cursor"
         val response = JSONObject(request(session, path))
         val rows = response.optJSONArray("threads")?.objects { it }.orEmpty()
@@ -539,7 +539,13 @@ internal class MattermostApi {
             )
         }
         val next = rows.lastOrNull()?.optString("id")?.takeIf { rows.size >= 30 && it.isNotBlank() && it != before }
-        return ThreadInbox(threads, next, response.optInt("total_unread_threads"))
+        return ThreadInbox(threads, next, response.optInt("total_unread_threads"), unreadOnly = unreadOnly)
+    }
+
+    /** Marks every followed thread in the team read. */
+    fun markAllThreadsRead(session: Session, teamId: String) {
+        val path = "/users/me/teams/${Uri.encode(teamId)}/threads/read"
+        request(session.server.address, path, session.token, body = ByteArray(0).toRequestBody(), method = "PUT")
     }
 
     fun markThreadViewed(session: Session, teamId: String, rootId: String, timestamp: Long) {

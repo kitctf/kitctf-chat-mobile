@@ -1,5 +1,10 @@
 package com.example.mattermost
 
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import android.text.format.DateFormat
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -39,11 +44,15 @@ internal fun ThreadInboxScreen(chat: ChatController, channels: List<Channel>) {
     val inbox = chat.inbox
     val byId = remember(channels) { channels.associateBy { it.id } }
     val threads = inbox.threads.mapNotNull { thread -> byId[thread.channelId]?.let { it to thread } }
+    var confirming by remember { mutableStateOf(false) }
     Scaffold(topBar = {
         TopAppBar(
             navigationIcon = { BackButton(chat::back) },
             title = { Text("Threads", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             actions = {
+                IconButton(onClick = { confirming = true }, enabled = inbox.unread > 0) {
+                    Icon(AppIcons.MarkAllRead, "Mark all as read")
+                }
                 IconButton(onClick = { chat.reloadInbox() }, enabled = !inbox.loading) {
                     Icon(Icons.Filled.Refresh, "Refresh")
                 }
@@ -51,10 +60,27 @@ internal fun ThreadInboxScreen(chat: ChatController, channels: List<Channel>) {
         )
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
+            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = !inbox.unreadOnly,
+                    onClick = { chat.showUnreadThreads(false) },
+                    label = { Text("All") },
+                    colors = selectedChipColors(),
+                    border = selectedChipBorder(!inbox.unreadOnly),
+                )
+                FilterChip(
+                    selected = inbox.unreadOnly,
+                    onClick = { chat.showUnreadThreads(true) },
+                    label = { Text(if (inbox.unread > 0) "Unread ${inbox.unread}" else "Unread") },
+                    colors = selectedChipColors(),
+                    border = selectedChipBorder(inbox.unreadOnly),
+                )
+            }
             if (inbox.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             inbox.error?.let { ErrorMessage(it, Modifier.padding(12.dp)) { chat.reloadInbox() } }
             if (threads.isEmpty() && !inbox.loading && inbox.error == null && inbox.older == null) {
-                EmptyState(AppIcons.Thread, "No followed threads", "Threads you start, reply to or follow show up here.")
+                if (inbox.unreadOnly) EmptyState(AppIcons.MarkAllRead, "No unread threads", "You’re all caught up.")
+                else EmptyState(AppIcons.Thread, "No followed threads", "Threads you start, reply to or follow show up here.")
             }
 
             LazyColumn {
@@ -71,6 +97,18 @@ internal fun ThreadInboxScreen(chat: ChatController, channels: List<Channel>) {
             }
         }
     }
+    if (confirming) AlertDialog(
+        onDismissRequest = { confirming = false },
+        title = { Text("Mark all threads as read?") },
+        text = { Text(if (inbox.unread == 1) "1 thread has unread replies." else "${inbox.unread} threads have unread replies.") },
+        confirmButton = {
+            TextButton(onClick = {
+                confirming = false
+                chat.markAllThreadsRead()
+            }) { Text("Mark as read") }
+        },
+        dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel") } },
+    )
 }
 
 @Composable

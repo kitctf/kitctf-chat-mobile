@@ -186,9 +186,11 @@ internal data class FollowedThread(
 internal data class ThreadInbox(
     val threads: List<FollowedThread> = emptyList(),
     val older: String? = null,
+    // Threads with unread replies, whether or not [unreadOnly] lists only them.
     val unread: Int = 0,
     val loading: Boolean = false,
     val error: String? = null,
+    val unreadOnly: Boolean = false,
 )
 
 internal sealed interface LiveEvent {
