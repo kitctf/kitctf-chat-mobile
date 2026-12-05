@@ -18,6 +18,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.TextField
@@ -728,7 +729,8 @@ private fun Composer(chat: ChatController, target: ChatTarget) {
     val emojiOptions = remember(emojiQuery?.prefix, emojis, chat.recentEmoji) {
         emojiQuery?.let { emojiSuggestions(it.prefix, chat.recentEmoji, emojis) }.orEmpty()
     }
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+    // On the chat background, so that the field sits with the messages it adds to.
+    Surface(color = MaterialTheme.colorScheme.chatBackground) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp)) {
             if (draft.files.isNotEmpty()) FlowRow(
                 Modifier.padding(horizontal = 4.dp),
@@ -769,40 +771,48 @@ private fun Composer(chat: ChatController, target: ChatTarget) {
                 chat.edit(target, edit.text)
             }
             val canSend = !draft.sending && (draft.message.isNotBlank() || draft.files.isNotEmpty())
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (chat.attachmentsAllowed) IconButton(
-                    onClick = { picker.launch(arrayOf("*/*")) },
-                    enabled = !draft.sending && draft.files.size < 5,
-                    modifier = Modifier.padding(bottom = 4.dp),
-                ) { Icon(AppIcons.Attach, "Attach files", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-                TextField(
-                    value = value,
-                    onValueChange = {
-                        field = it
-                        if (it.text != draft.message) chat.edit(target, it.text)
-                    },
-                    modifier = Modifier.weight(1f).padding(start = if (chat.attachmentsAllowed) 0.dp else 4.dp),
-                    placeholder = {
-                        Text(if (target.root == null) "Message ${target.channel.title}" else "Reply",
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    },
-                    maxLines = 6,
-                    // Read-only rather than disabled while sending, so that the keyboard stays open.
-                    readOnly = draft.sending,
-                    shape = RoundedCornerShape(24.dp),
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                        disabledIndicatorColor = Color.Transparent,
-                    ),
-                )
+            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Surface(Modifier.weight(1f), shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.bubble) {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        TextField(
+                            value = value,
+                            onValueChange = {
+                                field = it
+                                if (it.text != draft.message) chat.edit(target, it.text)
+                            },
+                            modifier = Modifier.weight(1f),
+                            placeholder = {
+                                Text(if (target.root == null) "Message ${target.channel.title}" else "Reply",
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            },
+                            maxLines = 6,
+                            // Read-only rather than disabled while sending, so that the keyboard stays open.
+                            readOnly = draft.sending,
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                disabledContainerColor = Color.Transparent,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent,
+                                disabledIndicatorColor = Color.Transparent,
+                            ),
+                        )
+                        if (chat.attachmentsAllowed) IconButton(
+                            onClick = { picker.launch(arrayOf("*/*")) },
+                            enabled = !draft.sending && draft.files.size < 5,
+                            modifier = Modifier.padding(bottom = 4.dp, end = 4.dp),
+                        ) { Icon(AppIcons.Attach, "Attach files", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    }
+                }
                 FilledIconButton(
                     onClick = { chat.send(target) },
                     enabled = canSend,
-                    modifier = Modifier.padding(start = 2.dp, bottom = 4.dp).size(48.dp),
+                    modifier = Modifier.padding(bottom = 4.dp).size(48.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        disabledContainerColor = MaterialTheme.colorScheme.bubble,
+                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                    ),
                 ) {
                     if (draft.sending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -817,8 +827,8 @@ private fun Composer(chat: ChatController, target: ChatTarget) {
 private fun EmojiList(names: List<String>, pick: (String) -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.bubble,
     ) {
         LazyColumn(Modifier.heightIn(max = 220.dp)) {
             items(names, key = { it }) { name ->
@@ -837,8 +847,8 @@ private fun EmojiList(names: List<String>, pick: (String) -> Unit) {
 private fun MentionList(options: List<MentionOption>, pick: (MentionOption) -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.bubble,
     ) {
         LazyColumn(Modifier.heightIn(max = 220.dp)) {
             items(options, key = { it.handle }) { option ->
