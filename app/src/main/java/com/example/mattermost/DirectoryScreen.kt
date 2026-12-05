@@ -1,5 +1,15 @@
 package com.example.mattermost
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.RadioButton
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import android.text.format.DateFormat
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -85,6 +95,7 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
     val tabs = remember(sections) { listOf(inTab(sections, direct = false), inTab(sections, direct = true)) }
     val shown = if (tabbed) tabs[tab] else sections
     val lists = listOf(rememberLazyListState(), rememberLazyListState())
+    var moving by remember { mutableStateOf<Channel?>(null) }
     Scaffold(
         topBar = { Column {
             TopAppBar(
@@ -218,8 +229,10 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                     else section.channels
                     items(rows, key = { it.id }) { channel ->
                         // Favourites and muting belong to a team's sidebar, which the list without a team doesn't have.
+                        val organize = chat != null && chat.share == null && state.team != null
                         DirectoryRow(channel, chat, Modifier.animateItem(),
-                            organize = chat != null && chat.share == null && state.team != null,
+                            organize = organize,
+                            move = if (organize && state.categories.isNotEmpty()) ({ moving = channel }) else null,
                             leave = chat?.takeIf { it.share == null }?.let { { it.leave(channel) } }) {
                             if (chat?.share != null) chat.shareTo(channel, state.team?.id)
                             else chat?.openChannel(channel, state.team?.id)
@@ -230,6 +243,22 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
         }
     }
 
+    moving?.let { channel ->
+        MoveDialog(
+            channel,
+            targets = moveTargets(state.categories, channel),
+            current = sections.firstOrNull { section -> section.channels.any { it.id == channel.id } }?.category,
+            onDismiss = { moving = null },
+            onMove = { target ->
+                moving = null
+                model.moveToCategory(channel, target)
+            },
+            onCreate = { name ->
+                moving = null
+                model.moveToNewCategory(channel, name)
+            },
+        )
+    }
     chat?.directorySearch?.let { DirectSearchDialog(it, chat) }
     chat?.channelBrowse?.let { ChannelBrowseDialog(it, chat) }
 }
@@ -310,6 +339,7 @@ private fun DirectoryRow(
     chat: ChatController?,
     modifier: Modifier,
     organize: Boolean,
+    move: (() -> Unit)?,
     leave: (() -> Unit)?,
     open: () -> Unit,
 ) {
@@ -328,6 +358,11 @@ private fun DirectoryRow(
                     text = { Text(if (channel.favorite) "Remove from favourites" else "Add to favourites") },
                     leadingIcon = { Icon(if (channel.favorite) AppIcons.Favorite else AppIcons.AddFavorite, null) },
                     onClick = pick { chat.setFavorite(channel, !channel.favorite) },
+                )
+                if (move != null) DropdownMenuItem(
+                    text = { Text("Move to…") },
+                    leadingIcon = { Icon(AppIcons.MoveTo, null) },
+                    onClick = pick(move),
                 )
                 DropdownMenuItem(
                     text = { Text(if (channel.muted) "Unmute" else "Mute") },
@@ -509,3 +544,67 @@ private fun DirectSearchDialog(state: DirectSearch, chat: ChatController) {
         confirmButton = { TextButton(onClick = chat::closeSearch, enabled = !state.creating) { Text("Cancel") } },
     )
 }
+
+/**
+ * Moves [channel] to another of the user's sidebar categories, or to a new one, like dragging it there in the web
+ * app. [current] is the category it's in.
+ */
+@Composable
+private fun MoveDialog(
+    channel: Channel,
+    targets: List<Category>,
+    current: Category?,
+    onDismiss: () -> Unit,
+    onMove: (Category) -> Unit,
+    onCreate: (String) -> Unit,
+) {
+    // null while picking a category, the new category's name while naming it.
+    var naming by rememberSaveable { mutableStateOf<String?>(null) }
+    val name = naming
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (name == null) "Move ${channel.title} to" else "New category") },
+        text = {
+            if (name != null) {
+                val focus = remember { FocusRequester() }
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { naming = it.take(MAX_CATEGORY_NAME) },
+                    label = { Text("Name") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { if (name.isNotBlank()) onCreate(name.trim()) }),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                )
+                LaunchedEffect(Unit) { focus.requestFocus() }
+            } else Column(Modifier.verticalScroll(rememberScrollState())) {
+                for (target in targets) {
+                    val here = target.id == current?.id
+                    Row(
+                        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
+                            .selectable(selected = here, role = Role.RadioButton) { if (here) onDismiss() else onMove(target) }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = here, onClick = null, modifier = Modifier.padding(horizontal = 12.dp))
+                        Text(target.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable { naming = "" }.padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Filled.Add, null, Modifier.padding(horizontal = 12.dp))
+                    Text("New category")
+                }
+            }
+        },
+        confirmButton = {
+            if (name != null) TextButton(onClick = { onCreate(name.trim()) }, enabled = name.isNotBlank()) { Text("Create and move") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** Mattermost's limit on a category's name. */
+private const val MAX_CATEGORY_NAME = 22

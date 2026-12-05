@@ -164,6 +164,50 @@ internal class AppViewModel(
         }
     }
 
+    /** Moves [channel] to the top of [target] in the sidebar, here and in the web app. */
+    fun moveToCategory(channel: Channel, target: Category) {
+        val active = session ?: return
+        val me = person ?: return
+        val state = screen as? Screen.Channels ?: return
+        val team = state.team ?: return
+        val changed = moveChannel(state.categories, channel.id, target.id)
+        if (changed.isEmpty()) return
+        fun apply(categories: List<Category>, favorite: Boolean) {
+            val current = screen as? Screen.Channels ?: return
+            if (current.team != team) return
+            val byId = categories.associateBy { it.id }
+            screen = current.copy(
+                categories = current.categories.map { byId[it.id] ?: it },
+                channels = current.channels.map { if (it.id == channel.id) it.copy(favorite = favorite) else it }
+                    .sortedWith(channelOrder),
+            )
+        }
+        val before = state.categories.filter { old -> changed.any { it.id == old.id } }
+        apply(changed, favorite = target.type == FAVORITES)
+        viewModelScope.launch {
+            io { api.updateCategories(active, me, team, changed) }.onFailure {
+                apply(before, favorite = channel.favorite)
+                chat?.showNotice("Couldn’t move ${channel.title} to ${target.name}. Try again.")
+            }
+        }
+    }
+
+    /** Makes a category of the user's own named [name] and moves [channel] into it. */
+    fun moveToNewCategory(channel: Channel, name: String) {
+        val active = session ?: return
+        val me = person ?: return
+        val state = screen as? Screen.Channels ?: return
+        val team = state.team ?: return
+        viewModelScope.launch {
+            io { api.createCategory(active, me, team, name, channel.id) }
+                .onSuccess {
+                    val current = screen as? Screen.Channels
+                    if (session === active && current != null && !workspaceLoading) loadWorkspace(active, current = current, quiet = true)
+                }
+                .onFailure { chat?.showNotice("Couldn’t make the category $name. Try again.") }
+        }
+    }
+
     fun selectTeam(team: Team) {
         val active = session ?: return
         val current = screen as? Screen.Channels ?: return

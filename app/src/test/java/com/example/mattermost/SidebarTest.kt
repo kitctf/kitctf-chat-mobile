@@ -51,4 +51,32 @@ class SidebarTest {
         assertEquals(listOf(SidebarSection(null, listOf(bob, pwn, web, crypto, ada))),
             sidebar(listOf(pwn, crypto, web, ada, bob), emptyList()))
     }
+
+    @Test
+    fun movingTakesAChannelOutOfItsCategoryAndPutsItOnTopOfTheNewOne() {
+        val custom = category("custom", listOf("pwn"), sorting = "manual")
+        val channels = category(CHANNELS, listOf("crypto", "web"))
+        val changed = moveChannel(listOf(category(FAVORITES, emptyList()), custom, channels), "web", "custom")
+        assertEquals(listOf(listOf("web", "pwn"), listOf("crypto")), changed.map { it.channelIds })
+        assertEquals(listOf("custom", CHANNELS), changed.map { it.id })
+    }
+
+    @Test
+    fun movingAChannelTheServerDidntPlaceOnlyChangesTheNewCategory() {
+        val changed = moveChannel(listOf(category(FAVORITES, emptyList()), category(CHANNELS, emptyList())), "web", FAVORITES)
+        assertEquals(listOf(category(FAVORITES, listOf("web"))), changed)
+    }
+
+    @Test
+    fun movingAChannelToWhereItIsChangesNothing() {
+        assertEquals(emptyList<Category>(), moveChannel(listOf(category(CHANNELS, listOf("web"))), "web", CHANNELS))
+    }
+
+    @Test
+    fun channelsAndDirectMessagesKeepOutOfEachOthersDefaultCategory() {
+        val all = listOf(category(FAVORITES, emptyList()), category("custom", emptyList()),
+            category(CHANNELS, emptyList()), category(DIRECT_MESSAGES, emptyList()))
+        assertEquals(listOf(FAVORITES, "custom", CHANNELS), moveTargets(all, web).map { it.type })
+        assertEquals(listOf(FAVORITES, "custom", DIRECT_MESSAGES), moveTargets(all, ada).map { it.type })
+    }
 }

@@ -496,6 +496,11 @@ internal class ChatController(
         notice = null
     }
 
+    /** Shows [message] in a toast, for what failed outside the conversations, such as moving one in the sidebar. */
+    fun showNotice(message: String) {
+        notice = message
+    }
+
     fun clearBrowse() {
         browse = null
     }
