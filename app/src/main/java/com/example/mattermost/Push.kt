@@ -5,13 +5,16 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.messaging.FirebaseMessaging
+import java.io.IOException
 import java.security.MessageDigest
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 
 /** Whether the app is on screen. The server's notifications are for when it isn't, so it then shows none. */
@@ -24,6 +27,8 @@ internal object Foreground {
  * server sends them to its push proxy, which sends them on to the token that the app registers on its session.
  */
 internal object Push {
+    private const val TAG = "Push"
+
     /** Whether this build has a Firebase project to receive notifications from. */
     val available: Boolean get() = BuildConfig.FIREBASE_APP_ID.isNotEmpty() && BuildConfig.FIREBASE_API_KEY.isNotEmpty()
 
@@ -61,21 +66,66 @@ internal object Push {
     fun needsPermission(context: Context): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
 
+    /** How registering for notifications went, in words for the user. */
+    class Registration(val ok: Boolean, val message: String)
+
     /**
      * Makes sure the server knows where this session's notifications go: the device's token, and whether Android lets
      * the app show them. Does nothing when it already knows. Blocks, so call it off the main thread.
      */
     fun sync(context: Context, api: MattermostApi, session: Session) {
+        register(context, api, session)
+    }
+
+    /**
+     * Registers this session for notifications, and with [force] starts over first: the device's token is replaced
+     * by a new one and everything the app knew about the registration is dropped. Says what went wrong, which
+     * [sync] otherwise keeps to the log. Blocks, so call it off the main thread.
+     */
+    fun register(context: Context, api: MattermostApi, session: Session, force: Boolean = false): Registration {
+        if (!available) return failed("This build has no notification service to register with.")
         val state = PushStore(context)
-        val token = state.token ?: fetchToken(context)?.also { state.token = it } ?: return
+        if (force) {
+            runCatching { start(context); Tasks.await(FirebaseMessaging.getInstance().deleteToken(), 15, TimeUnit.SECONDS) }
+                .onFailure { Log.w(TAG, "Dropping the old token failed", it) }
+            state.clear()
+        }
+        val token = state.token ?: run {
+            val fetched = runCatching { fetchToken(context) }
+            fetched.exceptionOrNull()?.let { return failed("Google gave this phone no notification token: ${reason(it)}. Check that you are online and that Google Play services is up to date.", it) }
+            fetched.getOrNull()?.takeIf { it.isNotBlank() }?.also { state.token = it }
+                ?: return failed("Google gave this phone no notification token. Check that you are online and that Google Play services is up to date.")
+        }
         val disabled = !allowed(context)
         val signature = listOf(token, disabled, MessageDigest.getInstance("SHA-256").digest(session.token.toByteArray())
             .joinToString("") { "%02x".format(it) }, session.server.address.url).joinToString("|")
-        if (state.registered == signature) return
-        api.attachDevice(session, deviceId(token), disabled, BuildConfig.VERSION_NAME)
+        if (state.registered == signature) return done(disabled)
+        runCatching { api.attachDevice(session, deviceId(token), disabled, BuildConfig.VERSION_NAME) }.exceptionOrNull()?.let {
+            return failed("The server didn’t take the registration: ${reason(it)}.", it)
+        }
         // The key is not secret; without it the notifications can't be checked and are dropped.
-        runCatching { api.signingKey(session) }.getOrNull()?.let { state.signingKey = it }
+        val key = runCatching { api.signingKey(session) }
+        key.exceptionOrNull()?.let { return failed("Registered, but the server’s signing key couldn’t be fetched, which notifications need: ${reason(it)}.", it) }
+        key.getOrNull()?.let { state.signingKey = it }
         state.registered = signature
+        return done(disabled)
+    }
+
+    private fun done(disabled: Boolean): Registration = if (disabled) {
+        Registration(true, "Registered, but Android is blocking notifications for this app. Allow them in Notification settings.")
+    } else {
+        Registration(true, "Notifications are registered for this sign-in.")
+    }
+
+    private fun failed(message: String, cause: Throwable? = null): Registration {
+        Log.w(TAG, message, cause)
+        return Registration(false, message)
+    }
+
+    private fun reason(error: Throwable): String = when (val cause = error.cause?.takeIf { error is ExecutionException } ?: error) {
+        is HttpError -> "HTTP ${cause.status}${cause.message?.let { ", $it" }.orEmpty()}"
+        is IOException -> "couldn’t reach the server"
+        else -> cause.message?.takeIf { it.isNotBlank() } ?: cause.javaClass.simpleName
     }
 
     /** The token the push proxy needs, with the prefix that tells it to send through Firebase. */
@@ -84,7 +134,7 @@ internal object Push {
     private fun fetchToken(context: Context): String? {
         if (!available) return null
         start(context)
-        return runCatching { Tasks.await(FirebaseMessaging.getInstance().token, 15, TimeUnit.SECONDS) }.getOrNull()
+        return Tasks.await(FirebaseMessaging.getInstance().token, 15, TimeUnit.SECONDS)
     }
 
     /** Stops this device's notifications: when the user signs out, Android is told to forget the token as well. */
