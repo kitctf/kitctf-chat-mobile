@@ -196,9 +196,9 @@ internal fun MessageActionSheet(
             }
             if (!post.ephemeral) Action(AppIcons.Link, "Copy link") { act { copy("Message link", chat.permalink(post)) } }
             if (!post.ephemeral && chat.owns(post)) {
-                Action(rememberVectorPainter(Icons.Filled.Edit), "Edit") { act { chat.startPostAction(post, deleting = false) } }
+                Action(rememberVectorPainter(Icons.Filled.Edit), "Edit") { act { chat.startEdit(target, post) } }
                 Action(rememberVectorPainter(Icons.Filled.Delete), "Delete", MaterialTheme.colorScheme.error) {
-                    act { chat.startPostAction(post, deleting = true) }
+                    act { chat.startDelete(post) }
                 }
             }
             if (post.ephemeral) Action(rememberVectorPainter(Icons.Filled.Close), "Dismiss") {

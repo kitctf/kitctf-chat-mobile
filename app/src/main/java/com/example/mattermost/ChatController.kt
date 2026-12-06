@@ -63,10 +63,17 @@ internal data class ChannelBrowse(
     }
 }
 
-internal data class PostAction(
+/** A message being edited in the composer, which holds [text] in place of what the user was writing. */
+internal data class PostEdit(
     val post: Post,
-    val deleting: Boolean,
     val text: String = post.message,
+    val busy: Boolean = false,
+    val error: String? = null,
+)
+
+/** A message the user asked to delete, waiting for confirmation. */
+internal data class PostDeletion(
+    val post: Post,
     val busy: Boolean = false,
     val error: String? = null,
 )
@@ -89,8 +96,15 @@ internal class ChatController(
     // The user has read a channel, or a followed thread named by its root post; its notification can go.
     private val onRead: (conversation: String) -> Unit = {},
 ) {
-    var path: List<ChatTarget> by mutableStateOf(emptyList())
-        private set
+    private var pathState: List<ChatTarget> by mutableStateOf(emptyList())
+    var path: List<ChatTarget>
+        get() = pathState
+        private set(value) {
+            pathState = value
+            // An edit is dropped with the conversation it was started in.
+            edits.keys.retainAll(value.map { it.key }.toSet())
+        }
+    private val edits = mutableStateMapOf<String, PostEdit>()
     var media: ChatMedia? by mutableStateOf(null)
         private set
     var directorySearch: DirectSearch? by mutableStateOf(null)
@@ -101,7 +115,7 @@ internal class ChatController(
     // A channel the user asked to leave, waiting for confirmation.
     var leaving: Channel? by mutableStateOf(null)
         private set
-    var postAction: PostAction? by mutableStateOf(null)
+    var deletion: PostDeletion? by mutableStateOf(null)
         private set
     var liveConnected: Boolean by mutableStateOf(false)
         private set
@@ -574,6 +588,8 @@ internal class ChatController(
             media != null -> media = null
             info != null -> closeInfo()
             directorySearch != null -> closeSearch()
+            // Leaving the message being edited behind comes before leaving its conversation.
+            target?.let { edits[it.key]?.busy == false } == true -> cancelEdit(target!!)
             path.isNotEmpty() -> {
                 heldUnread -= path.last().key
                 path = path.dropLast(1)
@@ -1180,48 +1196,78 @@ internal class ChatController(
         }
     }
 
-    fun startPostAction(post: Post, deleting: Boolean) {
-        if (owns(post)) postAction = PostAction(post, deleting)
+    /** The message being edited in [target]'s composer, if any. */
+    fun editing(target: ChatTarget): PostEdit? = edits[target.key]
+
+    fun startEdit(target: ChatTarget, post: Post) {
+        if (owns(post) && target.key in path.map { it.key }) edits[target.key] = PostEdit(post)
     }
 
-    fun editPostAction(text: String) {
-        val action = postAction ?: return
-        if (!action.busy) postAction = action.copy(text = text, error = null)
+    fun changeEdit(target: ChatTarget, text: String) {
+        val edit = edits[target.key] ?: return
+        if (!edit.busy) edits[target.key] = edit.copy(text = text, error = null)
     }
 
-    fun closePostAction() {
-        if (postAction?.busy == false) postAction = null
+    fun cancelEdit(target: ChatTarget) {
+        if (edits[target.key]?.busy == false) edits.remove(target.key)
     }
 
-    fun confirmPostAction() {
-        val action = postAction ?: return
-        if (action.busy || (!action.deleting && action.text.isBlank() && action.post.files.isEmpty())) return
-        postAction = action.copy(busy = true, error = null)
+    fun saveEdit(target: ChatTarget) {
+        val edit = edits[target.key] ?: return
+        if (edit.busy) return
+        if (edit.text == edit.post.message) {
+            edits.remove(target.key)
+            return
+        }
+        if (edit.text.isBlank() && edit.post.files.isEmpty()) return
+        edits[target.key] = edit.copy(busy = true, error = null)
         scope.launch {
-            io {
-                if (action.deleting) {
-                    api.delete(session, action.post)
-                    null
-                } else {
-                    api.edit(session, action.post, action.text)
-                }
-            }.onSuccess { edited ->
+            io { api.edit(session, edit.post, edit.text) }.onSuccess { edited ->
                 if (closed) return@onSuccess
-                postAction = null
-                for (active in path) {
-                    update(active) {
-                        it.copy(
-                            posts = it.posts.mapNotNull { post -> if (post.id == action.post.id) edited else post },
-                            root = if (it.root?.id == action.post.id) edited else it.root,
-                        )
-                    }
+                edits.remove(target.key)
+                replacePost(edit.post.id, edited)
+                refresh(target, quiet = true)
+            }.onFailure {
+                if (!handleExpired(it) && target.key in edits) {
+                    edits[target.key] = edit.copy(error = "Couldn’t save this change. Try again.")
                 }
-                if (action.deleting && target?.root?.id == action.post.id) back()
+            }
+        }
+    }
+
+    fun startDelete(post: Post) {
+        if (owns(post)) deletion = PostDeletion(post)
+    }
+
+    fun closeDeletion() {
+        if (deletion?.busy == false) deletion = null
+    }
+
+    fun confirmDeletion() {
+        val pending = deletion ?: return
+        if (pending.busy) return
+        deletion = pending.copy(busy = true, error = null)
+        scope.launch {
+            io { api.delete(session, pending.post) }.onSuccess {
+                if (closed) return@onSuccess
+                deletion = null
+                replacePost(pending.post.id, null)
+                if (target?.root?.id == pending.post.id) back()
                 target?.let { refresh(it, quiet = true) }
             }.onFailure {
-                if (!handleExpired(it)) {
-                    postAction = action.copy(error = "Couldn’t save this change. Try again.")
-                }
+                if (!handleExpired(it)) deletion = pending.copy(error = "Couldn’t delete this message. Try again.")
+            }
+        }
+    }
+
+    /** Swaps the post [id] for [replacement] in every open conversation, or removes it if there is none. */
+    private fun replacePost(id: String, replacement: Post?) {
+        for (active in path) {
+            update(active) {
+                it.copy(
+                    posts = it.posts.mapNotNull { post -> if (post.id == id) replacement else post },
+                    root = if (it.root?.id == id) replacement else it.root,
+                )
             }
         }
     }

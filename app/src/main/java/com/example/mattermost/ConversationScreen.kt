@@ -7,6 +7,7 @@ import android.widget.Toast
 import android.net.Uri
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
@@ -52,7 +53,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.gestures.scrollBy
@@ -482,7 +487,7 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
         SuggestionOverlay(slot, Modifier.align(Alignment.BottomCenter))
         }
     }
-    chat.postAction?.let { PostActionDialog(it, chat) }
+    chat.deletion?.let { DeleteDialog(it, chat) }
     actionsFor?.let { shown ->
         val post = current(shown)
         if (post == null) actionsFor = null
@@ -855,36 +860,22 @@ private fun ThreadLink(replies: Int, open: () -> Unit) {
 }
 
 @Composable
-private fun PostActionDialog(action: PostAction, chat: ChatController) {
+private fun DeleteDialog(deletion: PostDeletion, chat: ChatController) {
     AlertDialog(
-        onDismissRequest = chat::closePostAction,
-        title = { Text(if (action.deleting) "Delete message?" else "Edit message") },
+        onDismissRequest = chat::closeDeletion,
+        title = { Text("Delete message?") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (action.deleting) {
-                    Text("This removes the message for everyone.")
-                } else {
-                    OutlinedTextField(
-                        value = action.text,
-                        onValueChange = chat::editPostAction,
-                        label = { Text("Message") },
-                        enabled = !action.busy,
-                        modifier = Modifier.fillMaxWidth(),
-                        maxLines = 6,
-                    )
-                }
-                if (action.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                action.error?.let { ErrorMessage(it) }
+                Text("This removes the message for everyone.")
+                if (deletion.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                deletion.error?.let { ErrorMessage(it) }
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = chat::confirmPostAction,
-                enabled = !action.busy && (action.deleting || action.text.isNotBlank() || action.post.files.isNotEmpty()),
-            ) { Text(if (action.deleting) "Delete" else "Save") }
+            TextButton(onClick = chat::confirmDeletion, enabled = !deletion.busy) { Text("Delete") }
         },
         dismissButton = {
-            TextButton(onClick = chat::closePostAction, enabled = !action.busy) { Text("Cancel") }
+            TextButton(onClick = chat::closeDeletion, enabled = !deletion.busy) { Text("Cancel") }
         },
     )
 }
@@ -892,6 +883,11 @@ private fun PostActionDialog(action: PostAction, chat: ChatController) {
 @Composable
 private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionSlot) {
     val draft = chat.draft(target)
+    // A message being edited takes the field, and the send button saves it; the draft waits untouched until it's done.
+    val editing = chat.editing(target)
+    val text = editing?.text ?: draft.message
+    val locked = draft.sending || editing?.busy == true
+    val setText: (String) -> Unit = { if (editing != null) chat.changeEdit(target, it) else chat.edit(target, it) }
     // The pickers live here rather than in the attach sheet, which closes while they're open.
     val context = LocalContext.current
     var attaching by remember { mutableStateOf(false) }
@@ -937,18 +933,26 @@ private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionS
     )
     // The field keeps the cursor; the draft stays the source of truth for the text (it changes after sending
     // and when a saved draft is restored).
-    var field by remember(target.key) { mutableStateOf(TextFieldValue(draft.message, TextRange(draft.message.length))) }
-    val value = if (field.text == draft.message) field else TextFieldValue(draft.message, TextRange(draft.message.length))
-    val commandInput = if (draft.sending || !value.selection.collapsed) null
+    var field by remember(target.key) { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
+    val value = if (field.text == text) field else TextFieldValue(text, TextRange(text.length))
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(editing?.post?.id) {
+        if (editing != null) {
+            focus.requestFocus()
+            keyboard?.show()
+        }
+    }
+    val commandInput = if (locked || editing != null || !value.selection.collapsed) null
     else commandInput(value.text, value.selection.start)
     LaunchedEffect(target.key, commandInput) { chat.suggestCommands(target, commandInput) }
     val commands = chat.commands?.takeIf { it.key == target.key && it.input == commandInput && it.options.isNotEmpty() }
-    val query = if (draft.sending || !value.selection.collapsed) null else findMention(value.text, value.selection.start)
+    val query = if (locked || !value.selection.collapsed) null else findMention(value.text, value.selection.start)
     LaunchedEffect(target.key, query) { chat.suggestMentions(target, query) }
     // The list of the last key stays until the one for this key arrives, instead of being gone for a moment.
     val mentions = chat.mentions?.takeIf { it.key == target.key && query != null && it.options.isNotEmpty() }
         ?.takeIf { commands == null }
-    val emojiQuery = if (draft.sending || !value.selection.collapsed || query != null || commands != null) null
+    val emojiQuery = if (locked || !value.selection.collapsed || query != null || commands != null) null
     else findEmoji(value.text, value.selection.start)
     val emojis = LocalEmojis.current
     val emojiOptions = remember(emojiQuery?.prefix, emojis, chat.recentEmoji) {
@@ -957,7 +961,8 @@ private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionS
     // On the chat background, so that the field sits with the messages it adds to.
     Surface(color = MaterialTheme.colorScheme.chatBackground) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp)) {
-            if (draft.files.isNotEmpty()) FlowRow(
+            if (editing != null) EditBar(editing, onCancel = { chat.cancelEdit(target) })
+            if (editing == null && draft.files.isNotEmpty()) FlowRow(
                 Modifier.padding(horizontal = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -974,11 +979,12 @@ private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionS
                     )
                 }
             }
-            draft.error?.let { ErrorMessage(it, Modifier.padding(bottom = 6.dp)) }
-            if (draft.unknownCommand) TextButton(onClick = { chat.send(target, asMessage = true) }) {
+            editing?.error?.let { ErrorMessage(it, Modifier.padding(bottom = 6.dp)) }
+            if (editing == null) draft.error?.let { ErrorMessage(it, Modifier.padding(bottom = 6.dp)) }
+            if (editing == null && draft.unknownCommand) TextButton(onClick = { chat.send(target, asMessage = true) }) {
                 Text("Send as a message")
             }
-            draft.progress?.let {
+            draft.progress?.takeIf { editing == null }?.let {
                 Text(it, Modifier.padding(start = 4.dp, bottom = 4.dp), style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val uploaded = chat.uploadProgress(target)
@@ -992,27 +998,27 @@ private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionS
                 if (commands != null || mentions != null || emojiQuery != null && emojiOptions.isNotEmpty()) ({
                     commands?.let { suggestions ->
                         CommandList(suggestions.options) { option ->
-                            val text = "/${option.complete} "
-                            field = TextFieldValue(text, TextRange(text.length))
-                            chat.edit(target, text)
+                            val completed = "/${option.complete} "
+                            field = TextFieldValue(completed, TextRange(completed.length))
+                            setText(completed)
                         }
                     }
                     mentions?.let { suggestions ->
                         MentionList(suggestions.options) { option ->
                             val edit = completeMention(value.text, query ?: suggestions.query, option.handle)
                             field = TextFieldValue(edit.text, TextRange(edit.cursor))
-                            chat.edit(target, edit.text)
+                            setText(edit.text)
                         }
                     }
                     if (emojiQuery != null && emojiOptions.isNotEmpty()) EmojiList(emojiOptions) { name ->
                         val edit = completeEmoji(value.text, emojiQuery, name)
                         field = TextFieldValue(edit.text, TextRange(edit.cursor))
-                        chat.edit(target, edit.text)
+                        setText(edit.text)
                     }
                 }) else null
             SideEffect { slot.content = suggestions }
             DisposableEffect(slot) { onDispose { slot.content = null } }
-            val canSend = !draft.sending && (draft.message.isNotBlank() || draft.files.isNotEmpty())
+            val canSend = !locked && (text.isNotBlank() || (if (editing != null) editing.post.files else draft.files).isNotEmpty())
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Surface(Modifier.weight(1f), shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.bubble) {
                     Row(verticalAlignment = Alignment.Bottom) {
@@ -1021,11 +1027,11 @@ private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionS
                             onValueChange = {
                                 // Typing waits until the message is sent. The field stays editable, though: a
                                 // read-only one gives up the keyboard, which would close and open again.
-                                if (draft.sending && it.text != draft.message) return@TextField
+                                if (locked && it.text != text) return@TextField
                                 field = it
-                                if (it.text != draft.message) chat.edit(target, it.text)
+                                if (it.text != text) setText(it.text)
                             },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).focusRequester(focus),
                             placeholder = {
                                 Text(if (target.root == null) "Message ${target.channel.title}" else "Reply",
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1041,7 +1047,7 @@ private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionS
                                 disabledIndicatorColor = Color.Transparent,
                             ),
                         )
-                        if (chat.attachmentsAllowed) IconButton(
+                        if (chat.attachmentsAllowed && editing == null) IconButton(
                             onClick = { attaching = true },
                             enabled = !draft.sending && draft.files.size < 5,
                             modifier = Modifier.padding(bottom = 4.dp, end = 4.dp),
@@ -1049,7 +1055,7 @@ private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionS
                     }
                 }
                 FilledIconButton(
-                    onClick = { chat.send(target) },
+                    onClick = { if (editing != null) chat.saveEdit(target) else chat.send(target) },
                     enabled = canSend,
                     // As tall as the field while it holds one line, and level with its last line as it grows.
                     modifier = Modifier.size(56.dp),
@@ -1062,11 +1068,33 @@ private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionS
                         disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                     ),
                 ) {
-                    if (draft.sending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp,
+                    if (locked) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    else if (editing != null) Icon(Icons.Filled.Check, "Save")
                     else Icon(Icons.AutoMirrored.Filled.Send, "Send")
                 }
             }
+        }
+    }
+}
+
+/** Above the field while it holds a message being edited: what is being edited, and a way out. */
+@Composable
+private fun EditBar(edit: PostEdit, onCancel: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 12.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(rememberVectorPainter(Icons.Filled.Edit), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+        Column(Modifier.weight(1f)) {
+            Text("Editing message", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            val original = edit.post.message.lines().joinToString(" ").trim()
+            if (original.isNotEmpty()) Text(original, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        IconButton(onClick = onCancel, enabled = !edit.busy) {
+            Icon(Icons.Filled.Close, "Cancel editing", tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
