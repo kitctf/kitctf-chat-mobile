@@ -516,12 +516,17 @@ internal class ChatController(
     }
 
     /** Opens the conversation on screen, which reads it; coming back from it shows the next one. */
-    fun catchUpOpen() {
+    fun catchUpOpen() = openCatchUpConversation(null)
+
+    /** Like [catchUpOpen], but scrolls to [post], the message that was tapped. */
+    fun catchUpOpenAt(post: Post) = openCatchUpConversation(post)
+
+    private fun openCatchUpConversation(post: Post?) {
         val state = catchUp ?: return
         val channel = state.current ?: return
         catchUp = state.copy(index = state.index + 1, read = state.read + 1)
         loadCatchUp()
-        openChannel(channel, state.teamId)
+        if (post == null) openChannel(channel, state.teamId) else openChannelAt(channel, post.id)
     }
 
     fun closeCatchUp() {

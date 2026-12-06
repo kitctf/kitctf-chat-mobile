@@ -191,6 +191,16 @@ internal val ColorScheme.ownBubble: Color get() = if (isDark) Color(0xFF47282A) 
 /** Links in messages: the primary red, which on the dark scheme's bubbles needs to be paler to be read. */
 internal val ColorScheme.link: Color get() = if (isDark) Color(0xFFFF8A85) else primary
 
+/** What marking something read looks like in Catch up: a green that isn't the accent red, which would read as a warning. */
+internal val ColorScheme.caughtUp: Color get() = if (isDark) Color(0xFF3E9E78) else Color(0xFF2E7D5B)
+
+internal val ColorScheme.onCaughtUp: Color get() = Color.White
+
+/** What leaving something unread looks like in Catch up: a calm blue, so it doesn't read as an error or as done. */
+internal val ColorScheme.keptUnread: Color get() = if (isDark) Color(0xFF4A7FC1) else Color(0xFF3566A8)
+
+internal val ColorScheme.onKeptUnread: Color get() = Color.White
+
 internal val ColorScheme.inset: Color get() = onSurface.copy(alpha = if (isDark) 0.08f else 0.05f)
 
 private val lightNames = listOf(0xFFB3261E, 0xFF9A4F00, 0xFF7A6300, 0xFF2E7D32, 0xFF00796B, 0xFF1565C0, 0xFF5E35B1, 0xFFAD1457)
@@ -275,6 +285,21 @@ internal fun ErrorMessage(message: String, modifier: Modifier = Modifier, retry:
             Text(message, Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 8.dp),
                 style = MaterialTheme.typography.bodyMedium)
             if (retry != null) TextButton(onClick = retry) { Text("Retry") }
+        }
+    }
+}
+
+/** The pill that names the day above messages sent at [time]. */
+@Composable
+internal fun DayDivider(time: Long) {
+    Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.bubble) {
+            Text(
+                dayLabel(time),
+                Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

@@ -606,20 +606,6 @@ private fun JumpButton(visible: Boolean, unseen: Boolean, modifier: Modifier, on
 }
 
 @Composable
-private fun DayDivider(time: Long) {
-    Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
-        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.bubble) {
-            Text(
-                dayLabel(time),
-                Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-@Composable
 private fun NewMessagesDivider() {
     LabelledDivider("New messages", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primary)
 }
