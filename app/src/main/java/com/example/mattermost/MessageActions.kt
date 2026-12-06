@@ -118,7 +118,6 @@ internal fun MessageActionSheet(
     post: Post,
     chat: ChatController,
     target: ChatTarget,
-    canReply: Boolean,
     onDismiss: () -> Unit,
     onPickReaction: () -> Unit,
 ) {
@@ -180,12 +179,6 @@ internal fun MessageActionSheet(
             } else Box(Modifier.padding(top = 8.dp))
             HorizontalDivider(Modifier.padding(bottom = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
 
-            if (canReply && !post.ephemeral) Action(AppIcons.Thread, "Reply in thread") {
-                act { chat.openThread(target, post) }
-            }
-            if (!post.ephemeral && !post.system && !target.channel.archived) Action(AppIcons.Reply, "Quote") {
-                act { chat.quote(target, post) }
-            }
             if (!post.ephemeral && chat.canMarkUnread(target, post)) Action(AppIcons.MarkUnread, "Mark as unread") {
                 act { chat.markUnread(target, post) }
             }

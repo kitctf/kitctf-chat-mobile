@@ -28,6 +28,9 @@ import androidx.compose.material3.InputChip
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -505,7 +508,6 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
         if (post == null) actionsFor = null
         else MessageActionSheet(
             post, chat, target,
-            canReply = !isThread,
             onDismiss = { actionsFor = null },
             onPickReaction = { reactingTo = post },
         )
@@ -828,7 +830,8 @@ private fun SwipeToQuote(onQuote: (() -> Unit)?, modifier: Modifier, content: @C
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val quote by rememberUpdatedState(onQuote)
-    Box(modifier.pointerInput(commit) {
+    // The swipe has no alternative for screen readers, which get an action instead.
+    Box(modifier.semantics { customActions = listOf(CustomAccessibilityAction("Quote") { quote(); true }) }.pointerInput(commit) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             // Only a pull to the right; the other way is left for others to use.
