@@ -58,6 +58,23 @@ internal object Downloads {
     }
 
     /**
+     * Whether the document [saved] still exists: false once the user deleted it, null if the Files app won't say, as
+     * for a copy saved before the app kept its access.
+     */
+    fun exists(context: Context, saved: Uri): Boolean? = try {
+        context.contentResolver.query(saved, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)
+            ?.use { it.moveToFirst() }
+    } catch (_: SecurityException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        false
+    } catch (_: java.io.FileNotFoundException) {
+        false
+    } catch (_: RuntimeException) {
+        null
+    }
+
+    /**
      * Opens the Files app at the folder holding [saved], a document the user saved, falling back to opening the
      * document itself when the folder can't be worked out. False if nothing could open.
      */

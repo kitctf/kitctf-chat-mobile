@@ -32,6 +32,13 @@ internal class SavedFileStore(context: Context, server: Server, user: Person) {
         preferences.edit().putString(KEY, json.toString()).apply()
     }
 
+    @Synchronized
+    fun remove(id: String) {
+        val rows = read().filter { it.first != id }
+        val json = JSONArray(rows.map { (file, saved) -> JSONObject().put("id", file).put("uri", saved.toString()) })
+        preferences.edit().putString(KEY, json.toString()).apply()
+    }
+
     private companion object {
         const val KEY = "files"
         const val LIMIT = 500

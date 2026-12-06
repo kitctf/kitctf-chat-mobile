@@ -112,6 +112,12 @@ internal class ChatController(
     /** Where the user saved copies of attachments, by file ID. */
     val savedFiles = mutableStateMapOf<String, Uri>().apply { putAll(savedStore.read()) }
 
+    /** Forgets the saved copy of [file], such as after the user deleted it. */
+    fun forgetSaved(file: FileInfo) {
+        savedFiles.remove(file.id)
+        savedStore.remove(file.id)
+    }
+
     fun markSaved(file: FileInfo, uri: Uri) {
         savedFiles[file.id] = uri
         savedStore.add(file.id, uri)

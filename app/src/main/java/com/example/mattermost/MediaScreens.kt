@@ -302,6 +302,10 @@ private fun AttachmentFile(chat: ChatController, file: FileInfo) {
     var busy by remember(file.id) { mutableStateOf(false) }
     val type = Downloads.type(file)
     val saved = chat.savedFiles[file.id]
+    // The user may have deleted the copy since: then the file is just a download again.
+    LaunchedEffect(saved) {
+        if (saved != null && io { Downloads.exists(context, saved) }.getOrNull() == false) chat.forgetSaved(file)
+    }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(type)) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         busy = true
