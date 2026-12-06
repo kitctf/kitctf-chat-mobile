@@ -16,10 +16,12 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.example.mattermost"
+        applicationId = "de.kitctf.chat"
         minSdk = 24
         targetSdk = 35
-        versionCode = git("rev-list", "--count", "HEAD")?.toIntOrNull() ?: 1
+        // Above any version code the official Mattermost app has had, including its per-ABI builds (up to 8,000,000
+        // plus its own number), so that this app can replace KITCTF Chat in place.
+        versionCode = 10_000_000 + (git("rev-list", "--count", "HEAD")?.toIntOrNull() ?: 1)
         versionName = "0.1.0-" + (git("rev-parse", "--short", "HEAD") ?: "unknown")
         buildConfigField("String", "DEFAULT_SERVER", "\"https://chat.kitctf.de\"")
         // The Firebase project that delivers push notifications. The default is Mattermost's own, whose public
@@ -38,8 +40,25 @@ android {
         }
     }
 
+    // Release builds are signed with the key of the existing KITCTF Chat app when its details are given, which is
+    // what lets Android install this app over that one. Pass them as Gradle properties (for example in
+    // ~/.gradle/gradle.properties): release.keystore (a path), release.storePassword, release.keyAlias and
+    // release.keyPassword. Without them the release APK is left unsigned.
+    val releaseKeystore = providers.gradleProperty("release.keystore").orNull
+    if (releaseKeystore != null) {
+        signingConfigs.create("release") {
+            storeFile = file(releaseKeystore)
+            storePassword = providers.gradleProperty("release.storePassword").get()
+            keyAlias = providers.gradleProperty("release.keyAlias").get()
+            keyPassword = providers.gradleProperty("release.keyPassword").orElse(providers.gradleProperty("release.storePassword")).get()
+        }
+    }
+
     buildTypes {
+        if (releaseKeystore != null) release { signingConfig = signingConfigs.getByName("release") }
         debug {
+            // A separate app, so that a debug build installs next to the real one and has its own sign-in.
+            applicationIdSuffix = ".debug"
             buildConfigField("String", "DEFAULT_SERVER", "\"http://localhost:8065\"")
         }
     }

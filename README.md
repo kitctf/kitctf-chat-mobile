@@ -21,13 +21,13 @@ Install JDK 17 or 21 and Android SDK Platform 35, then open the project in Andro
 ./gradlew assembleDebug
 ```
 
-Set `ANDROID_HOME` to your Android SDK directory, or set `sdk.dir` in an untracked `local.properties` file. The debug APK is written to `app/build/outputs/apk/debug/`.
+Set `ANDROID_HOME` to your Android SDK directory, or set `sdk.dir` in an untracked `local.properties` file. The debug APK is written to `app/build/outputs/apk/debug/`. It is a separate app, `de.kitctf.chat.debug` ("KITCTF Chat (debug)"), so it installs next to the real one and signs in on its own.
 
 ## Push notifications
 
 The app receives notifications through Firebase Cloud Messaging. Like the KITCTF build of the official app, it uses Mattermost's own Firebase project (the public values from the official app's `google-services.json`, set in `app/build.gradle.kts`), so the Mattermost push proxy that the server is configured with, which sends with that project's credentials, can reach it. The server needs nothing else for this app. Mattermost has rotated that key before; if a fresh install gets no token (`API key expired` in the log), copy the current key from the official repository.
 
-To use your own Firebase project, register an Android app with the package `com.example.mattermost` and set `firebase.apiKey`, `firebase.appId`, `firebase.projectId` and `firebase.senderId` (from its `google-services.json`) as Gradle properties, for example in `~/.gradle/gradle.properties`. Your own push proxy must then send with that project's service account.
+To use your own Firebase project, register an Android app with the package `de.kitctf.chat` and set `firebase.apiKey`, `firebase.appId`, `firebase.projectId` and `firebase.senderId` (from its `google-services.json`) as Gradle properties, for example in `~/.gradle/gradle.properties`. Your own push proxy must then send with that project's service account.
 
 Android 13 and later ask for the notification permission once after sign-in.
 

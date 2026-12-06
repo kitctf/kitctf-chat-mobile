@@ -9,7 +9,7 @@ Setup (the VM reaches this machine at 10.0.2.2; the app's token is whatever you 
 
     dev/vm-ssh.sh mmctl config set EmailSettings.SendPushNotifications true
     dev/vm-ssh.sh mmctl config set EmailSettings.PushNotificationServer http://10.0.2.2:8092
-    adb shell am broadcast -a com.example.mattermost.DEBUG_TOKEN -n com.example.mattermost/.DebugPushReceiver --es token test-token
+    adb shell am broadcast -a com.example.mattermost.DEBUG_TOKEN -n de.kitctf.chat.debug/com.example.mattermost.DebugPushReceiver --es token test-token
     dev/mock-push-proxy.py            # then message the signed-in user from another account
 
 Only notifications for a token that was registered this way are delivered. Set ANDROID_SERIAL to pick the device.
@@ -45,7 +45,7 @@ def firebase_data(push):
 def deliver(data):
     text = json.dumps(data)
     command = (
-        "am broadcast -a com.example.mattermost.DEBUG_PUSH -n com.example.mattermost/.DebugPushReceiver --es data "
+        "am broadcast -a com.example.mattermost.DEBUG_PUSH -n de.kitctf.chat.debug/com.example.mattermost.DebugPushReceiver --es data "
         + shlex.quote(text)
     )
     result = subprocess.run([ADB, "-s", SERIAL, "shell", command], capture_output=True, text=True)
