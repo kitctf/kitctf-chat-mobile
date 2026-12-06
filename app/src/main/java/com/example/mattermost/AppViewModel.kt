@@ -59,15 +59,37 @@ internal class AppViewModel(
     init {
         viewModelScope.launch { io { Shares.sweep(application) } }
         viewModelScope.launch {
-            val stored = io { store.load() }.getOrNull()
-            if (stored == null) {
+            val saved = io { store.load() }.getOrNull()
+            if (saved == null) {
                 screen = Screen.Connecting(BuildConfig.DEFAULT_SERVER)
             } else {
-                // The server's limits may have changed since the last sign-in; if it can't be asked, the stored ones do.
-                val saved = io { api.withServerLimits(stored).also { if (it.server != stored.server) store.save(it) } }
-                    .getOrDefault(stored)
                 session = saved
-                loadWorkspace(saved)
+                // The server's limits may have changed since the last sign-in; the stored ones serve until then.
+                launch {
+                    io { api.withServerLimits(saved) }.onSuccess { refreshed ->
+                        if (session === saved && refreshed.server != saved.server) {
+                            saved.server = refreshed.server
+                            io { store.save(saved) }
+                        }
+                    }
+                }
+                val context = getApplication<Application>()
+                val cached = io { WorkspaceCache(context, saved).read() }.getOrNull()
+                if (cached == null) {
+                    loadWorkspace(saved)
+                } else {
+                    // The last channel list at once; the current one loads behind it.
+                    person = cached.person
+                    io {
+                        val drafts = DraftStore(context, saved.server, cached.person)
+                        drafts to drafts.read()
+                    }.onSuccess { (draftStore, drafts) ->
+                        if (session === saved && chat == null) chat = createChat(saved, cached.person, draftStore, drafts)
+                    }
+                    if (session === saved) screen = cached.workspace
+                    // The person is asked for again too, so that a change to their name shows up.
+                    loadWorkspace(saved, knownPerson = null, current = cached.workspace)
+                }
             }
         }
     }
@@ -273,39 +295,8 @@ internal class AppViewModel(
             }.onSuccess { (user, workspace, draftStore, drafts) ->
                 if (session !== active || expiring) return@onSuccess
                 person = user
-                if (chat == null && draftStore != null) {
-                    chat = ChatController(
-                        api, active, user, context.contentResolver, viewModelScope, draftStore,
-                        SavedFileStore(context, active.server, user), drafts,
-                        knownChannels = { (screen as? Screen.Channels)?.channels.orEmpty() },
-                        onUnauthorized = { expire(active) },
-                        onDirectoryChanged = {
-                            val state = screen as? Screen.Channels
-                            if (session === active && state != null && !workspaceLoading && !expiring) {
-                                viewModelScope.launch { loadWorkspace(active, current = state, quiet = true) }
-                            }
-                        },
-                        updateChannel = { id, change ->
-                            val state = screen as? Screen.Channels
-                            val index = state?.channels?.indexOfFirst { it.id == id } ?: -1
-                            if (state != null && index >= 0) {
-                                val channels = state.channels.toMutableList().apply { this[index] = change(this[index]) }
-                                screen = state.copy(channels = channels.sortedWith(channelOrder))
-                            }
-                            index >= 0
-                        },
-                    ).also { controller ->
-                        controller.loadEmoji(context.assets)
-                        saved.get<String>(SAVED_PATH)?.let(controller::restorePath)
-                        viewModelScope.launch {
-                            snapshotFlow { controller.savedPath() }.collect { saved[SAVED_PATH] = it }
-                        }
-                        pendingShare?.let(controller::startShare)
-                        pendingShare = null
-                        pendingLink?.let(controller::openExternalLink)
-                        pendingLink = null
-                    }
-                }
+                if (chat == null && draftStore != null) chat = createChat(active, user, draftStore, drafts)
+                io { runCatching { WorkspaceCache(context, active).write(user, workspace) } }
                 screen = workspace
             }.onFailure {
                 if (session !== active || expiring) return@onFailure
@@ -317,6 +308,47 @@ internal class AppViewModel(
             }
         } finally {
             workspaceLoading = false
+        }
+    }
+
+    /** The controller for the signed-in user's conversations, started with what was left open and any share or link. */
+    private fun createChat(
+        active: Session,
+        user: Person,
+        draftStore: DraftStore,
+        drafts: Map<String, Draft>,
+    ): ChatController {
+        val context = getApplication<Application>()
+        return ChatController(
+            api, active, user, context.contentResolver, viewModelScope, draftStore,
+            SavedFileStore(context, active.server, user), drafts,
+            knownChannels = { (screen as? Screen.Channels)?.channels.orEmpty() },
+            onUnauthorized = { expire(active) },
+            onDirectoryChanged = {
+                val state = screen as? Screen.Channels
+                if (session === active && state != null && !workspaceLoading && !expiring) {
+                    viewModelScope.launch { loadWorkspace(active, current = state, quiet = true) }
+                }
+            },
+            updateChannel = { id, change ->
+                val state = screen as? Screen.Channels
+                val index = state?.channels?.indexOfFirst { it.id == id } ?: -1
+                if (state != null && index >= 0) {
+                    val channels = state.channels.toMutableList().apply { this[index] = change(this[index]) }
+                    screen = state.copy(channels = channels.sortedWith(channelOrder))
+                }
+                index >= 0
+            },
+        ).also { controller ->
+            controller.loadEmoji(context.assets)
+            saved.get<String>(SAVED_PATH)?.let(controller::restorePath)
+            viewModelScope.launch {
+                snapshotFlow { controller.savedPath() }.collect { saved[SAVED_PATH] = it }
+            }
+            pendingShare?.let(controller::startShare)
+            pendingShare = null
+            pendingLink?.let(controller::openExternalLink)
+            pendingLink = null
         }
     }
 
@@ -337,6 +369,7 @@ internal class AppViewModel(
             screen = previous.copy(error = "Couldn’t clear this session. Try signing out again.")
             return
         }
+        io { runCatching { WorkspaceCache(getApplication(), active).clear() } }
         chat?.close()
         chat = null
         saved.remove<String>(SAVED_PATH)

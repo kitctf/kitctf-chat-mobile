@@ -61,7 +61,10 @@ internal data class Server(
     val maxFileSize: Long = 50L * 1024 * 1024,
 )
 
-internal class Session(val server: Server, val token: String)
+/** The signed-in user's token and server. The server's limits can be updated after the app has started. */
+internal class Session(server: Server, val token: String) {
+    @Volatile var server: Server = server
+}
 /** Like a chat app's list: favourites on top, then the conversation with the latest message first. */
 internal val channelOrder: Comparator<Channel> = compareByDescending<Channel> { it.favorite }
     .thenByDescending { it.lastPost }
