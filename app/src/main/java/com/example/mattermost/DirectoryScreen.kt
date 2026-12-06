@@ -21,6 +21,8 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -83,6 +85,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -108,10 +111,14 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
     var tab by rememberSaveable { mutableIntStateOf(CHANNEL_TAB) }
     val sections = remember(state.channels, state.categories, model.reversed) { sidebar(state.channels, state.categories, model.reversed) }
     val tabs = remember(sections) { listOf(inTab(sections, direct = false), inTab(sections, direct = true)) }
-    val shown = if (tabbed) tabs[tab] else sections
     val lists = listOf(rememberLazyListState(), rememberLazyListState())
     // Rearranging the sidebar: drag the handles to reorder, also into other categories.
     var reordering by rememberSaveable { mutableStateOf(false) }
+    // The tabs are pages that can also be swiped between; the tab bar and the pager follow each other.
+    val pager = rememberPagerState(initialPage = tab) { 2 }
+    // The pager is off screen while rearranging, and catches up afterwards.
+    LaunchedEffect(tab, reordering) { if (!reordering && pager.currentPage != tab) pager.animateScrollToPage(tab) }
+    LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.collect { tab = it } }
     // The name of a new category while it is being typed, null when none is.
     var naming by rememberSaveable { mutableStateOf<String?>(null) }
     val organizable = chat != null && chat.share == null && state.team != null && state.categories.isNotEmpty()
@@ -226,7 +233,7 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                     }
                 },
             )
-            if (tabbed) ConversationTabs(tabs, tab) { tab = it }
+            if (tabbed) ConversationTabs(tabs, if (reordering) tab else pager.currentPage) { tab = it }
             // Out of the list, so that it stays in sight however far the list is scrolled.
             chat?.share?.let { share -> ShareBanner(share, chat) }
         } },
@@ -243,100 +250,107 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
             onRefresh = { if (!reordering) model.refresh() },
             modifier = Modifier.fillMaxSize().padding(padding),
         ) {
-            LazyColumn(Modifier.fillMaxSize().touchStopsScroll(list), list,
-                contentPadding = PaddingValues(bottom = 88.dp)) {
-                if (reordering) {
-                    item(key = "rearrange-hint") { RearrangeHint() }
-                    val byId = state.channels.associateBy { it.id }
-                    items(arranged, key = { it.key }) { entry ->
-                        ReorderableItem(reorderState, key = entry.key) { dragging ->
-                            when (entry) {
-                                is SidebarEntry.Heading -> CategoryHeading(entry.category, Modifier, toggle = null, backwards = entry.category.id in model.reversed, onSort = sortBy(entry.category))
-                                is SidebarEntry.Row -> {
-                                    val started = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
-                                    val stopped = {
-                                        model.saveCategories(
-                                            rearrangedCategories(state.categories, state.channels, original, arranged, directTab),
+            // Each tab is a page that can be swiped to, but the list being rearranged is one page of its own.
+            val content: @Composable (Int) -> Unit = { page ->
+                val pageShown = if (tabbed) tabs[page] else sections
+                val pageList = lists[if (tabbed) page else CHANNEL_TAB]
+                LazyColumn(Modifier.fillMaxSize().touchStopsScroll(pageList), pageList,
+                    contentPadding = PaddingValues(bottom = 88.dp)) {
+                    if (reordering) {
+                        item(key = "rearrange-hint") { RearrangeHint() }
+                        val byId = state.channels.associateBy { it.id }
+                        items(arranged, key = { it.key }) { entry ->
+                            ReorderableItem(reorderState, key = entry.key) { dragging ->
+                                when (entry) {
+                                    is SidebarEntry.Heading -> CategoryHeading(entry.category, Modifier, toggle = null, backwards = entry.category.id in model.reversed, onSort = sortBy(entry.category))
+                                    is SidebarEntry.Row -> {
+                                        val started = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                        val stopped = {
+                                            model.saveCategories(
+                                                rearrangedCategories(state.categories, state.channels, original, arranged, directTab),
+                                            )
+                                        }
+                                        // The handle drags at once; the rest of the row after a press and hold, so that a swipe still scrolls.
+                                        RearrangeRow(
+                                            byId[entry.channel.id] ?: entry.channel, chat, dragging,
+                                            Modifier.longPressDraggableHandle(onDragStarted = { started() }, onDragStopped = { stopped() }),
+                                            Modifier.draggableHandle(onDragStarted = { started() }, onDragStopped = { stopped() }),
                                         )
                                     }
-                                    // The handle drags at once; the rest of the row after a press and hold, so that a swipe still scrolls.
-                                    RearrangeRow(
-                                        byId[entry.channel.id] ?: entry.channel, chat, dragging,
-                                        Modifier.longPressDraggableHandle(onDragStarted = { started() }, onDragStopped = { stopped() }),
-                                        Modifier.draggableHandle(onDragStarted = { started() }, onDragStopped = { stopped() }),
-                                    )
                                 }
                             }
                         }
+                        return@LazyColumn
                     }
-                    return@LazyColumn
-                }
-                if (chat != null && state.team != null && chat.share == null) item(key = "search") {
-                    Surface(
-                        onClick = chat::openMessageSearch,
-                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 2.dp),
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    ) {
-                        Row(
-                            Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                    if (chat != null && state.team != null && chat.share == null) item(key = "search") {
+                        Surface(
+                            onClick = chat::openMessageSearch,
+                            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 2.dp),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         ) {
-                            Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("Search messages", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Row(
+                                Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("Search messages", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
-                }
-                val unread = state.channels.count { it.unread || it.mentions > 0 }
-                if (chat != null && chat.share == null && unread > 0) item(key = "catch-up") {
-                    CatchUpBanner(unread, Modifier.animateItem()) { chat.openCatchUp(state.channels, state.team?.id) }
-                }
-                state.error?.let {
-                    item { ErrorMessage(it, Modifier.padding(16.dp), model::refresh) }
-                }
-                if (!state.busy && state.error == null && tabbed && tab == DIRECT_TAB && shown.isEmpty()) {
-                    item {
-                        EmptyState(
-                            AppIcons.NewMessage,
-                            "No direct messages yet",
-                            action = if (chat != null && chat.share == null) "New message" to chat::startSearch else null,
-                        )
+                    val unread = state.channels.count { it.unread || it.mentions > 0 }
+                    if (chat != null && chat.share == null && unread > 0) item(key = "catch-up") {
+                        CatchUpBanner(unread, Modifier.animateItem()) { chat.openCatchUp(state.channels, state.team?.id) }
                     }
-                } else if (!state.busy && state.error == null && shown.isEmpty()) {
-                    item {
-                        EmptyState(
-                            AppIcons.Channel,
-                            if (state.team == null) "No teams yet" else "No joined channels",
-                            "Channel access comes from your KITCTF groups.",
-                            action = if (chat != null && state.team != null) "Browse channels" to chat::openChannelBrowse else null,
-                        )
+                    state.error?.let {
+                        item { ErrorMessage(it, Modifier.padding(16.dp), model::refresh) }
                     }
-                }
-                // A tab with a single category needs no heading for it.
-                val headings = shown.size > 1
-                for (section in shown) {
-                    val category = section.category
-                    if (headings && category != null) item(key = "category:${category.id}") {
-                        CategoryHeading(category, Modifier.animateItem(), toggle = { model.setCollapsed(category, !category.collapsed) },
-                            backwards = category.id in model.reversed, onSort = sortBy(category))
+                    if (!state.busy && state.error == null && tabbed && page == DIRECT_TAB && pageShown.isEmpty()) {
+                        item {
+                            EmptyState(
+                                AppIcons.NewMessage,
+                                "No direct messages yet",
+                                action = if (chat != null && chat.share == null) "New message" to chat::startSearch else null,
+                            )
+                        }
+                    } else if (!state.busy && state.error == null && pageShown.isEmpty()) {
+                        item {
+                            EmptyState(
+                                AppIcons.Channel,
+                                if (state.team == null) "No teams yet" else "No joined channels",
+                                "Channel access comes from your KITCTF groups.",
+                                action = if (chat != null && state.team != null) "Browse channels" to chat::openChannelBrowse else null,
+                            )
+                        }
                     }
-                    // A collapsed category still shows what's unread in it, like in the web app.
-                    val rows = if (headings && category?.collapsed == true) section.channels.filter { it.unread || it.mentions > 0 }
-                    else section.channels
-                    items(rows, key = { it.id }) { channel ->
-                        // Favourites and muting belong to a team's sidebar, which the list without a team doesn't have.
-                        val organize = chat != null && chat.share == null && state.team != null
-                        DirectoryRow(channel, chat, Modifier.animateItem(),
-                            organize = organize,
-                            reorder = if (organizable) ({ reordering = true }) else null,
-                            leave = chat?.takeIf { it.share == null }?.let { { it.leave(channel) } }) {
-                            if (chat?.share != null) chat.shareTo(channel, state.team?.id)
-                            else chat?.openChannel(channel, state.team?.id)
+                    // A tab with a single category needs no heading for it.
+                    val headings = pageShown.size > 1
+                    for (section in pageShown) {
+                        val category = section.category
+                        if (headings && category != null) item(key = "category:${category.id}") {
+                            CategoryHeading(category, Modifier.animateItem(), toggle = { model.setCollapsed(category, !category.collapsed) },
+                                backwards = category.id in model.reversed, onSort = sortBy(category))
+                        }
+                        // A collapsed category still shows what's unread in it, like in the web app.
+                        val rows = if (headings && category?.collapsed == true) section.channels.filter { it.unread || it.mentions > 0 }
+                        else section.channels
+                        items(rows, key = { it.id }) { channel ->
+                            // Favourites and muting belong to a team's sidebar, which the list without a team doesn't have.
+                            val organize = chat != null && chat.share == null && state.team != null
+                            DirectoryRow(channel, chat, Modifier.animateItem(),
+                                organize = organize,
+                                reorder = if (organizable) ({ reordering = true }) else null,
+                                leave = chat?.takeIf { it.share == null }?.let { { it.leave(channel) } }) {
+                                if (chat?.share != null) chat.shareTo(channel, state.team?.id)
+                                else chat?.openChannel(channel, state.team?.id)
+                            }
                         }
                     }
                 }
             }
+            if (tabbed && !reordering) HorizontalPager(pager, Modifier.fillMaxSize(), key = { it }) { content(it) }
+            else content(if (tabbed) tab else CHANNEL_TAB)
         }
     }
 
