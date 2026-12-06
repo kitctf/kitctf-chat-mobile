@@ -30,14 +30,28 @@ jobs:
         run: |
           args=()
           if [ -n "$DEV_KEYSTORE" ]; then
-            echo "$DEV_KEYSTORE" | base64 -d > "$RUNNER_TEMP/kitctf_chat_dev.keystore"
+            keystore="$RUNNER_TEMP/kitctf_chat_dev.keystore"
+            if ! echo "$DEV_KEYSTORE" | base64 -d > "$keystore"; then
+              echo "::error::DEV_KEYSTORE is not valid base64"
+              exit 1
+            fi
+            # Say what is wrong with the key before Gradle fails on it.
+            if ! listing=$(keytool -list -keystore "$keystore" -storepass "$DEV_PASSWORD" -alias kitctf_chat_dev 2>&1); then
+              echo "::error::The dev keystore can't be used: $(echo "$listing" | head -n 3 | tr '\n' ' ')"
+              exit 1
+            fi
             args=(
-              -Pdev.keystore="$RUNNER_TEMP/kitctf_chat_dev.keystore"
+              -Pdev.keystore="$keystore"
               -Pdev.storePassword="$DEV_PASSWORD"
               -Pdev.keyAlias=kitctf_chat_dev
             )
           fi
-          ./gradlew testDebugUnitTest assembleDev "${args[@]}"
+          status=0
+          ./gradlew testDebugUnitTest assembleDev "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/build.log" || status=$?
+          if [ "$status" -ne 0 ]; then
+            echo "::error::Gradle failed: $(grep -A4 'What went wrong' "$RUNNER_TEMP/build.log" | tr '\n' ' ')"
+            exit "$status"
+          fi
         env:
           DEV_KEYSTORE: ${{ secrets.DEV_KEYSTORE }}
           DEV_PASSWORD: ${{ secrets.DEV_PASSWORD }}
