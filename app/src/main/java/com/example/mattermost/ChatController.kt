@@ -58,6 +58,7 @@ internal class ChatController(
     private val content: ContentResolver,
     private val scope: CoroutineScope,
     private val draftStore: DraftStore,
+    private val savedStore: SavedFileStore,
     initialDrafts: Map<String, Draft>,
     private val knownChannels: () -> List<Channel>,
     private val onUnauthorized: () -> Unit,
@@ -108,8 +109,13 @@ internal class ChatController(
     private val ephemeral = mutableStateMapOf<String, List<Post>>()
     // How much of a draft's attachments has been uploaded, from 0 to 1, while it is being sent.
     private val uploadProgress = mutableStateMapOf<String, Float>()
-    /** Where the user saved copies of attachments this session, by file ID. */
-    val savedFiles = mutableStateMapOf<String, Uri>()
+    /** Where the user saved copies of attachments, by file ID. */
+    val savedFiles = mutableStateMapOf<String, Uri>().apply { putAll(savedStore.read()) }
+
+    fun markSaved(file: FileInfo, uri: Uri) {
+        savedFiles[file.id] = uri
+        savedStore.add(file.id, uri)
+    }
     var info: ChannelInfo? by mutableStateOf(null)
         private set
     private var infoJob: Job? = null

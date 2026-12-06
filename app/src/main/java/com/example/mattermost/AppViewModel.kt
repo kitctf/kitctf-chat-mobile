@@ -271,7 +271,8 @@ internal class AppViewModel(
                 person = user
                 if (chat == null && draftStore != null) {
                     chat = ChatController(
-                        api, active, user, context.contentResolver, viewModelScope, draftStore, drafts,
+                        api, active, user, context.contentResolver, viewModelScope, draftStore,
+                        SavedFileStore(context, active.server, user), drafts,
                         knownChannels = { (screen as? Screen.Channels)?.channels.orEmpty() },
                         onUnauthorized = { expire(active) },
                         onDirectoryChanged = {

@@ -308,7 +308,14 @@ private fun AttachmentFile(chat: ChatController, file: FileInfo) {
         status = null
         scope.launch {
             io { Downloads.save(chat, context, file, uri) }
-                .onSuccess { chat.savedFiles[file.id] = uri }
+                .onSuccess {
+                    // Lets the app still open the copy itself after a restart, if the Files app allows it.
+                    runCatching {
+                        context.contentResolver.takePersistableUriPermission(uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                    }
+                    chat.markSaved(file, uri)
+                }
                 .onFailure {
                     chat.reportMediaError(it)
                     status = "Couldn’t save this file"
