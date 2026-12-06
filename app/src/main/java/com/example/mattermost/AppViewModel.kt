@@ -344,6 +344,28 @@ internal class AppViewModel(
     }
 
     /** Tells the server where this session's notifications go, now and whenever the app comes back. */
+    /** What registering for notifications said, for the user to read; null when there is nothing to show. */
+    var pushStatus: String? by mutableStateOf(null)
+        private set
+    private var pushBusy = false
+
+    /** Registers this sign-in for notifications from scratch, with a new token, and says how it went. */
+    fun registerNotifications() {
+        val active = session ?: return
+        if (pushBusy) return
+        pushBusy = true
+        pushStatus = "Registering…"
+        viewModelScope.launch {
+            val result = io { Push.register(getApplication(), api, active, force = true) }
+            pushBusy = false
+            pushStatus = result.fold({ it.message }, { "Couldn’t register: ${it.message ?: it.javaClass.simpleName}" })
+        }
+    }
+
+    fun dismissPushStatus() {
+        if (!pushBusy) pushStatus = null
+    }
+
     fun syncPush() {
         val active = session ?: return
         if (expiring) return

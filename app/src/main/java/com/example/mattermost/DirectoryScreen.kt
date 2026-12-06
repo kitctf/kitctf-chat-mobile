@@ -104,6 +104,14 @@ import androidx.compose.ui.unit.dp
 internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: ChatController?) {
     var menuOpen by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    model.pushStatus?.let { status ->
+        AlertDialog(
+            onDismissRequest = model::dismissPushStatus,
+            title = { Text("Notifications") },
+            text = { Text(status) },
+            confirmButton = { TextButton(onClick = model::dismissPushStatus) { Text("OK") } },
+        )
+    }
     var teamOpen by remember { mutableStateOf(false) }
     // Channels and direct messages in tabs of their own, in the categories of the user's sidebar. Without a team
     // there are only direct messages.
@@ -222,6 +230,7 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                             }
                             if (Push.available || BuildConfig.DEBUG) {
                                 MenuItem("Notification settings", AppIcons.Notifications) { pick { Push.openSettings(context) } }
+                                MenuItem("Re-register notifications", rememberVectorPainter(Icons.Filled.Refresh)) { pick(model::registerNotifications) }
                             }
                             MenuItem("Refresh", rememberVectorPainter(Icons.Filled.Refresh)) { pick(model::refresh) }
                             HorizontalDivider()

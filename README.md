@@ -29,7 +29,7 @@ The app receives notifications through Firebase Cloud Messaging. Like the KITCTF
 
 To use your own Firebase project, register an Android app with the package `de.kitctf.chat` and set `firebase.apiKey`, `firebase.appId`, `firebase.projectId` and `firebase.senderId` (from its `google-services.json`) as Gradle properties, for example in `~/.gradle/gradle.properties`. Your own push proxy must then send with that project's service account.
 
-Android 13 and later ask for the notification permission once after sign-in.
+Android 13 and later ask for the notification permission once after sign-in, and never again if it was denied: use "Notification settings" in the menu to allow it. The app registers its token on every start and says nothing when that fails. If notifications don't arrive, "Re-register notifications" in the menu starts over with a new token and shows what went wrong, such as no token from Google, a refused registration or Android blocking the app. The same errors go to the log under the tag `Push`.
 
 To try notifications against the dev VM, `dev/mock-push-proxy.py` plays the push proxy and passes what the server sends to a debug build with `adb`; its header explains the setup. The VM's server only sends a push to a user who isn't active, so set the user's status to offline first.
 
