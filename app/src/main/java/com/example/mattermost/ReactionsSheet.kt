@@ -55,14 +55,10 @@ internal fun ReactionsSheet(post: Post, emoji: String, chat: ChatController, onD
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        // As tall as the screen up to the status bar, so that it keeps its size from one emoji to the next: it opens
-        // half-way, and dragging it or scrolling the list brings up the rest.
+        // Keeps its size from one emoji to the next: it opens half-way, and dragging it or scrolling the list brings up
+        // the rest.
         val statusBar = WindowInsets.statusBars.getTop(LocalDensity.current)
-        Column(Modifier.fillMaxWidth().layout { measurable, constraints ->
-            val height = (constraints.maxHeight - statusBar).coerceAtLeast(0)
-            val placeable = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
-            layout(placeable.width, placeable.height) { placeable.place(0, 0) }
-        }) {
+        Column(Modifier.fillMaxWidth().sheetHeight(statusBar)) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -133,4 +129,11 @@ internal fun ReactionsSheet(post: Post, emoji: String, chat: ChatController, onD
             }
         }
     }
+}
+
+/** As tall as the screen up to the status bar, [statusBar] pixels high, so that a sheet keeps its size. */
+internal fun Modifier.sheetHeight(statusBar: Int): Modifier = layout { measurable, constraints ->
+    val height = (constraints.maxHeight - statusBar).coerceAtLeast(0)
+    val placeable = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
 }

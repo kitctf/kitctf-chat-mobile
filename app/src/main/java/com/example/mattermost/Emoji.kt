@@ -1,5 +1,9 @@
 package com.example.mattermost
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
@@ -25,7 +29,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -174,73 +177,78 @@ internal fun EmojiPicker(recent: List<String>, onDismiss: () -> Unit, onPick: (S
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        TextField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = { Text("Find an emoji") },
-            leadingIcon = { Icon(Icons.Filled.Search, null) },
-            singleLine = true,
-            shape = CircleShape,
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent,
-            ),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        )
-        if (emojis.table == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp))
-        else if (items.isEmpty()) Text("No matching emojis.", Modifier.padding(16.dp))
-        val grid = rememberLazyGridState()
-        val scope = rememberCoroutineScope()
-        val sections = remember(items) {
-            items.withIndex().mapNotNull { (index, item) -> (item as? PickerItem.Header)?.let { index to it } }
-        }
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(48.dp),
-            state = grid,
-            modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp).touchStopsScroll(grid),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-        ) {
-            items(
-                items,
-                key = { item -> if (item is PickerItem.Choice) "${item.section}:${item.name}" else (item as PickerItem.Header).label },
-                span = { item -> GridItemSpan(if (item is PickerItem.Header) maxLineSpan else 1) },
-            ) { item ->
-                when (item) {
-                    is PickerItem.Header -> Text(
-                        item.label,
-                        Modifier.padding(start = 4.dp, top = 12.dp, bottom = 4.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                    is PickerItem.Choice -> Box(
-                        Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).clickable { onPick(item.name) }
-                            .semantics { contentDescription = ":${item.name}:" },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        ProvideTextStyle(MaterialTheme.typography.headlineSmall) { EmojiGlyph(item.name, 30.dp) }
+        // The same size whatever it shows, like the reactions sheet: the grid fills what the search field and the
+        // tabs leave.
+        val statusBar = WindowInsets.statusBars.getTop(LocalDensity.current)
+        Column(Modifier.fillMaxWidth().sheetHeight(statusBar)) {
+            TextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("Find an emoji") },
+                leadingIcon = { Icon(Icons.Filled.Search, null) },
+                singleLine = true,
+                shape = CircleShape,
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                ),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            )
+            if (emojis.table == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp))
+            else if (items.isEmpty()) Text("No matching emojis.", Modifier.padding(16.dp))
+            val grid = rememberLazyGridState()
+            val scope = rememberCoroutineScope()
+            val sections = remember(items) {
+                items.withIndex().mapNotNull { (index, item) -> (item as? PickerItem.Header)?.let { index to it } }
+            }
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(48.dp),
+                state = grid,
+                modifier = Modifier.fillMaxWidth().weight(1f).touchStopsScroll(grid),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                items(
+                    items,
+                    key = { item -> if (item is PickerItem.Choice) "${item.section}:${item.name}" else (item as PickerItem.Header).label },
+                    span = { item -> GridItemSpan(if (item is PickerItem.Header) maxLineSpan else 1) },
+                ) { item ->
+                    when (item) {
+                        is PickerItem.Header -> Text(
+                            item.label,
+                            Modifier.padding(start = 4.dp, top = 12.dp, bottom = 4.dp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        is PickerItem.Choice -> Box(
+                            Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).clickable { onPick(item.name) }
+                                .semantics { contentDescription = ":${item.name}:" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            ProvideTextStyle(MaterialTheme.typography.headlineSmall) { EmojiGlyph(item.name, 30.dp) }
+                        }
                     }
                 }
             }
-        }
-        if (sections.size > 1) {
-            // The section whose heading was last scrolled past.
-            val current by remember(sections) {
-                derivedStateOf { sections.lastOrNull { it.first <= grid.firstVisibleItemIndex }?.first ?: sections.first().first }
-            }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).selectableGroup()) {
-                sections.forEach { (index, header) ->
-                    val selected = index == current
-                    Box(
-                        Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(8.dp))
-                            .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
-                            .selectable(selected, role = Role.Tab) { scope.launch { grid.scrollToItem(index) } }
-                            .semantics { contentDescription = header.label },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        ProvideTextStyle(MaterialTheme.typography.titleMedium) { EmojiGlyph(header.icon, 22.dp) }
+            if (sections.size > 1) {
+                // The section whose heading was last scrolled past.
+                val current by remember(sections) {
+                    derivedStateOf { sections.lastOrNull { it.first <= grid.firstVisibleItemIndex }?.first ?: sections.first().first }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).selectableGroup()) {
+                    sections.forEach { (index, header) ->
+                        val selected = index == current
+                        Box(
+                            Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(8.dp))
+                                .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                                .selectable(selected, role = Role.Tab) { scope.launch { grid.scrollToItem(index) } }
+                                .semantics { contentDescription = header.label },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            ProvideTextStyle(MaterialTheme.typography.titleMedium) { EmojiGlyph(header.icon, 22.dp) }
+                        }
                     }
                 }
             }
