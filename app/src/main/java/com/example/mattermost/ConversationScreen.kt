@@ -747,7 +747,7 @@ private fun MessageRow(
                                 val (visual, other) = post.files.partition { it.isVisual }
                                 if (visual.isNotEmpty()) MediaGallery(chat, visual) { chat.openMedia(post, it) }
                                 other.forEach { file ->
-                                    key(file.id) { AttachmentTile(chat, file) { chat.openMedia(post, file) } }
+                                    key(file.id) { AttachmentTile(chat, file, post) { chat.openMedia(post, file) } }
                                 }
                             }
                         }

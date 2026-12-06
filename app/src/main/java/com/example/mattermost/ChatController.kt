@@ -25,7 +25,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** A download under way: [percent] of it has arrived, null until the first bytes or if its size isn't known. */
-internal class Transfer(val file: FileInfo, val saveTo: Uri?, val handle: DownloadHandle) {
+internal class Transfer(
+    val file: FileInfo,
+    val saveTo: Uri?,
+    val handle: DownloadHandle,
+    /** The message the file is attached to, and the conversation it is in if the app knows it. */
+    val postId: String? = null,
+    val channel: Channel? = null,
+) {
     var percent: Int? by mutableStateOf(null)
 }
 
@@ -152,10 +159,11 @@ internal class ChatController(
      * Downloads [file] to open it, or into [saveTo], a document the user picked. It goes on in the background: what
      * the row shows comes from [transfers], so it shows the progress again when the user comes back to it.
      */
-    fun startTransfer(context: Context, file: FileInfo, saveTo: Uri? = null) {
+    fun startTransfer(context: Context, file: FileInfo, saveTo: Uri? = null, post: Post? = null) {
         if (closed || file.id in transfers) return
         val app = context.applicationContext
-        val transfer = Transfer(file, saveTo, DownloadHandle())
+        val channel = post?.let { p -> knownChannels().firstOrNull { it.id == p.channelId } }
+        val transfer = Transfer(file, saveTo, DownloadHandle(), post?.id, channel)
         transfers[file.id] = transfer
         finished.remove(file.id)
         scope.launch {
@@ -187,6 +195,12 @@ internal class ChatController(
                 else notice = "Couldn’t download ${file.name}."
             }
         }
+    }
+
+    /** Shows the message that [transfer]'s file is attached to, in its conversation or thread. */
+    fun showTransferMessage(transfer: Transfer) {
+        val id = transfer.postId ?: return
+        scope.launch { openPostLink(id) }
     }
 
     fun cancelTransfer(fileId: String) {

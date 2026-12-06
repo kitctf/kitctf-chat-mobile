@@ -189,12 +189,12 @@ internal fun LinkPreviewCard(chat: ChatController, preview: LinkPreview, onOpenI
 }
 
 @Composable
-internal fun AttachmentTile(chat: ChatController, file: FileInfo, onOpen: () -> Unit) {
+internal fun AttachmentTile(chat: ChatController, file: FileInfo, post: Post, onOpen: () -> Unit) {
     if (file.isVideo) {
         FileRow(file, rememberVectorPainter(Icons.Filled.PlayArrow), "Video", Modifier.clickable(onClickLabel = "Play video", onClick = onOpen))
         return
     }
-    AttachmentFile(chat, file)
+    AttachmentFile(chat, file, post)
 }
 
 /** How many tiles each row of a message's gallery of [count] pictures has; the last tile stands in for the rest. */
@@ -298,7 +298,7 @@ private fun FileRow(
  * saves a copy wherever the user picks, and once it has, shows that copy's folder in the Files app.
  */
 @Composable
-private fun AttachmentFile(chat: ChatController, file: FileInfo) {
+private fun AttachmentFile(chat: ChatController, file: FileInfo, post: Post) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var status by remember(file.id) { mutableStateOf<String?>(null) }
@@ -324,12 +324,12 @@ private fun AttachmentFile(chat: ChatController, file: FileInfo) {
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(type)) { uri ->
         if (uri != null) {
             status = null
-            chat.startTransfer(context, file, uri)
+            chat.startTransfer(context, file, uri, post)
         }
     }
     val open = {
         status = null
-        chat.startTransfer(context, file)
+        chat.startTransfer(context, file, post = post)
     }
     // What became of a download that was started from here, or from here before the user left and came back.
     val end = chat.finished[file.id]
