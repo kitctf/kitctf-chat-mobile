@@ -1,5 +1,15 @@
 package com.example.mattermost
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.semantics.Role
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import android.content.res.AssetManager
 import android.graphics.Bitmap
@@ -97,6 +107,19 @@ internal val emojiCategories = listOf(
     "flags" to "Flags",
 )
 
+/** The emoji that stands for each category in the picker's tabs. */
+private val categoryIcons = mapOf(
+    "smileys-emotion" to "grinning",
+    "people-body" to "wave",
+    "animals-nature" to "bear",
+    "food-drink" to "hamburger",
+    "travel-places" to "car",
+    "activities" to "soccer",
+    "objects" to "bulb",
+    "symbols" to "symbols",
+    "flags" to "checkered_flag",
+)
+
 /** A custom emoji's image, or its `:name:` until the image loads or if it can't. */
 @Composable
 internal fun CustomEmojiImage(emoji: CustomEmoji, size: Dp = 22.dp, modifier: Modifier = Modifier) {
@@ -131,11 +154,15 @@ internal fun emojiSuggestions(prefix: String, recent: List<String>, emojis: Emoj
 }
 
 private sealed interface PickerItem {
-    data class Header(val label: String) : PickerItem
+    /** A section's heading; [icon] is the name of the emoji its tab shows. */
+    data class Header(val label: String, val icon: String) : PickerItem
     data class Choice(val name: String, val section: String) : PickerItem
 }
 
-/** Picks an emoji by name: recent ones first, then custom ones, then Mattermost's by category. */
+/**
+ * Picks an emoji by name: recent ones first, then custom ones, then Mattermost's by category. Tabs along the bottom
+ * jump to each section and show which one is in view.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun EmojiPicker(recent: List<String>, onDismiss: () -> Unit, onPick: (String) -> Unit) {
@@ -165,6 +192,10 @@ internal fun EmojiPicker(recent: List<String>, onDismiss: () -> Unit, onPick: (S
         if (emojis.table == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp))
         else if (items.isEmpty()) Text("No matching emojis.", Modifier.padding(16.dp))
         val grid = rememberLazyGridState()
+        val scope = rememberCoroutineScope()
+        val sections = remember(items) {
+            items.withIndex().mapNotNull { (index, item) -> (item as? PickerItem.Header)?.let { index to it } }
+        }
         LazyVerticalGrid(
             columns = GridCells.Adaptive(48.dp),
             state = grid,
@@ -193,6 +224,27 @@ internal fun EmojiPicker(recent: List<String>, onDismiss: () -> Unit, onPick: (S
                 }
             }
         }
+        if (sections.size > 1) {
+            // The section whose heading was last scrolled past.
+            val current by remember(sections) {
+                derivedStateOf { sections.lastOrNull { it.first <= grid.firstVisibleItemIndex }?.first ?: sections.first().first }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).selectableGroup()) {
+                sections.forEach { (index, header) ->
+                    val selected = index == current
+                    Box(
+                        Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(8.dp))
+                            .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                            .selectable(selected, role = Role.Tab) { scope.launch { grid.scrollToItem(index) } }
+                            .semantics { contentDescription = header.label },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        ProvideTextStyle(MaterialTheme.typography.titleMedium) { EmojiGlyph(header.icon, 22.dp) }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -209,18 +261,19 @@ private fun pickerItems(query: String, recent: List<String>, emojis: Emojis): Li
     val items = mutableListOf<PickerItem>()
     val known = recent.filter { it in table.glyphs || it in emojis.custom }
     if (known.isNotEmpty()) {
-        items += PickerItem.Header("Recently used")
+        items += PickerItem.Header("Recently used", "clock3")
         items += known.map { PickerItem.Choice(it, "recent") }
     }
     if (emojis.custom.isNotEmpty()) {
-        items += PickerItem.Header("Custom")
-        items += emojis.custom.keys.sorted().map { PickerItem.Choice(it, "custom") }
+        val custom = emojis.custom.keys.sorted()
+        items += PickerItem.Header("Custom", custom.first())
+        items += custom.map { PickerItem.Choice(it, "custom") }
     }
     val byCategory = table.pickable.groupBy { it.category }
     for ((category, label) in emojiCategories) {
         val entries = byCategory[category].orEmpty()
         if (entries.isEmpty()) continue
-        items += PickerItem.Header(label)
+        items += PickerItem.Header(label, categoryIcons.getValue(category))
         items += entries.map { PickerItem.Choice(it.name, category) }
     }
     return items
