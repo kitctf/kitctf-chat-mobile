@@ -60,6 +60,7 @@ internal class AppViewModel(
     // A share or link that arrived before the user signed in.
     private var pendingShare: IncomingShare? = null
     private var pendingLink: String? = null
+    private var pendingNotification: Intent? = null
 
     init {
         viewModelScope.launch { io { Shares.sweep(application) } }
@@ -69,6 +70,7 @@ internal class AppViewModel(
                 screen = Screen.Connecting(BuildConfig.DEFAULT_SERVER)
             } else {
                 session = saved
+                syncPush()
                 // The server's limits may have changed since the last sign-in; the stored ones serve until then.
                 launch {
                     io { api.withServerLimits(saved) }.onSuccess { refreshed ->
@@ -168,6 +170,7 @@ internal class AppViewModel(
                 ready to user
             }.onSuccess { (ready, user) ->
                 session = ready
+                syncPush()
                 loadWorkspace(ready, user)
             }.onFailure {
                 screen = Screen.SignIn(current.server, "Couldn’t finish signing in. Try again.")
@@ -269,10 +272,35 @@ internal class AppViewModel(
     }
 
     fun receiveIntent(intent: Intent) {
+        if (intent.action == Notifier.ACTION_OPEN) return openNotification(intent)
         if (intent.action != Intent.ACTION_VIEW) return receiveShare(intent)
         val url = intent.dataString ?: return
         val active = chat
         if (active != null) active.openExternalLink(url) else pendingLink = url
+    }
+
+    private fun openNotification(intent: Intent) {
+        val active = chat
+        if (active == null) pendingNotification = intent else showNotification(active, intent)
+    }
+
+    private fun showNotification(chat: ChatController, intent: Intent) {
+        val threads = intent.getBooleanExtra(Notifier.EXTRA_THREADS, false)
+        val root = intent.getStringExtra(Notifier.EXTRA_ROOT).orEmpty()
+        chat.openNotification(
+            intent.getStringExtra(Notifier.EXTRA_CHANNEL).orEmpty(),
+            if (threads) root else "",
+            intent.getStringExtra(Notifier.EXTRA_POST).orEmpty(),
+        )
+    }
+
+    /** Tells the server where this session's notifications go, now and whenever the app comes back. */
+    fun syncPush() {
+        val active = session ?: return
+        if (expiring) return
+        viewModelScope.launch {
+            io { Push.sync(getApplication(), api, active) }
+        }
     }
 
     private fun receiveShare(intent: Intent) {
@@ -352,6 +380,7 @@ internal class AppViewModel(
             SavedFileStore(context, active.server, user), AvatarStore(context, active.server, user), drafts,
             knownChannels = { (screen as? Screen.Channels)?.channels.orEmpty() },
             onUnauthorized = { expire(active) },
+            onRead = { conversation -> Notifier.cancel(context, conversation) },
             onDirectoryChanged = {
                 val state = screen as? Screen.Channels
                 if (session === active && state != null && !workspaceLoading && !expiring) {
@@ -377,6 +406,8 @@ internal class AppViewModel(
             pendingShare = null
             pendingLink?.let(controller::openExternalLink)
             pendingLink = null
+            pendingNotification?.let { showNotification(controller, it) }
+            pendingNotification = null
         }
     }
 
@@ -401,6 +432,7 @@ internal class AppViewModel(
         reversedStore?.let { store -> io { runCatching { store.clear() } } }
         reversedStore = null
         reversed = emptySet()
+        io { Push.forget(getApplication()) }
         person?.let { who -> io { runCatching { AvatarStore(getApplication(), active.server, who).clear() } } }
         chat?.close()
         chat = null
@@ -413,6 +445,7 @@ internal class AppViewModel(
             io { Shares.sweep(getApplication(), all = true) }
             pendingShare = null
             pendingLink = null
+            pendingNotification = null
         }
         expiring = false
         screen = Screen.SignIn(active.server, if (expired) "Your session expired. Sign in again." else null)

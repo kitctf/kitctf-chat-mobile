@@ -181,6 +181,8 @@ internal class MattermostApi {
         .build()
     // The server waits up to 30 seconds for a command's integration to answer.
     private val commandHttp = http.newBuilder().readTimeout(40, TimeUnit.SECONDS).build()
+    // A push notification has only a few seconds to be shown before Android stops the app again.
+    private val pushHttp = http.newBuilder().callTimeout(8, TimeUnit.SECONDS).build()
     private val json = "application/json; charset=utf-8".toMediaType()
 
     fun connect(address: ServerAddress): Server {
@@ -963,6 +965,58 @@ internal class MattermostApi {
             mentions = mentions?.let { list -> List(list.length()) { list.optString(it) }.toSet() }.orEmpty(),
         )
     }
+
+    /** Tells the server which device this session's push notifications go to, and whether Android lets it show them. */
+    fun attachDevice(session: Session, deviceId: String, disabled: Boolean, version: String) {
+        val payload = JSONObject()
+            .put("device_id", deviceId)
+            .put("device_notification_disabled", disabled.toString())
+            .put("mobile_version", version)
+        request(session.server.address, "/users/sessions/device", session.token,
+            payload.toString().toRequestBody(json), method = "PUT")
+    }
+
+    /** The public key with which the server signs its push notifications, if it does. */
+    fun signingKey(session: Session): String? =
+        JSONObject(request(session, "/config/client?format=old")).optString("AsymmetricSigningPublicKey").ifBlank { null }
+
+    /**
+     * Tells the server that [push] arrived, as every Mattermost app does. For a notification that carries only ids,
+     * the server answers with what it is about; for any other the answer is empty.
+     */
+    fun acknowledge(session: Session, push: PushMessage): Map<String, String> {
+        val payload = JSONObject()
+            .put("id", push.ackId)
+            .put("received_at", System.currentTimeMillis())
+            .put("platform", "android")
+            .put("type", push.type)
+            .put("post_id", push.postId)
+            .put("is_id_loaded", push.idLoaded)
+        val answer = request(session, "/notifications/ack", payload.toString().toRequestBody(json), pushHttp)
+        val row = runCatching { JSONObject(answer) }.getOrNull() ?: return emptyMap()
+        return row.keys().asSequence().filter { row.opt(it) is String }.associateWith { row.getString(it) }
+    }
+
+    /** Posts [message] to the channel, or as a reply in the thread [rootId] if it names one. */
+    fun reply(session: Session, channelId: String, rootId: String, message: String) {
+        val payload = JSONObject().put("channel_id", channelId).put("root_id", rootId).put("message", message)
+        request(session, "/posts?set_online=false", payload.toString().toRequestBody(json), pushHttp)
+    }
+
+    fun markViewed(session: Session, channelId: String) {
+        request(session, "/channels/members/me/view",
+            JSONObject().put("channel_id", channelId).put("collapsed_threads_supported", true).toString().toRequestBody(json), pushHttp)
+    }
+
+    /** A profile picture for a notification, which can't wait for a slow server. */
+    fun notificationImage(session: Session, userId: String): ByteArray? = runCatching {
+        val request = Request.Builder().url("${session.server.address.url}/api/v4/users/${Uri.encode(userId)}/image")
+            .header("Authorization", "Bearer ${session.token}").build()
+        pushHttp.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) null
+            else response.body?.takeIf { it.contentLength() <= 2 * 1024 * 1024 }?.bytes()
+        }
+    }.getOrNull()
 
     fun logout(session: Session) {
         request(session, "/users/logout", ByteArray(0).toRequestBody())

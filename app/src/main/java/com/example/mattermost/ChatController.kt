@@ -86,6 +86,8 @@ internal class ChatController(
     private val onDirectoryChanged: () -> Unit,
     // Changes a channel in the directory; false if the directory doesn't have it.
     private val updateChannel: (String, (Channel) -> Channel) -> Boolean,
+    // The user has read a channel, or a followed thread named by its root post; its notification can go.
+    private val onRead: (conversation: String) -> Unit = {},
 ) {
     var path: List<ChatTarget> by mutableStateOf(emptyList())
         private set
@@ -684,6 +686,27 @@ internal class ChatController(
             }
         }
         return true
+    }
+
+    /**
+     * Opens what a notification is about: the thread it names, or else the channel, at its first unread message.
+     * [rootId] is empty for a message outside a followed thread.
+     */
+    fun openNotification(channelId: String, rootId: String, postId: String) {
+        if (closed || channelId.isBlank()) return
+        scope.launch {
+            io {
+                val channel = knownChannels().firstOrNull { it.id == channelId } ?: api.channel(session, channelId, me)
+                channel to rootId.takeIf { it.isNotBlank() }?.let { api.post(session, it) }
+            }.onSuccess { (channel, root) ->
+                if (closed) return@onSuccess
+                if (root == null) openChannel(channel) else openThreadAt(channel, root, postId.ifBlank { root.id })
+            }.onFailure {
+                if (!handleExpired(it)) notice = if (it is HttpError && it.status in listOf(403, 404)) {
+                    "This conversation isn’t available to you."
+                } else "Couldn’t open this conversation. Try again."
+            }
+        }
     }
 
     /** Opens a link that Android handed to the app. */
@@ -1871,7 +1894,10 @@ internal class ChatController(
                         is LiveEvent.Ephemeral -> addEphemeral(event.post)
                         is LiveEvent.PostChanged -> onPostChanged(event)
                         is LiveEvent.DialogOpened -> notice = "This continues in Mattermost on the web or desktop."
-                        is LiveEvent.Viewed -> updateChannel(event.channelId) { it.copy(unread = false, mentions = 0) }
+                        is LiveEvent.Viewed -> {
+                            onRead(event.channelId)
+                            updateChannel(event.channelId) { it.copy(unread = false, mentions = 0) }
+                        }
                         is LiveEvent.ThreadChanged -> scheduleSync(
                             directory = false,
                             channel = event.rootId != null && target?.root?.id == event.rootId,
@@ -1968,6 +1994,7 @@ internal class ChatController(
                 else api.markViewed(session, target.channel)
             }.onSuccess {
                 seen[target.key] = time
+                onRead(target.key)
                 if (root != null) reloadInbox()
                 else if (!updateChannel(target.channel.id) { it.copy(unread = false, mentions = 0) }) onDirectoryChanged()
             }.onFailure { handleExpired(it) }

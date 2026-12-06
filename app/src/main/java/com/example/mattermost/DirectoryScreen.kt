@@ -220,6 +220,9 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                             if (chatLinksNeedApproval(context)) {
                                 MenuItem("Open chat links in this app", AppIcons.Link) { pick { openLinkSettings(context) } }
                             }
+                            if (Push.available || BuildConfig.DEBUG) {
+                                MenuItem("Notification settings", AppIcons.Notifications) { pick { Push.openSettings(context) } }
+                            }
                             MenuItem("Refresh", rememberVectorPainter(Icons.Filled.Refresh)) { pick(model::refresh) }
                             HorizontalDivider()
                             MenuItem("Sign out", AppIcons.Logout) { pick(model::signOut) }
