@@ -35,7 +35,9 @@ import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -99,11 +101,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** The conversations, with the settings over them while those are open. */
 @Composable
 internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: ChatController?) {
-    var menuOpen by remember { mutableStateOf(false) }
-    val context = LocalContext.current
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
     model.pushStatus?.let { status ->
         AlertDialog(
             onDismissRequest = model::dismissPushStatus,
@@ -112,6 +113,19 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
             confirmButton = { TextButton(onClick = model::dismissPushStatus) { Text("OK") } },
         )
     }
+    // The list stays where it was, and is left out of what accessibility services read while the settings cover it.
+    Box(Modifier.fillMaxSize()) {
+        Box(if (settingsOpen) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {
+            DirectoryList(state, model, chat, onOpenSettings = { settingsOpen = true })
+        }
+        if (settingsOpen) SettingsScreen(model, state.username) { settingsOpen = false }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DirectoryList(state: Screen.Channels, model: AppViewModel, chat: ChatController?, onOpenSettings: () -> Unit) {
+    var menuOpen by remember { mutableStateOf(false) }
     var teamOpen by remember { mutableStateOf(false) }
     // Channels and direct messages in tabs of their own, in the categories of the user's sidebar. Without a team
     // there are only direct messages.
@@ -223,23 +237,8 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                             if (chat != null && state.team != null) {
                                 MenuItem("Recent mentions", AppIcons.Mention) { pick(chat::openRecentMentions) }
                                 MenuItem("Browse channels", AppIcons.Channel) { pick(chat::openChannelBrowse) }
-                                if (organizable) MenuItem("Rearrange channels", AppIcons.MoveTo) { pick { reordering = true } }
                             }
-                            if (chatLinksNeedApproval(context)) {
-                                MenuItem("Open chat links in this app", AppIcons.Link) { pick { openLinkSettings(context) } }
-                            }
-                            if (Push.available || BuildConfig.DEBUG) {
-                                MenuItem("Notification settings", AppIcons.Notifications) { pick { Push.openSettings(context) } }
-                                MenuItem("Re-register notifications", rememberVectorPainter(Icons.Filled.Refresh)) { pick(model::registerNotifications) }
-                            }
-                            HorizontalDivider()
-                            MenuItem("Sign out", AppIcons.Logout) { pick(model::signOut) }
-                            Text(
-                                "Version ${BuildConfig.VERSION_NAME}",
-                                Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            MenuItem("Settings", rememberVectorPainter(Icons.Filled.Settings)) { pick(onOpenSettings) }
                         }
                     }
                 },
