@@ -100,37 +100,18 @@ internal object PushSignature {
     fun verify(signature: String, publicKey: String, ackId: String, deviceToken: String, nowSeconds: Long): Boolean = try {
         val parts = signature.split(".")
         require(parts.size == 3)
-        val header = JSONObject(String(decode(parts[0]), Charsets.UTF_8))
+        val header = JSONObject(String(decodeBase64(parts[0]), Charsets.UTF_8))
         require(header.optString("alg") == "ES256")
-        val key = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(decode(publicKey.filterNot { it.isWhitespace() })))
+        val key = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(decodeBase64(publicKey.filterNot { it.isWhitespace() })))
         val verifier = Signature.getInstance("SHA256withECDSA")
         verifier.initVerify(key)
         verifier.update("${parts[0]}.${parts[1]}".toByteArray(Charsets.US_ASCII))
-        val valid = verifier.verify(derOf(decode(parts[2])))
-        val claims = JSONObject(String(decode(parts[1]), Charsets.UTF_8))
+        val valid = verifier.verify(derOf(decodeBase64(parts[2])))
+        val claims = JSONObject(String(decodeBase64(parts[1]), Charsets.UTF_8))
         valid && claims.optString("ack_id") == ackId && claims.optString("device_id") == deviceToken &&
             (!claims.has("exp") || claims.getLong("exp") > nowSeconds)
     } catch (_: Exception) {
         false
-    }
-
-    /** Decodes Base64 of either alphabet, padded or not. */
-    private fun decode(text: String): ByteArray {
-        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-        val out = java.io.ByteArrayOutputStream()
-        var bits = 0
-        var count = 0
-        for (c in text.trimEnd('=')) {
-            val value = alphabet.indexOf(if (c == '-') '+' else if (c == '_') '/' else c)
-            require(value >= 0)
-            bits = bits shl 6 or value
-            count += 6
-            if (count >= 8) {
-                count -= 8
-                out.write(bits shr count and 0xff)
-            }
-        }
-        return out.toByteArray()
     }
 
     /** A JWT's signature is the two numbers side by side; Java wants them as a DER sequence. */
