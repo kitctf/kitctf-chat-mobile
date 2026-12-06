@@ -200,8 +200,10 @@ private fun ScreenBelowMedia(
 ) {
     when {
         info != null -> ChannelInfoScreen(chat, info)
-        target != null -> stateHolder.SaveableStateProvider(target.key) {
-            ConversationScreen(chat, target)
+        // A new screen for each conversation, rather than the last one's parts reused, which inside the box above
+        // left the old conversation on screen.
+        target != null -> key(target.key) {
+            stateHolder.SaveableStateProvider(target.key) { ConversationScreen(chat, target) }
         }
         chat.inboxOpen -> stateHolder.SaveableStateProvider("threads") {
             ThreadInboxScreen(chat, workspace.channels)
