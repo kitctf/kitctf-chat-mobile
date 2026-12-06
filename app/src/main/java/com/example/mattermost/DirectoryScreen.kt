@@ -157,6 +157,12 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                             MenuItem("Refresh", rememberVectorPainter(Icons.Filled.Refresh)) { pick(model::refresh) }
                             HorizontalDivider()
                             MenuItem("Sign out", AppIcons.Logout) { pick(model::signOut) }
+                            Text(
+                                "Version ${BuildConfig.VERSION_NAME}",
+                                Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 },

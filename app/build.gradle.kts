@@ -6,6 +6,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Each build says which commit it is, and counts up, so Android won't quietly replace a newer build with an older one.
+fun git(vararg args: String): String? = runCatching {
+    providers.exec { commandLine("git", *args) }.standardOutput.asText.get().trim()
+}.getOrNull()?.takeIf { it.isNotEmpty() }
+
 android {
     namespace = "com.example.mattermost"
     compileSdk = 35
@@ -14,8 +19,8 @@ android {
         applicationId = "com.example.mattermost"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = git("rev-list", "--count", "HEAD")?.toIntOrNull() ?: 1
+        versionName = "0.1.0-" + (git("rev-parse", "--short", "HEAD") ?: "unknown")
         buildConfigField("String", "DEFAULT_SERVER", "\"https://chat.kitctf.de\"")
     }
 
