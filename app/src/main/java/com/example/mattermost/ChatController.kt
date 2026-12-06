@@ -261,6 +261,10 @@ internal class ChatController(
     private val reading = mutableSetOf<String>()
     // Conversations the user marked unread: they stay unread until the user leaves them.
     private val heldUnread = mutableSetOf<String>()
+
+    // Followed threads opened from the inbox while the server counts them unread. Nothing visible may be newer than
+    // the server's last-viewed time (a deleted mention still counts), so reading one marks it read as of now.
+    private val flaggedUnread = mutableSetOf<String>()
     private var draftRevision = 0L
     private var inboxTeam: String? = null
     private var inboxAgain = false
@@ -395,7 +399,10 @@ internal class ChatController(
     }
 
     fun openInboxThread(channel: Channel, thread: FollowedThread) {
-        seen[thread.root.id] = thread.lastViewedAt
+        if (thread.unreadReplies > 0 || thread.unreadMentions > 0) {
+            seen.remove(thread.root.id)
+            flaggedUnread += thread.root.id
+        } else seen[thread.root.id] = thread.lastViewedAt
         val target = ChatTarget(channel, thread.root, inboxTeam)
         showThread(target, listOf(target), thread)
     }
@@ -1988,12 +1995,14 @@ internal class ChatController(
         val team = target.teamId
         if (target.root != null && (team == null || root?.following != true)) return
         if (!reading.add(target.key)) return
+        val stamp = if (target.key in flaggedUnread) maxOf(time, System.currentTimeMillis()) else time
         scope.launch {
             io {
-                if (team != null && root != null) api.markThreadViewed(session, team, root.id, time)
+                if (team != null && root != null) api.markThreadViewed(session, team, root.id, stamp)
                 else api.markViewed(session, target.channel)
             }.onSuccess {
-                seen[target.key] = time
+                seen[target.key] = stamp
+                flaggedUnread -= target.key
                 onRead(target.key)
                 if (root != null) reloadInbox()
                 else if (!updateChannel(target.channel.id) { it.copy(unread = false, mentions = 0) }) onDirectoryChanged()
