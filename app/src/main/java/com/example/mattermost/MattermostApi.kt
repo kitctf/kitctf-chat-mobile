@@ -93,10 +93,15 @@ internal data class SidebarSection(val category: Category?, val channels: List<C
 
 /**
  * Groups [channels] into [categories] in the server's order and sorts each like the web app: by the user's order,
- * by latest message, or by name, which is the default except for direct messages. Conversations in no category,
- * such as one joined a moment ago, join the default category for their kind.
+ * by latest message, or by name, which is the default except for direct messages. Those sorted by name or by
+ * latest message are listed back to front if their id is in [reversed]. Conversations in no category, such as one
+ * joined a moment ago, join the default category for their kind.
  */
-internal fun sidebar(channels: List<Channel>, categories: List<Category>): List<SidebarSection> {
+internal fun sidebar(
+    channels: List<Channel>,
+    categories: List<Category>,
+    reversed: Set<String> = emptySet(),
+): List<SidebarSection> {
     if (categories.isEmpty()) return listOf(SidebarSection(null, channels.sortedWith(channelOrder)))
     val byId = channels.associateBy { it.id }
     val placed = categories.flatMap { it.channelIds }.toSet()
@@ -109,11 +114,12 @@ internal fun sidebar(channels: List<Channel>, categories: List<Category>): List<
         }
         val members = category.channelIds.distinct().mapNotNull { byId[it] } + default
         val byName = compareBy<Channel> { it.name.lowercase(Locale.ROOT) }
-        SidebarSection(category, when (category.sorting.ifEmpty { if (category.isDirect) "recent" else "alpha" }) {
-            "manual" -> members
+        val sorted = when (category.sorting.ifEmpty { if (category.isDirect) "recent" else "alpha" }) {
+            "manual" -> return@map SidebarSection(category, members)
             "recent" -> members.sortedWith(compareByDescending<Channel> { it.lastPost }.then(byName))
             else -> members.sortedWith(byName)
-        })
+        }
+        SidebarSection(category, if (category.id in reversed) sorted.reversed() else sorted)
     }
     // Without a default category for them, they would be missing.
     val homeless = listOf(false, true).filter { direct ->

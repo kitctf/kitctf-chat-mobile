@@ -106,7 +106,7 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
     // there are only direct messages.
     val tabbed = state.team != null
     var tab by rememberSaveable { mutableIntStateOf(CHANNEL_TAB) }
-    val sections = remember(state.channels, state.categories) { sidebar(state.channels, state.categories) }
+    val sections = remember(state.channels, state.categories, model.reversed) { sidebar(state.channels, state.categories, model.reversed) }
     val tabs = remember(sections) { listOf(inTab(sections, direct = false), inTab(sections, direct = true)) }
     val shown = if (tabbed) tabs[tab] else sections
     val lists = listOf(rememberLazyListState(), rememberLazyListState())
@@ -118,12 +118,16 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
     if (reordering && !organizable) reordering = false
     BackHandler(enabled = reordering) { reordering = false }
     val haptics = LocalHapticFeedback.current
-    // How a category sorts: by name, by latest message or in the user's own order, which starts as it shows now.
+    // How a category sorts: by name or by latest message, either way round, or in the user's own order, which starts
+    // as it shows now. The server keeps what it sorts by; the direction is only kept on this device.
     val sortBy = { category: Category ->
-        if (!organizable) null else { sorting: String ->
-            val shown = sections.firstOrNull { it.category?.id == category.id }?.channels?.map { it.id }.orEmpty()
-            val ids = if (sorting == "manual") shown + category.channelIds.filter { it !in shown } else category.channelIds
-            model.saveCategories(listOf(category.copy(sorting = sorting, channelIds = ids)))
+        if (!organizable) null else { sorting: String, backwards: Boolean ->
+            model.setReversed(category.id, backwards)
+            if (sorting != sortingOf(category)) {
+                val shown = sections.firstOrNull { it.category?.id == category.id }?.channels?.map { it.id }.orEmpty()
+                val ids = if (sorting == "manual") shown + category.channelIds.filter { it !in shown } else category.channelIds
+                model.saveCategories(listOf(category.copy(sorting = sorting, channelIds = ids)))
+            }
         }
     }
     val directTab = tabbed && tab == DIRECT_TAB
@@ -247,7 +251,7 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                     items(arranged, key = { it.key }) { entry ->
                         ReorderableItem(reorderState, key = entry.key) { dragging ->
                             when (entry) {
-                                is SidebarEntry.Heading -> CategoryHeading(entry.category, Modifier, toggle = null, onSort = sortBy(entry.category))
+                                is SidebarEntry.Heading -> CategoryHeading(entry.category, Modifier, toggle = null, backwards = entry.category.id in model.reversed, onSort = sortBy(entry.category))
                                 is SidebarEntry.Row -> {
                                     val started = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
                                     val stopped = {
@@ -315,7 +319,7 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                     val category = section.category
                     if (headings && category != null) item(key = "category:${category.id}") {
                         CategoryHeading(category, Modifier.animateItem(), toggle = { model.setCollapsed(category, !category.collapsed) },
-                            onSort = sortBy(category))
+                            backwards = category.id in model.reversed, onSort = sortBy(category))
                     }
                     // A collapsed category still shows what's unread in it, like in the web app.
                     val rows = if (headings && category?.collapsed == true) section.channels.filter { it.unread || it.mentions > 0 }
@@ -367,10 +371,10 @@ private fun inTab(sections: List<SidebarSection>, direct: Boolean): List<Sidebar
 /** How a category sorts its conversations, with the label for it: the server's default is A–Z, or recent for direct messages. */
 private fun sortingOf(category: Category): String = category.sorting.ifEmpty { if (category.isDirect) "recent" else "alpha" }
 
-private fun sortingLabel(sorting: String): String = when (sorting) {
-    "recent" -> "Most recent"
+private fun sortingLabel(sorting: String, backwards: Boolean = false): String = when (sorting) {
+    "recent" -> if (backwards) "Oldest first" else "Most recent"
     "manual" -> "My order"
-    else -> "A–Z"
+    else -> if (backwards) "Z–A" else "A–Z"
 }
 
 /**
@@ -383,10 +387,13 @@ private fun CategoryHeading(
     category: Category,
     modifier: Modifier,
     toggle: (() -> Unit)?,
-    onSort: ((String) -> Unit)? = null,
+    backwards: Boolean = false,
+    onSort: ((String, Boolean) -> Unit)? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
     val sorting = sortingOf(category)
+    // The direction means nothing for the user's own order.
+    val reversed = backwards && sorting != "manual"
     Box(modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth()
@@ -421,7 +428,7 @@ private fun CategoryHeading(
                         .padding(start = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(sortingLabel(sorting), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    Text(sortingLabel(sorting, reversed), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                     Icon(Icons.Filled.ArrowDropDown, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
                 }
             }
@@ -429,13 +436,14 @@ private fun CategoryHeading(
         if (onSort != null) Box(Modifier.align(Alignment.TopEnd)) {
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 // The server keeps the direct messages category in its own order.
-                for (choice in listOf("alpha", "recent", "manual").filter { it != "manual" || !category.isDirect }) {
+                val choices = listOf("alpha" to false, "alpha" to true, "recent" to false, "recent" to true, "manual" to false)
+                for ((choice, back) in choices.filter { it.first != "manual" || !category.isDirect }) {
                     DropdownMenuItem(
-                        text = { Text(sortingLabel(choice)) },
-                        trailingIcon = { if (choice == sorting) Icon(Icons.Filled.Check, "Current") },
+                        text = { Text(sortingLabel(choice, back)) },
+                        trailingIcon = { if (choice == sorting && back == reversed) Icon(Icons.Filled.Check, "Current") },
                         onClick = {
                             menu = false
-                            if (choice != sorting) onSort(choice)
+                            if (choice != sorting || back != reversed) onSort(choice, back)
                         },
                     )
                 }

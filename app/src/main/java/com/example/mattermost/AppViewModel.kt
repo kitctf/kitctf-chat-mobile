@@ -52,6 +52,11 @@ internal class AppViewModel(
     var screen: Screen by mutableStateOf(Screen.Progress("Opening Mattermost…"))
         private set
 
+    /** The categories listed back to front on this device, by id. */
+    var reversed: Set<String> by mutableStateOf(emptySet())
+        private set
+    private var reversedStore: ReversedStore? = null
+
     // A share or link that arrived before the user signed in.
     private var pendingShare: IncomingShare? = null
     private var pendingLink: String? = null
@@ -80,6 +85,7 @@ internal class AppViewModel(
                 } else {
                     // The last channel list at once; the current one loads behind it.
                     person = cached.person
+                    loadReversed(saved, cached.person)
                     io {
                         val drafts = DraftStore(context, saved.server, cached.person)
                         drafts to drafts.read()
@@ -200,6 +206,8 @@ internal class AppViewModel(
         val state = screen as? Screen.Channels ?: return
         val team = state.team ?: return
         if (changed.isEmpty()) return
+        // The user's own order has no direction to reverse.
+        changed.filter { it.sorting == "manual" }.forEach { setReversed(it.id, false) }
         fun apply(categories: List<Category>) {
             val current = screen as? Screen.Channels ?: return
             if (current.team != team) return
@@ -220,6 +228,21 @@ internal class AppViewModel(
                 chat?.showNotice("Couldn’t save that change. Try again.")
             }
         }
+    }
+
+    private fun loadReversed(active: Session, user: Person) {
+        val store = ReversedStore(getApplication(), active.server, user)
+        reversedStore = store
+        viewModelScope.launch { io { store.read() }.onSuccess { if (reversedStore === store) reversed = it } }
+    }
+
+    /** Lists the category [id] back to front on this device, or in its usual direction again. */
+    fun setReversed(id: String, value: Boolean) {
+        val store = reversedStore ?: return
+        if ((id in reversed) == value) return
+        val updated = if (value) reversed + id else reversed - id
+        reversed = updated
+        viewModelScope.launch { io { store.write(updated) }.onFailure { chat?.showNotice("Couldn’t keep that direction. Try again.") } }
     }
 
     /** Makes a category of the user's own named [name], with nothing in it yet. */
@@ -299,6 +322,7 @@ internal class AppViewModel(
             }.onSuccess { (user, workspace, draftStore, drafts) ->
                 if (session !== active || expiring) return@onSuccess
                 person = user
+                if (reversedStore == null) loadReversed(active, user)
                 if (chat == null && draftStore != null) chat = createChat(active, user, draftStore, drafts)
                 io { runCatching { WorkspaceCache(context, active).write(user, workspace) } }
                 screen = workspace
@@ -374,6 +398,9 @@ internal class AppViewModel(
             return
         }
         io { runCatching { WorkspaceCache(getApplication(), active).clear() } }
+        reversedStore?.let { store -> io { runCatching { store.clear() } } }
+        reversedStore = null
+        reversed = emptySet()
         person?.let { who -> io { runCatching { AvatarStore(getApplication(), active.server, who).clear() } } }
         chat?.close()
         chat = null

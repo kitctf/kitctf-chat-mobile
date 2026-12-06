@@ -51,4 +51,15 @@ class SidebarTest {
         assertEquals(listOf(SidebarSection(null, listOf(bob, pwn, web, crypto, ada))),
             sidebar(listOf(pwn, crypto, web, ada, bob), emptyList()))
     }
+
+    @Test
+    fun listsAReversedCategoryBackToFrontUnlessItIsInTheUsersOrder() {
+        val categories = listOf(
+            category("names", listOf("pwn", "web", "crypto")),
+            category("latest", listOf("ada", "bob"), sorting = "recent"),
+            category("mine", listOf("pwn", "web", "crypto"), sorting = "manual"),
+        )
+        val sections = sidebar(listOf(pwn, crypto, web, ada, bob), categories, reversed = setOf("names", "latest", "mine"))
+        assertEquals(listOf(listOf(web, pwn, crypto), listOf(ada, bob), listOf(pwn, web, crypto)), sections.map { it.channels })
+    }
 }
