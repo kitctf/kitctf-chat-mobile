@@ -281,13 +281,19 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
     // skip past them; keep the message that was the newest where it was instead, so that the new ones follow it.
     val newest = posts.firstOrNull()?.id
     val shownNewest = remember(target.key) { arrayOfNulls<String>(1) }
+    // A message the user just sent shows at the bottom right away, in the frame it comes in, rather than below the
+    // screen until the list scrolls down to it.
     SideEffect {
         val before = shownNewest[0]
         shownNewest[0] = newest
         if (before == null || before == newest) return@SideEffect
         val bottom = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == list.firstVisibleItemIndex }?.key
         val index = posts.indexOfFirst { it.id == before }
-        if (bottom == NEWER_ITEM && index >= 0) list.requestScrollToItem(index + leading)
+        val atLatest = !windowed && list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0
+        when {
+            bottom == NEWER_ITEM && index >= 0 -> list.requestScrollToItem(index + leading)
+            atLatest && posts.firstOrNull()?.let(chat::owns) == true -> list.requestScrollToItem(0)
+        }
     }
     var shownFocus by rememberSaveable(target.key) { mutableIntStateOf(0) }
     LaunchedEffect(timeline.focusRequest, timeline.focus, timeline.loading, posts.size) {
@@ -985,6 +991,9 @@ private fun Composer(chat: ChatController, target: ChatTarget) {
                         TextField(
                             value = value,
                             onValueChange = {
+                                // Typing waits until the message is sent. The field stays editable, though: a
+                                // read-only one gives up the keyboard, which would close and open again.
+                                if (draft.sending && it.text != draft.message) return@TextField
                                 field = it
                                 if (it.text != draft.message) chat.edit(target, it.text)
                             },
@@ -994,8 +1003,6 @@ private fun Composer(chat: ChatController, target: ChatTarget) {
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                             },
                             maxLines = 6,
-                            // Read-only rather than disabled while sending, so that the keyboard stays open.
-                            readOnly = draft.sending,
                             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                             colors = TextFieldDefaults.colors(
                                 focusedContainerColor = Color.Transparent,

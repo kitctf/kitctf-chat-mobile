@@ -1451,7 +1451,10 @@ internal class ChatController(
             return
         }
         draft = draft.copy(unknownCommand = false)
-        draft = draft.copy(sending = true, progress = "Sending…", error = null)
+        // The send button's spinner shows a message going out; a line above the field, which moves the messages up
+        // and back down, only for uploads, which take a while.
+        val progress = if (draft.files.isEmpty()) null else "Sending…"
+        draft = draft.copy(sending = true, progress = progress, error = null)
         drafts[target.key] = draft
         scope.launch {
             try {
@@ -1469,14 +1472,11 @@ internal class ChatController(
                     drafts[target.key] = draft
                     persistSend(target, draft)
                 }
-                draft = draft.copy(progress = "Sending…")
+                draft = draft.copy(progress = progress)
                 drafts[target.key] = draft
                 val posted = withContext(Dispatchers.IO) { api.send(session, target, draft, me) }
                 if (closed) return@launch
-                drafts.remove(target.key)
-                val revision = ++draftRevision
-                io { draftStore.write(target.key, null, revision) }
-                draft.files.forEach { deleteShared(it.uri) }
+                // The message comes in as the field empties, in one frame.
                 if (timelines[target.key]?.newer != null) {
                     jumpToLatest(target)
                 } else {
@@ -1485,6 +1485,10 @@ internal class ChatController(
                     }
                     refresh(target, quiet = true)
                 }
+                drafts.remove(target.key)
+                val revision = ++draftRevision
+                io { draftStore.write(target.key, null, revision) }
+                draft.files.forEach { deleteShared(it.uri) }
                 if (target.root != null) reloadInbox()
             } catch (e: CancellationException) {
                 throw e
