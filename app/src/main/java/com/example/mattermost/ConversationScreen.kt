@@ -157,10 +157,12 @@ internal fun SignedInScreen(workspace: Screen.Channels, model: AppViewModel) {
     }
     val openLink = remember(chat) { chat::openLink }
     val avatars = remember(chat) { chat::avatar }
+    val cachedAvatars = remember(chat) { chat::cachedAvatar }
     CompositionLocalProvider(
         LocalLinkHandler provides openLink,
         LocalEmojis provides chat.emojis,
         LocalAvatars provides avatars,
+        LocalCachedAvatars provides cachedAvatars,
         LocalUsername provides chat.username,
     ) {
         SignedInContent(chat, workspace, model, stateHolder)

@@ -321,7 +321,7 @@ internal class AppViewModel(
         val context = getApplication<Application>()
         return ChatController(
             api, active, user, context.contentResolver, viewModelScope, draftStore,
-            SavedFileStore(context, active.server, user), drafts,
+            SavedFileStore(context, active.server, user), AvatarStore(context, active.server, user), drafts,
             knownChannels = { (screen as? Screen.Channels)?.channels.orEmpty() },
             onUnauthorized = { expire(active) },
             onDirectoryChanged = {
@@ -370,6 +370,7 @@ internal class AppViewModel(
             return
         }
         io { runCatching { WorkspaceCache(getApplication(), active).clear() } }
+        person?.let { who -> io { runCatching { AvatarStore(getApplication(), active.server, who).clear() } } }
         chat?.close()
         chat = null
         saved.remove<String>(SAVED_PATH)

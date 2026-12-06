@@ -79,6 +79,7 @@ internal class ChatController(
     private val scope: CoroutineScope,
     private val draftStore: DraftStore,
     private val savedStore: SavedFileStore,
+    private val avatarStore: AvatarStore,
     initialDrafts: Map<String, Draft>,
     private val knownChannels: () -> List<Channel>,
     private val onUnauthorized: () -> Unit,
@@ -1014,6 +1015,19 @@ internal class ChatController(
         }
     }
 
+    init {
+        // The pictures kept from the last run, ready before the lists ask for them.
+        scope.launch {
+            val kept = io { avatarStore.versions() }.getOrDefault(emptyMap())
+            api.rememberPictures(kept)
+            for ((id, version) in kept) {
+                val key = "avatar:$id:$version"
+                if (images.get(key) != null) continue
+                io { avatarStore.read(id, version)?.let { decodeSmall(it, 192) } }.getOrNull()?.let { images.put(key, it) }
+            }
+        }
+    }
+
     private val avatarLoads = mutableMapOf<String, Deferred<Bitmap?>>()
     private val missingAvatars = mutableSetOf<String>()
 
@@ -1021,6 +1035,12 @@ internal class ChatController(
      * [userId]'s profile picture, or null if they have none, the app hasn't seen them yet, or it didn't load. Each
      * picture loads once at a time, and one that failed isn't tried again until it changes.
      */
+    /** [userId]'s picture if it is in memory already, so that it can show in the first frame. */
+    fun cachedAvatar(userId: String): Bitmap? {
+        val version = api.pictureVersion(userId)?.takeIf { it > 0 } ?: return null
+        return images.get("avatar:$userId:$version")
+    }
+
     suspend fun avatar(userId: String): Bitmap? {
         val version = api.pictureVersion(userId)?.takeIf { it > 0 } ?: return null
         val key = "avatar:$userId:$version"
@@ -1028,7 +1048,13 @@ internal class ChatController(
         if (key in missingAvatars) return null
         val load = avatarLoads.getOrPut(key) {
             scope.async {
-                io { decodeSmall(api.userImage(session, userId, version), 192) }
+                io {
+                    avatarStore.read(userId, version)?.let { kept -> runCatching { decodeSmall(kept, 192) }.getOrNull() }
+                        ?: api.userImage(session, userId, version).let { data ->
+                            runCatching { avatarStore.write(userId, version, data) }
+                            decodeSmall(data, 192)
+                        }
+                }
                     .onSuccess { images.put(key, it) }
                     .onFailure { missingAvatars += key }
                     .getOrNull()

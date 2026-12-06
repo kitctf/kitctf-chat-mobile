@@ -7,6 +7,9 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.Crossfade
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -111,34 +114,40 @@ private val darkAvatars = listOf(0xFF7A2E2A, 0xFF7A4E1E, 0xFF6B5A12, 0xFF2E5E33,
 /** Loads a user's profile picture by id; null keeps their initial. */
 internal val LocalAvatars = staticCompositionLocalOf<suspend (String) -> Bitmap?> { { null } }
 
+/** A user's profile picture if it is in memory already, so that it shows in the first frame rather than after it. */
+internal val LocalCachedAvatars = staticCompositionLocalOf<(String) -> Bitmap?> { { null } }
+
 /**
  * A person's picture: their profile picture if they set one, otherwise their initial on a colour that stays the
- * same for them. [key] is their user id; [picture] false always shows the initial.
+ * same for them. [key] is their user id; [picture] false always shows the initial. A picture that has to be loaded
+ * fades in over the initial; one that is in memory is there from the start.
  */
 @Composable
 internal fun Avatar(name: String, key: String, size: Dp = 36.dp, modifier: Modifier = Modifier, picture: Boolean = true) {
     val load = LocalAvatars.current
-    var image by remember(key, picture) { mutableStateOf<Bitmap?>(null) }
-    if (picture) LaunchedEffect(key, load) { image = load(key) }
-    val loaded = image
-    if (loaded != null) {
-        Image(loaded.asImageBitmap(), null, modifier.size(size).clip(CircleShape), contentScale = ContentScale.Crop)
-        return
-    }
+    val cached = LocalCachedAvatars.current
+    var image by remember(key, picture) { mutableStateOf<Bitmap?>(if (picture) cached(key) else null) }
+    if (picture) LaunchedEffect(key, load) { image = load(key) ?: image }
     val dark = isSystemInDarkTheme()
     val tones = if (dark) darkAvatars else lightAvatars
     val color = Color(tones[Math.floorMod(key.hashCode(), tones.size)])
-    // The initial only repeats the name beside it, so screen readers skip it.
-    Box(
-        modifier.size(size).background(color, CircleShape).clearAndSetSemantics {},
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            name.trim().firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "?",
-            color = if (dark) Color(0xFFF2EDED) else Color(0xFF2B2A2A),
-            fontSize = (size.value * 0.42f).sp,
-            style = MaterialTheme.typography.labelLarge,
-        )
+    Crossfade(image, modifier.size(size), animationSpec = tween(150), label = "avatar") { loaded ->
+        if (loaded != null) {
+            Image(loaded.asImageBitmap(), null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
+        } else {
+            // The initial only repeats the name beside it, so screen readers skip it.
+            Box(
+                Modifier.fillMaxSize().background(color, CircleShape).clearAndSetSemantics {},
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    name.trim().firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "?",
+                    color = if (dark) Color(0xFFF2EDED) else Color(0xFF2B2A2A),
+                    fontSize = (size.value * 0.42f).sp,
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        }
     }
 }
 

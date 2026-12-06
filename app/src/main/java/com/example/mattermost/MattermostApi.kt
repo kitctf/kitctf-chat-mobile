@@ -795,6 +795,11 @@ internal class MattermostApi {
     /** When [userId] last changed their profile picture: 0 if they have none, null for a user not seen yet. */
     fun pictureVersion(userId: String): Long? = pictures[userId]
 
+    /** Takes the versions of pictures kept from an earlier run for the people not seen yet in this one. */
+    fun rememberPictures(versions: Map<String, Long>) {
+        versions.forEach { (id, version) -> pictures.putIfAbsent(id, version) }
+    }
+
     fun userImage(session: Session, userId: String, version: Long): ByteArray {
         val request = Request.Builder()
             .url("${session.server.address.url}/api/v4/users/${Uri.encode(userId)}/image?_=$version")
