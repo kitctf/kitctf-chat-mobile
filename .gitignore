@@ -8,3 +8,5 @@ local.properties
 # dev VM
 dev/result
 dev/*.qcow2
+__pycache__/
+*.pyc
