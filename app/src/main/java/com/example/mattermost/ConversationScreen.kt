@@ -88,6 +88,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.LaunchedEffect
@@ -114,16 +115,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupPositionProvider
-import androidx.compose.ui.window.PopupProperties
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.foundation.layout.height
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import kotlinx.coroutines.launch
@@ -375,14 +367,16 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
         }
     }
 
+    val slot = remember(target.key) { SuggestionSlot() }
     Scaffold(
         modifier = Modifier.imePadding(),
         topBar = {
             ConversationTopBar(chat, target, timeline)
         },
-        bottomBar = { Composer(chat, target) },
+        bottomBar = { Composer(chat, target, slot) },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
+        Box(Modifier.fillMaxSize().padding(padding)) {
+        Column(Modifier.fillMaxSize()) {
             if (offline) Row(
                 Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh)
                     .padding(horizontal = 16.dp, vertical = 6.dp),
@@ -484,6 +478,8 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
                     }
                 }
             }
+        }
+        SuggestionOverlay(slot, Modifier.align(Alignment.BottomCenter))
         }
     }
     chat.postAction?.let { PostActionDialog(it, chat) }
@@ -908,7 +904,7 @@ private fun PostActionDialog(action: PostAction, chat: ChatController) {
 }
 
 @Composable
-private fun Composer(chat: ChatController, target: ChatTarget) {
+private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionSlot) {
     val draft = chat.draft(target)
     // The pickers live here rather than in the attach sheet, which closes while they're open.
     val context = LocalContext.current
@@ -1006,29 +1002,30 @@ private fun Composer(chat: ChatController, target: ChatTarget) {
                     LinearProgressIndicator({ shown }, Modifier.fillMaxWidth().padding(bottom = 6.dp))
                 }
             }
-            // Over the messages rather than between them and the field, so that the list growing and shrinking with
-            // every key doesn't move the messages.
-            if (commands != null || mentions != null || emojiQuery != null && emojiOptions.isNotEmpty()) FloatsAboveField {
-                commands?.let { suggestions ->
-                    CommandList(suggestions.options) { option ->
-                        val text = "/${option.complete} "
-                        field = TextFieldValue(text, TextRange(text.length))
-                        chat.edit(target, text)
+            val suggestions: (@Composable () -> Unit)? =
+                if (commands != null || mentions != null || emojiQuery != null && emojiOptions.isNotEmpty()) ({
+                    commands?.let { suggestions ->
+                        CommandList(suggestions.options) { option ->
+                            val text = "/${option.complete} "
+                            field = TextFieldValue(text, TextRange(text.length))
+                            chat.edit(target, text)
+                        }
                     }
-                }
-                mentions?.let { suggestions ->
-                    MentionList(suggestions.options) { option ->
-                        val edit = completeMention(value.text, query ?: suggestions.query, option.handle)
+                    mentions?.let { suggestions ->
+                        MentionList(suggestions.options) { option ->
+                            val edit = completeMention(value.text, query ?: suggestions.query, option.handle)
+                            field = TextFieldValue(edit.text, TextRange(edit.cursor))
+                            chat.edit(target, edit.text)
+                        }
+                    }
+                    if (emojiQuery != null && emojiOptions.isNotEmpty()) EmojiList(emojiOptions) { name ->
+                        val edit = completeEmoji(value.text, emojiQuery, name)
                         field = TextFieldValue(edit.text, TextRange(edit.cursor))
                         chat.edit(target, edit.text)
                     }
-                }
-                if (emojiQuery != null && emojiOptions.isNotEmpty()) EmojiList(emojiOptions) { name ->
-                    val edit = completeEmoji(value.text, emojiQuery, name)
-                    field = TextFieldValue(edit.text, TextRange(edit.cursor))
-                    chat.edit(target, edit.text)
-                }
-            }
+                }) else null
+            SideEffect { slot.content = suggestions }
+            DisposableEffect(slot) { onDispose { slot.content = null } }
             val canSend = !draft.sending && (draft.message.isNotBlank() || draft.files.isNotEmpty())
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Surface(Modifier.weight(1f), shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.bubble) {
@@ -1142,29 +1139,17 @@ private fun CommandList(options: List<CommandOption>, pick: (CommandOption) -> U
 }
 
 /**
- * Shows [content] in a window of its own just above where this is placed, as wide as this and without taking any of
- * its room, and without taking the keyboard.
+ * The suggestions for what is being typed, handed from the composer, which knows them, to the layout above it, which
+ * shows them over the messages. They sit there, rather than between the messages and the field, so that they
+ * growing and shrinking with every key neither moves the messages nor lags behind the field.
  */
-@Composable
-private fun FloatsAboveField(content: @Composable () -> Unit) {
-    var width by remember { mutableIntStateOf(0) }
-    Box(Modifier.fillMaxWidth().height(0.dp).onSizeChanged { width = it.width }) {
-        if (width > 0) Popup(
-            popupPositionProvider = AboveAnchor,
-            properties = PopupProperties(focusable = false, clippingEnabled = false),
-        ) {
-            Column(Modifier.width(with(LocalDensity.current) { width.toDp() })) { content() }
-        }
-    }
+private class SuggestionSlot {
+    var content: (@Composable () -> Unit)? by mutableStateOf(null)
 }
 
-private object AboveAnchor : PopupPositionProvider {
-    override fun calculatePosition(
-        anchorBounds: IntRect,
-        windowSize: IntSize,
-        layoutDirection: LayoutDirection,
-        popupContentSize: IntSize,
-    ) = IntOffset(anchorBounds.left, anchorBounds.top - popupContentSize.height)
+@Composable
+private fun SuggestionOverlay(slot: SuggestionSlot, modifier: Modifier) {
+    slot.content?.let { content -> Box(modifier.fillMaxWidth().padding(horizontal = 8.dp)) { content() } }
 }
 
 @Composable
