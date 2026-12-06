@@ -263,13 +263,14 @@ private fun InlineText(nodes: List<Node>, style: TextStyle, lastLine: LastLine? 
     val links = Links(LocalLinkHandler.current, LocalUriHandler.current)
     val emojis = LocalEmojis.current
     val username = LocalUsername.current
-    val highlight = MaterialTheme.colorScheme.tertiaryContainer
+    // Mentions of the user or the channel get a soft tint of the link colour behind them.
+    val highlight = color.copy(alpha = 0.16f)
     val codeBackground = MaterialTheme.colorScheme.inset
     val (text, custom) = remember(nodes, color, links.inApp, links.browser, emojis.table, emojis.custom, username, highlight,
         codeBackground) {
         val custom = mutableSetOf<CustomEmoji>()
-        val mentionStyle = Mentions(username.lowercase(), SpanStyle(color = color, fontWeight = FontWeight.SemiBold),
-            SpanStyle(color = color, fontWeight = FontWeight.SemiBold, background = highlight))
+        val mentionStyle = Mentions(username.lowercase(), SpanStyle(color = color, fontWeight = FontWeight.Medium),
+            SpanStyle(color = color, fontWeight = FontWeight.Medium, background = highlight))
         buildAnnotatedString { Inline(color, codeBackground, links, emojis, custom, mentionStyle).append(this, nodes) } to custom
     }
     val inline = remember(custom) {
