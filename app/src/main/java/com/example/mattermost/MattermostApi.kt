@@ -675,6 +675,8 @@ internal class MattermostApi {
         channel: Channel,
         file: Attachment,
         resolver: ContentResolver,
+        // How many of the file's bytes have gone out so far, from the thread that sends them.
+        onProgress: (sent: Long) -> Unit = {},
     ): FileInfo {
         val limit = session.server.maxFileSize
         if (file.size > limit) throw FileTooLarge()
@@ -694,6 +696,7 @@ internal class MattermostApi {
                         total += count
                         if (total > limit) throw FileTooLarge()
                         sink.write(buffer, count)
+                        onProgress(total)
                     }
                 }
             }

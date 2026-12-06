@@ -106,6 +106,8 @@ internal class ChatController(
     var browse: String? by mutableStateOf(null)
         private set
     private val ephemeral = mutableStateMapOf<String, List<Post>>()
+    // How much of a draft's attachments has been uploaded, from 0 to 1, while it is being sent.
+    private val uploadProgress = mutableStateMapOf<String, Float>()
     /** Where the user saved copies of attachments this session, by file ID. */
     val savedFiles = mutableStateMapOf<String, Uri>()
     var info: ChannelInfo? by mutableStateOf(null)
@@ -1442,6 +1444,9 @@ internal class ChatController(
         withContext(Dispatchers.IO) { draftStore.write(target.key, draft, revision) }
     }
 
+    /** How much of [target]'s attachments has been uploaded, from 0 to 1; null when that isn't known. */
+    fun uploadProgress(target: ChatTarget): Float? = uploadProgress[target.key]
+
     fun send(target: ChatTarget, asMessage: Boolean = false) {
         var draft = draft(target)
         if (closed || draft.sending || (draft.message.isBlank() && draft.files.isEmpty())) return
@@ -1460,18 +1465,34 @@ internal class ChatController(
             try {
                 persistSend(target, draft)
                 val files = draft.files.toMutableList()
+                // The bar fills across all the files still to upload, by size, if every size is known.
+                val pending = files.filter { it.uploaded == null }
+                val total = pending.sumOf { it.size }.takeIf { pending.all { it.size > 0 } } ?: 0L
+                var done = 0L
+                if (total > 0) uploadProgress[target.key] = 0f
                 for (index in files.indices) {
                     val file = files[index]
                     if (file.uploaded != null) continue
                     draft = draft.copy(progress = "Uploading ${index + 1} of ${files.size}…")
                     drafts[target.key] = draft
-                    val uploaded = withContext(Dispatchers.IO) { api.upload(session, target.channel, file, content) }
+                    val before = done
+                    val uploaded = withContext(Dispatchers.IO) {
+                        api.upload(session, target.channel, file, content) { sent ->
+                            if (total > 0) {
+                                // Whole percents, so that a large file doesn't redraw the bar for every chunk.
+                                val fraction = ((before + sent).coerceAtMost(total) * 100 / total) / 100f
+                                if (uploadProgress[target.key] != fraction) uploadProgress[target.key] = fraction
+                            }
+                        }
+                    }
                     if (closed) return@launch
+                    done += file.size
                     files[index] = file.copy(uploaded = uploaded)
                     draft = draft.copy(files = files.toList())
                     drafts[target.key] = draft
                     persistSend(target, draft)
                 }
+                uploadProgress.remove(target.key)
                 draft = draft.copy(progress = progress)
                 drafts[target.key] = draft
                 val posted = withContext(Dispatchers.IO) { api.send(session, target, draft, me) }
@@ -1493,6 +1514,7 @@ internal class ChatController(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                uploadProgress.remove(target.key)
                 if (closed || handleExpired(e)) return@launch
                 val message = when {
                     e is FileTooLarge || e is HttpError && e.status == 413 -> "This message or attachment is too large."

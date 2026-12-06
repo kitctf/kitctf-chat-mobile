@@ -1,5 +1,6 @@
 package com.example.mattermost
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import android.text.format.DateUtils
 import android.widget.Toast
@@ -965,7 +966,12 @@ private fun Composer(chat: ChatController, target: ChatTarget) {
             draft.progress?.let {
                 Text(it, Modifier.padding(start = 4.dp, bottom = 4.dp), style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 6.dp))
+                val uploaded = chat.uploadProgress(target)
+                if (uploaded == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 6.dp))
+                else {
+                    val shown by animateFloatAsState(uploaded, label = "upload")
+                    LinearProgressIndicator({ shown }, Modifier.fillMaxWidth().padding(bottom = 6.dp))
+                }
             }
             commands?.let { suggestions ->
                 CommandList(suggestions.options) { option ->
