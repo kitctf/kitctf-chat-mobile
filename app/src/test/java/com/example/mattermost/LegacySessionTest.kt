@@ -64,4 +64,21 @@ class LegacySessionTest {
         val data = ByteArray(100) { it.toByte() }
         assertEquals(data.toList(), decodeBase64(Base64.getMimeEncoder().encodeToString(data) + "\n").toList())
     }
+
+    @Test
+    fun removesTheOldAppsFilesAndKeepsThoseThatBelongToThisOne() {
+        assertEquals(true, LegacySession.isLeftover("files", "datastore"))
+        assertEquals(true, LegacySession.isLeftover("files", "mmkv"))
+        assertEquals(false, LegacySession.isLeftover("files", "shared"))
+        assertEquals(false, LegacySession.isLeftover("files", "PersistedInstallation.0123.json"))
+        assertEquals(true, LegacySession.isLeftover("databases", "app.db"))
+        assertEquals(false, LegacySession.isLeftover("databases", "com.google.android.datatransport.events"))
+        assertEquals(true, LegacySession.isLeftover("shared_prefs", "RN_KEYCHAIN.xml"))
+        for (own in listOf("mattermost_session.xml", "mattermost_push.xml", "drafts_abc.xml", "saved_files_abc.xml", "workspace_ab.xml", "reversed_categories_ab.xml", "com.google.android.gms.appid.xml")) {
+            assertEquals(own, false, LegacySession.isLeftover("shared_prefs", own))
+        }
+        assertEquals(true, LegacySession.isLeftover("", "app_webview"))
+        assertEquals(false, LegacySession.isLeftover("", "cache"))
+        assertEquals(false, LegacySession.isLeftover("", "lib"))
+    }
 }

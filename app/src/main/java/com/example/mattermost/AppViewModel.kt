@@ -120,7 +120,7 @@ internal class AppViewModel(
         val found = io { LegacySession.read(context, BuildConfig.DEBUG, ServerAddress.parse(BuildConfig.DEFAULT_SERVER, BuildConfig.DEBUG).url) }
             .getOrNull().orEmpty()
         if (found.isEmpty()) {
-            LegacySession.settle(context)
+            finishLegacy(context, found)
             return null
         }
         for (old in found) {
@@ -134,15 +134,21 @@ internal class AppViewModel(
                 ready to user
             }
             result.onSuccess {
-                LegacySession.settle(context)
+                finishLegacy(context, found)
                 return it
             }
             // A token the server refuses is no use; a server that couldn't be reached may answer next time.
             if ((result.exceptionOrNull() as? HttpError)?.status == 401) continue
             return null
         }
-        LegacySession.settle(context)
+        finishLegacy(context, found)
         return null
+    }
+
+    /** The old app's session is dealt with: its leftovers go, and nothing of it is looked for again. */
+    private suspend fun finishLegacy(context: Application, found: List<LegacySession.Found>) {
+        io { LegacySession.clean(context, found) }
+        LegacySession.settle(context)
     }
 
     fun editAddress(value: String) {

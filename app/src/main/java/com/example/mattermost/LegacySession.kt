@@ -18,12 +18,15 @@ import javax.crypto.spec.IvParameterSpec
  * password, the token).
  */
 internal object LegacySession {
-    data class Found(val serverUrl: String, val token: String)
+    data class Found(val serverUrl: String, val token: String, val service: String)
 
     private const val STORE = "RN_KEYCHAIN"
     private const val AES_CBC = "KeystoreAESCBC"
     private const val AES_GCM = "KeystoreAESGCM"
     private const val AES_GCM_NO_AUTH = "KeystoreAESGCM_NoAuth"
+
+    /** The names that this app's own preferences files begin with. */
+    private val OWN_PREFERENCES = listOf("mattermost_", "drafts_", "saved_files_", "workspace_", "reversed_categories_")
 
     /** Whether the old app's session has been taken over, or found to be gone, so that it isn't tried again. */
     fun settled(context: Context): Boolean =
@@ -31,6 +34,32 @@ internal object LegacySession {
 
     fun settle(context: Context) {
         context.getSharedPreferences("mattermost_migration", Context.MODE_PRIVATE).edit().putBoolean("legacy_settled", true).apply()
+    }
+
+    /**
+     * Takes the old app's leftovers away once its session is dealt with, as the new app has no use for them and the
+     * session's token should not stay behind in a second place: its databases, files and preferences, and the
+     * Keystore keys of [sessions]. What belongs to this app, to Firebase and to Google Play services stays.
+     */
+    fun clean(context: Context, sessions: List<Found>) {
+        val keystore = runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) } }.getOrNull()
+        for (session in sessions) runCatching { keystore?.deleteEntry(session.service) }
+        val data = File(context.applicationInfo.dataDir)
+        for (directory in listOf("databases", "files", "shared_prefs")) {
+            File(data, directory).listFiles()?.filter { isLeftover(directory, it.name) }?.forEach { it.deleteRecursively() }
+        }
+        data.listFiles()?.filter { isLeftover("", it.name) }?.forEach { it.deleteRecursively() }
+    }
+
+    /** Whether the entry [name] in [directory] of the app's data (empty for the top level) is one of the old app's. */
+    fun isLeftover(directory: String, name: String): Boolean = when (directory) {
+        // The app's own files and what Firebase and Google Play services keep to identify the app.
+        "files" -> name != "shared" && !name.startsWith("PersistedInstallation") && !name.startsWith("generatefid")
+        "databases" -> !name.startsWith("com.google")
+        "shared_prefs" -> OWN_PREFERENCES.none { name.startsWith(it) } && !name.startsWith("com.google") &&
+            !name.startsWith("FirebaseHeartBeat") && !name.startsWith("frc_")
+        "" -> name.startsWith("app_")
+        else -> false
     }
 
     /** The sessions that the old app left, those on [preferred] first. Empty if there are none. */
@@ -43,7 +72,7 @@ internal object LegacySession {
             val token = runCatching {
                 decrypt(key, entries.getValue("$service:c"), decodeBase64(entries["$service:p"] ?: return@mapNotNull null))
             }.getOrNull()?.takeIf { it.isNotBlank() && it != "undefined" } ?: return@mapNotNull null
-            Found(address.url, token)
+            Found(address.url, token, service)
         }.sortedByDescending { it.serverUrl == preferred }
     }
 
