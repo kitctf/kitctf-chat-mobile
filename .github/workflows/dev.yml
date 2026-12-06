@@ -26,17 +26,20 @@ jobs:
 
       # Without the DEV_KEYSTORE secret the build is signed with the runner's throwaway debug key, and Android
       # won't update an installed dev build with it.
-      - name: Write the dev keystore
-        if: ${{ secrets.DEV_KEYSTORE != '' }}
-        run: echo "$DEV_KEYSTORE" | base64 -d > "$RUNNER_TEMP/kitctf_chat_dev.keystore"
+      - name: Test and build
+        run: |
+          args=()
+          if [ -n "$DEV_KEYSTORE" ]; then
+            echo "$DEV_KEYSTORE" | base64 -d > "$RUNNER_TEMP/kitctf_chat_dev.keystore"
+            args=(
+              -Pdev.keystore="$RUNNER_TEMP/kitctf_chat_dev.keystore"
+              -Pdev.storePassword="$DEV_PASSWORD"
+              -Pdev.keyAlias=kitctf_chat_dev
+            )
+          fi
+          ./gradlew testDebugUnitTest assembleDev "${args[@]}"
         env:
           DEV_KEYSTORE: ${{ secrets.DEV_KEYSTORE }}
-
-      - name: Test and build
-        run: >
-          ./gradlew testDebugUnitTest assembleDev
-          ${{ secrets.DEV_KEYSTORE != '' && '-Pdev.keystore="$RUNNER_TEMP/kitctf_chat_dev.keystore" -Pdev.storePassword="$DEV_PASSWORD" -Pdev.keyAlias=kitctf_chat_dev' || '' }}
-        env:
           DEV_PASSWORD: ${{ secrets.DEV_PASSWORD }}
 
       - name: Name the APK
