@@ -17,8 +17,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Badge
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -30,6 +28,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -46,6 +46,9 @@ internal fun ThreadInboxScreen(chat: ChatController, channels: List<Channel>) {
     val byId = remember(channels) { channels.associateBy { it.id } }
     val threads = inbox.threads.mapNotNull { thread -> byId[thread.channelId]?.let { it to thread } }
     var confirming by remember { mutableStateOf(false) }
+    // Set by pulling down, so that the pull's own spinner shows for that load and not for loading older threads.
+    var pulled by remember { mutableStateOf(false) }
+    LaunchedEffect(inbox.loading) { if (!inbox.loading) pulled = false }
     Scaffold(topBar = {
         TopAppBar(
             navigationIcon = { BackButton(chat::back) },
@@ -54,45 +57,51 @@ internal fun ThreadInboxScreen(chat: ChatController, channels: List<Channel>) {
                 IconButton(onClick = { confirming = true }, enabled = inbox.unread > 0) {
                     Icon(AppIcons.MarkAllRead, "Mark all as read")
                 }
-                IconButton(onClick = { chat.reloadInbox() }, enabled = !inbox.loading) {
-                    Icon(Icons.Filled.Refresh, "Refresh")
-                }
             },
         )
     }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = !inbox.unreadOnly,
-                    onClick = { chat.showUnreadThreads(false) },
-                    label = { Text("All") },
-                    colors = selectedChipColors(),
-                    border = selectedChipBorder(!inbox.unreadOnly),
-                )
-                FilterChip(
-                    selected = inbox.unreadOnly,
-                    onClick = { chat.showUnreadThreads(true) },
-                    label = { Text(if (inbox.unread > 0) "Unread ${inbox.unread}" else "Unread") },
-                    colors = selectedChipColors(),
-                    border = selectedChipBorder(inbox.unreadOnly),
-                )
-            }
-            if (inbox.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            inbox.error?.let { ErrorMessage(it, Modifier.padding(12.dp)) { chat.reloadInbox() } }
-            if (threads.isEmpty() && !inbox.loading && inbox.error == null && inbox.older == null) {
-                if (inbox.unreadOnly) EmptyState(AppIcons.MarkAllRead, "No unread threads", "You’re all caught up.")
-                else EmptyState(AppIcons.Thread, "No followed threads", "Threads you start, reply to or follow show up here.")
-            }
-
-            val list = rememberLazyListState()
-            LazyColumn(Modifier.touchStopsScroll(list), list) {
-                items(threads, key = { it.second.root.id }) { (channel, thread) ->
-                    ThreadRow(channel, thread) { chat.openInboxThread(channel, thread) }
+        PullToRefreshBox(
+            isRefreshing = pulled && inbox.loading,
+            onRefresh = {
+                pulled = true
+                chat.reloadInbox()
+            },
+            modifier = Modifier.fillMaxSize().padding(padding),
+        ) {
+            Column(Modifier.fillMaxSize()) {
+                Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !inbox.unreadOnly,
+                        onClick = { chat.showUnreadThreads(false) },
+                        label = { Text("All") },
+                        colors = selectedChipColors(),
+                        border = selectedChipBorder(!inbox.unreadOnly),
+                    )
+                    FilterChip(
+                        selected = inbox.unreadOnly,
+                        onClick = { chat.showUnreadThreads(true) },
+                        label = { Text(if (inbox.unread > 0) "Unread ${inbox.unread}" else "Unread") },
+                        colors = selectedChipColors(),
+                        border = selectedChipBorder(inbox.unreadOnly),
+                    )
                 }
-                if (inbox.older != null) item {
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        TextButton(onClick = { chat.reloadInbox(older = true) }, enabled = !inbox.loading) {
-                            Text("Load older threads")
+                if (inbox.loading && !pulled) LinearProgressIndicator(Modifier.fillMaxWidth())
+                inbox.error?.let { ErrorMessage(it, Modifier.padding(12.dp)) { chat.reloadInbox() } }
+                if (threads.isEmpty() && !inbox.loading && inbox.error == null && inbox.older == null) {
+                    if (inbox.unreadOnly) EmptyState(AppIcons.MarkAllRead, "No unread threads", "You’re all caught up.")
+                    else EmptyState(AppIcons.Thread, "No followed threads", "Threads you start, reply to or follow show up here.")
+                }
+
+                val list = rememberLazyListState()
+                LazyColumn(Modifier.fillMaxSize().touchStopsScroll(list), list) {
+                    items(threads, key = { it.second.root.id }) { (channel, thread) ->
+                        ThreadRow(channel, thread) { chat.openInboxThread(channel, thread) }
+                    }
+                    if (inbox.older != null) item {
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            TextButton(onClick = { chat.reloadInbox(older = true) }, enabled = !inbox.loading) {
+                                Text("Load older threads")
+                            }
                         }
                     }
                 }

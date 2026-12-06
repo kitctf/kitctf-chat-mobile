@@ -232,7 +232,6 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                                 MenuItem("Notification settings", AppIcons.Notifications) { pick { Push.openSettings(context) } }
                                 MenuItem("Re-register notifications", rememberVectorPainter(Icons.Filled.Refresh)) { pick(model::registerNotifications) }
                             }
-                            MenuItem("Refresh", rememberVectorPainter(Icons.Filled.Refresh)) { pick(model::refresh) }
                             HorizontalDivider()
                             MenuItem("Sign out", AppIcons.Logout) { pick(model::signOut) }
                             Text(

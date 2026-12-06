@@ -572,10 +572,11 @@ private fun ConversationTopBar(chat: ChatController, target: ChatTarget, timelin
                 border = selectedChipBorder(root.following),
             )
             var menu by remember { mutableStateOf(false) }
-            Box {
+            // A thread has nothing to put in it.
+            if (!isThread) Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More options") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    if (!isThread) DropdownMenuItem(
+                    DropdownMenuItem(
                         text = { Text(if (channel.isDirect) "Conversation info" else "Channel info") },
                         leadingIcon = { Icon(Icons.Filled.Info, null) },
                         onClick = {
@@ -584,15 +585,6 @@ private fun ConversationTopBar(chat: ChatController, target: ChatTarget, timelin
                         },
                     )
                     DropdownMenuItem(
-                        text = { Text("Refresh") },
-                        leadingIcon = { Icon(Icons.Filled.Refresh, null) },
-                        enabled = !timeline.loading,
-                        onClick = {
-                            menu = false
-                            chat.refresh(target)
-                        },
-                    )
-                    if (!isThread) DropdownMenuItem(
                         text = { Text(if (channel.isDirect) "Close conversation" else "Leave channel") },
                         leadingIcon = { Icon(AppIcons.Logout, null) },
                         onClick = {

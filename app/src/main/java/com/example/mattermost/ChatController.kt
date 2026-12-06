@@ -615,7 +615,7 @@ internal class ChatController(
                 path = path.dropLast(1)
                 val revealed = target
                 when {
-                    // Keep a window around a search result; its Refresh button returns to the latest messages.
+                    // Keep a window around a search result; its Jump to latest button returns to the latest messages.
                     revealed != null -> if (timeline(revealed).newer == null) refresh(revealed)
                     inboxOpen -> reloadInbox()
                     messageSearch == null -> onDirectoryChanged()
