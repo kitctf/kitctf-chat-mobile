@@ -12,7 +12,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import android.text.format.DateFormat
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -407,14 +406,13 @@ private fun CategoryHeading(
             )
             Text(
                 category.name.uppercase(),
-                Modifier.weight(1f, fill = false),
+                Modifier.weight(1f),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (toggle == null && onSort != null) {
-                Spacer(Modifier.weight(1f))
                 Row(
                     Modifier.clip(MaterialTheme.shapes.small).clickable(onClickLabel = "Sort conversations") { menu = true }
                         .padding(start = 8.dp),
