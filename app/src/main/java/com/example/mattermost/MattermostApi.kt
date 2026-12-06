@@ -678,11 +678,12 @@ internal class MattermostApi {
         request(session.server.address, path, session.token, body = ByteArray(0).toRequestBody())
     }
 
-    fun send(session: Session, target: ChatTarget, draft: Draft, me: Person): Post {
+    /** Sends [draft]; [quoteLink] is a link to the message it answers, which the server shows as a quote of it. */
+    fun send(session: Session, target: ChatTarget, draft: Draft, me: Person, quoteLink: String? = null): Post {
         val payload = JSONObject()
             .put("channel_id", target.channel.id)
             .put("root_id", target.root?.id.orEmpty())
-            .put("message", draft.message)
+            .put("message", withQuoteLink(draft.message, quoteLink))
             .put("file_ids", JSONArray(draft.files.map { checkNotNull(it.uploaded).id }))
             .put("pending_post_id", "${me.id}:${draft.pendingId}")
         val result = JSONObject(request(session, "/posts", payload))

@@ -33,6 +33,22 @@ private val singleLink = Regex("""\s*https?://\S+\s*""")
 /** Whether [message] is nothing but a link, which a quote of the message it points to can stand in for. */
 internal fun isOnlyLink(message: String): Boolean = singleLink.matches(message)
 
+private val trailingLink = Regex("""\s*(https?://\S+)\s*$""")
+
+/**
+ * [message] without the link to [quote] at its end, or null if it doesn't end in one. A reply puts the link there,
+ * and the quote card, shown above what was written, stands in for it.
+ */
+internal fun withoutTrailingQuoteLink(message: String, quote: PostQuote): String? {
+    val match = trailingLink.find(message) ?: return null
+    if (!match.groupValues[1].contains("/pl/${quote.postId}")) return null
+    return message.substring(0, match.range.first).trimEnd()
+}
+
+/** What is sent for a reply: what was written, then the link to the message it answers, on a line of its own. */
+internal fun withQuoteLink(message: String, link: String?): String =
+    if (link == null) message else listOf(message.trim(), link).filter { it.isNotEmpty() }.joinToString("\n\n")
+
 /**
  * A message that another one links to, shown in place of the link: a bar in the accent colour, then who wrote it and
  * where, and the start of what they wrote. A tap shows the message in its conversation.

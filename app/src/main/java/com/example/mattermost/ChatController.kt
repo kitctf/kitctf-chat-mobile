@@ -101,10 +101,14 @@ internal class ChatController(
         get() = pathState
         private set(value) {
             pathState = value
-            // An edit is dropped with the conversation it was started in.
-            edits.keys.retainAll(value.map { it.key }.toSet())
+            // An edit or a quote is dropped with the conversation it was started in.
+            val open = value.map { it.key }.toSet()
+            edits.keys.retainAll(open)
+            quotes.keys.retainAll(open)
         }
     private val edits = mutableStateMapOf<String, PostEdit>()
+    // The message each conversation's composer is answering, which is quoted when the answer is sent.
+    private val quotes = mutableStateMapOf<String, Post>()
     var media: ChatMedia? by mutableStateOf(null)
         private set
     var directorySearch: DirectSearch? by mutableStateOf(null)
@@ -595,6 +599,7 @@ internal class ChatController(
             directorySearch != null -> closeSearch()
             // Leaving the message being edited behind comes before leaving its conversation.
             target?.let { edits[it.key]?.busy == false } == true -> cancelEdit(target!!)
+            target?.let { it.key in quotes } == true -> cancelQuote(target!!)
             path.isNotEmpty() -> {
                 heldUnread -= path.last().key
                 path = path.dropLast(1)
@@ -1303,6 +1308,19 @@ internal class ChatController(
         }
     }
 
+    /** The message [target]'s composer is answering, if any. */
+    fun quoting(target: ChatTarget): Post? = quotes[target.key]
+
+    /** Starts an answer to [post] in [target]'s composer, which will quote it. */
+    fun quote(target: ChatTarget, post: Post) {
+        if (closed || post.system || post.ephemeral || target.channel.archived || target.key in edits) return
+        if (target.key in path.map { it.key }) quotes[target.key] = post
+    }
+
+    fun cancelQuote(target: ChatTarget) {
+        quotes.remove(target.key)
+    }
+
     fun startDelete(post: Post) {
         if (owns(post)) deletion = PostDeletion(post)
     }
@@ -1896,7 +1914,8 @@ internal class ChatController(
                 uploadProgress.remove(target.key)
                 draft = draft.copy(progress = progress)
                 drafts[target.key] = draft
-                val posted = withContext(Dispatchers.IO) { api.send(session, target, draft, me) }
+                val quoted = quotes[target.key]
+                val posted = withContext(Dispatchers.IO) { api.send(session, target, draft, me, quoted?.let(::permalink)) }
                 if (closed) return@launch
                 // The message comes in as the field empties, in one frame.
                 if (timelines[target.key]?.newer != null) {
@@ -1908,6 +1927,7 @@ internal class ChatController(
                     refresh(target, quiet = true)
                 }
                 drafts.remove(target.key)
+                quotes.remove(target.key)
                 val revision = ++draftRevision
                 io { draftStore.write(target.key, null, revision) }
                 draft.files.forEach { deleteShared(it.uri) }

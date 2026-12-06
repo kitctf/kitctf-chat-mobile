@@ -72,6 +72,7 @@ internal fun Modifier.touchStopsScroll(state: ScrollableState): Modifier = point
 internal object AppIcons {
     val Attach: Painter @Composable get() = painterResource(R.drawable.ic_attach_file)
     val Thread: Painter @Composable get() = painterResource(R.drawable.ic_forum)
+    val Reply: Painter @Composable get() = painterResource(R.drawable.ic_reply)
     val Copy: Painter @Composable get() = painterResource(R.drawable.ic_content_copy)
     val Link: Painter @Composable get() = painterResource(R.drawable.ic_link)
     val Pin: Painter @Composable get() = painterResource(R.drawable.ic_push_pin)

@@ -50,6 +50,17 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.animation.core.animate
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.ui.draw.clip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -442,7 +453,8 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
                                     firstInRun = startsRun(older, post, newDay) || post.id == timeline.unreadFrom ||
                                         older?.let { it.reactions.isNotEmpty() || !isThread && it.replies > 0 || it.ephemeral } == true,
                                     lastInRun = endsRun,
-                                    openThread = if (!isThread && !post.system) ({ chat.openThread(target, post) }) else null,
+                                    openThread = if (!isThread && !post.system && !post.ephemeral) ({ chat.openThread(target, post) }) else null,
+                                    onQuote = if (post.ephemeral || target.channel.archived) null else ({ chat.quote(target, post) }),
                                     highlighted = post.id == timeline.focus && !timeline.focusUnread,
                                     onLongPress = { showActions(post) },
                                     onAddReaction = { reactingTo = post },
@@ -454,6 +466,7 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
                             Column {
                                 DayDivider(root.created)
                                 MessageRow(root, chat, target, showAuthor = true, highlighted = root.id == timeline.focus,
+                                    onQuote = if (target.channel.archived) null else ({ chat.quote(target, root) }),
                                     onLongPress = { showActions(root) }, onAddReaction = { reactingTo = root },
                                     onShowReactions = { reactionsOf = root to it })
                                 val replies = maxOf(root.replies, posts.count { !it.ephemeral && !it.system })
@@ -644,7 +657,10 @@ private fun MessageRow(
     // Where the message sits in a run by its author, which rounds the bubble's corners on the author's side.
     firstInRun: Boolean = true,
     lastInRun: Boolean = true,
+    // Opens the message's thread, which a tap on its row does.
     openThread: (() -> Unit)? = null,
+    // Starts an answer that quotes the message, which a swipe to the right does.
+    onQuote: (() -> Unit)? = null,
     highlighted: Boolean = false,
     onLongPress: () -> Unit = {},
     onAddReaction: () -> Unit = {},
@@ -675,8 +691,21 @@ private fun MessageRow(
     val mine = !post.webhook && chat.owns(post)
     val oneToOne = target.channel.type == "D"
     val claim = remember { LongPressClaim() }
-    Row(Modifier.fillMaxWidth().background(highlight)
-        .messageLongPress(onLongPress, claim)
+    SwipeToQuote(
+        onQuote,
+        Modifier.fillMaxWidth().background(highlight).messageLongPress(onLongPress, claim)
+            // A tap anywhere on the row opens the thread, as a swipe anywhere on it quotes. What can be tapped
+            // inside, like links and pictures, takes its own.
+            .then(
+                if (openThread == null) Modifier else Modifier.clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClickLabel = "Open thread",
+                    onClick = openThread,
+                ),
+            ),
+    ) {
+    Row(Modifier.fillMaxWidth()
         .padding(
             start = if (mine) 56.dp else 12.dp,
             end = if (mine) 12.dp else 40.dp,
@@ -732,12 +761,22 @@ private fun MessageRow(
                             overflow = TextOverflow.Ellipsis,
                         )
                         // The time can only share the last line of the text if nothing comes after it.
-                        val endsInText = post.preview == null && post.quote == null && post.cards.isEmpty() && post.files.isEmpty()
+                        // An answer ends in a link to the message it answers, which shows as a quote above what was written.
+                        val answered = remember(post.message, post.quote) {
+                            post.quote?.let { withoutTrailingQuoteLink(post.message, it) }?.takeIf { it.isNotEmpty() }
+                        }
+                        val endsInText = post.preview == null && (post.quote == null || answered != null) &&
+                            post.cards.isEmpty() && post.files.isEmpty()
                         // A message that is only a link to a message shows that message, not the link.
-                        val text = if (post.quote != null && isOnlyLink(post.message)) "" else post.message
+                        val text = when {
+                            answered != null -> answered
+                            post.quote != null && isOnlyLink(post.message) -> ""
+                            else -> post.message
+                        }
                         val lastLine = remember(text, endsInText) { LastLine().takeIf { endsInText } }
                         BesideOrBelow(footer = { MessageFooter(post) }, lastLine) {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (answered != null) post.quote?.let { QuoteCard(chat, it) }
                                 if (text.isNotEmpty()) {
                                     val showImage = remember(post.images) {
                                         @Composable { url: String, alt: String ->
@@ -749,7 +788,7 @@ private fun MessageRow(
                                         MarkdownMessage(text, selectable = false, lastLine = lastLine, largeEmoji = true)
                                     }
                                 }
-                                post.quote?.let { QuoteCard(chat, it) }
+                                if (answered == null) post.quote?.let { QuoteCard(chat, it) }
                                 post.preview?.let { LinkPreviewCard(chat, it) { image -> chat.openImage(image, post) } }
                                 post.cards.forEach { card ->
                                     WebhookCard(card, busy = chat.actionRunning == post.id) { action, option ->
@@ -772,6 +811,59 @@ private fun MessageRow(
                 TextButton(onClick = { chat.dismiss(target, post) }) { Text("Dismiss") }
             } else if (openThread != null && post.replies > 0) ThreadLink(post.replies, openThread)
         }
+    }
+    }
+}
+
+/**
+ * Lets the message be pulled aside to the right, which quotes it in an answer, like chat apps. A reply icon shows
+ * behind it and the phone ticks once letting go will quote; the message then springs back. The pull is read only
+ * while drawing, so it doesn't recompose the message.
+ */
+@Composable
+private fun SwipeToQuote(onQuote: (() -> Unit)?, modifier: Modifier, content: @Composable () -> Unit) {
+    if (onQuote == null) {
+        Box(modifier) { content() }
+        return
+    }
+    val commit = with(LocalDensity.current) { 64.dp.toPx() }
+    var offset by remember { mutableFloatStateOf(0f) }
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val quote by rememberUpdatedState(onQuote)
+    Box(modifier.pointerInput(commit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            // Only a pull to the right; the other way is left for others to use.
+            val first = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over -> if (over > 0f) change.consume() }
+                ?: return@awaitEachGesture
+            var armed = false
+            val finished = horizontalDrag(first.id) { change ->
+                offset = (offset + change.positionChange().x).coerceIn(0f, commit * 1.6f)
+                change.consume()
+                val past = offset >= commit
+                if (past != armed) {
+                    armed = past
+                    if (past) haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
+                }
+            }
+            if (finished && armed) quote()
+            val from = offset
+            scope.launch { animate(from, 0f) { value, _ -> offset = value } }
+        }
+    }) {
+        Box(
+            Modifier.align(Alignment.CenterStart).padding(start = 16.dp).size(32.dp)
+                .graphicsLayer {
+                    val progress = (offset / commit).coerceIn(0f, 1f)
+                    alpha = progress
+                    scaleX = 0.6f + 0.4f * progress
+                    scaleY = scaleX
+                }
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) { Icon(AppIcons.Reply, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+        Box(Modifier.graphicsLayer { translationX = offset }) { content() }
     }
 }
 
@@ -959,6 +1051,14 @@ private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionS
             keyboard?.show()
         }
     }
+    // The message being answered, which the answer will quote; an edit has no use for one.
+    val quoted = if (editing == null) chat.quoting(target) else null
+    LaunchedEffect(quoted?.id) {
+        if (quoted != null) {
+            focus.requestFocus()
+            keyboard?.show()
+        }
+    }
     val commandInput = if (locked || editing != null || !value.selection.collapsed) null
     else commandInput(value.text, value.selection.start)
     LaunchedEffect(target.key, commandInput) { chat.suggestCommands(target, commandInput) }
@@ -978,6 +1078,7 @@ private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionS
     Surface(color = MaterialTheme.colorScheme.chatBackground) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp)) {
             if (editing != null) EditBar(editing, onCancel = { chat.cancelEdit(target) })
+            quoted?.let { QuoteBar(it, onCancel = { chat.cancelQuote(target) }) }
             if (editing == null && draft.files.isNotEmpty()) FlowRow(
                 Modifier.padding(horizontal = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1090,6 +1191,31 @@ private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionS
                     else Icon(Icons.AutoMirrored.Filled.Send, "Send")
                 }
             }
+        }
+    }
+}
+
+/** Above the field while it answers [post]: whom, and the start of what they wrote, with a way to drop the quote. */
+@Composable
+private fun QuoteBar(post: Post, onCancel: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 12.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(AppIcons.Reply, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+        Column(Modifier.weight(1f)) {
+            Text("Replying to ${post.author}", style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val snippet = remember(post.id, post.message) {
+                plainText(post.message).replace(Regex("\\s+"), " ").trim()
+                    .ifEmpty { if (post.files.isNotEmpty()) "Attachment" else "" }
+            }
+            if (snippet.isNotEmpty()) Text(snippet, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        IconButton(onClick = onCancel) {
+            Icon(Icons.Filled.Close, "Cancel reply", tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
