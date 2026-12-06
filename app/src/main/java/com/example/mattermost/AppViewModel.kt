@@ -217,7 +217,7 @@ internal class AppViewModel(
         viewModelScope.launch {
             io { api.updateCategories(active, me, team, changed) }.onFailure {
                 apply(before)
-                chat?.showNotice("Couldn’t save the new order. Try again.")
+                chat?.showNotice("Couldn’t save that change. Try again.")
             }
         }
     }

@@ -12,6 +12,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import android.text.format.DateFormat
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import sh.calvin.reorderable.rememberReorderableLazyListState
@@ -117,6 +119,14 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
     if (reordering && !organizable) reordering = false
     BackHandler(enabled = reordering) { reordering = false }
     val haptics = LocalHapticFeedback.current
+    // How a category sorts: by name, by latest message or in the user's own order, which starts as it shows now.
+    val sortBy = { category: Category ->
+        if (!organizable) null else { sorting: String ->
+            val shown = sections.firstOrNull { it.category?.id == category.id }?.channels?.map { it.id }.orEmpty()
+            val ids = if (sorting == "manual") shown + category.channelIds.filter { it !in shown } else category.channelIds
+            model.saveCategories(listOf(category.copy(sorting = sorting, channelIds = ids)))
+        }
+    }
     val directTab = tabbed && tab == DIRECT_TAB
     val list = lists[if (tabbed) tab else CHANNEL_TAB]
     // The lines as the user has dragged them. They start over only when the server's arrangement changes, not for
@@ -238,7 +248,7 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                     items(arranged, key = { it.key }) { entry ->
                         ReorderableItem(reorderState, key = entry.key) { dragging ->
                             when (entry) {
-                                is SidebarEntry.Heading -> CategoryHeading(entry.category, Modifier, toggle = null)
+                                is SidebarEntry.Heading -> CategoryHeading(entry.category, Modifier, toggle = null, onSort = sortBy(entry.category))
                                 is SidebarEntry.Row -> RearrangeRow(
                                     byId[entry.channel.id] ?: entry.channel, chat, dragging,
                                     Modifier.draggableHandle(
@@ -302,7 +312,8 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                 for (section in shown) {
                     val category = section.category
                     if (headings && category != null) item(key = "category:${category.id}") {
-                        CategoryHeading(category, Modifier.animateItem()) { model.setCollapsed(category, !category.collapsed) }
+                        CategoryHeading(category, Modifier.animateItem(), toggle = { model.setCollapsed(category, !category.collapsed) },
+                            onSort = sortBy(category))
                     }
                     // A collapsed category still shows what's unread in it, like in the web app.
                     val rows = if (headings && category?.collapsed == true) section.channels.filter { it.unread || it.mentions > 0 }
@@ -351,31 +362,84 @@ private fun inTab(sections: List<SidebarSection>, direct: Boolean): List<Sidebar
     if (channels.isEmpty()) null else section.copy(channels = channels)
 }
 
-/** A category's name, which collapses or expands it. */
+/** How a category sorts its conversations, with the label for it: the server's default is A–Z, or recent for direct messages. */
+private fun sortingOf(category: Category): String = category.sorting.ifEmpty { if (category.isDirect) "recent" else "alpha" }
+
+private fun sortingLabel(sorting: String): String = when (sorting) {
+    "recent" -> "Most recent"
+    "manual" -> "My order"
+    else -> "A–Z"
+}
+
+/**
+ * A category's name, which collapses or expands it. With [onSort], a long press, or while rearranging the button at its
+ * end, picks how the category sorts its conversations.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun CategoryHeading(category: Category, modifier: Modifier, toggle: (() -> Unit)?) {
-    Row(
-        modifier.fillMaxWidth()
-            .then(if (toggle == null) Modifier else Modifier.clickable(
-                onClickLabel = if (category.collapsed) "Expand" else "Collapse", onClick = toggle))
-            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        // While rearranging, categories stay open, so there is nothing to toggle.
-        if (toggle != null) Icon(
-            Icons.Filled.ArrowDropDown,
-            null,
-            Modifier.size(20.dp).rotate(if (category.collapsed) -90f else 0f),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            category.name.uppercase(),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+private fun CategoryHeading(
+    category: Category,
+    modifier: Modifier,
+    toggle: (() -> Unit)?,
+    onSort: ((String) -> Unit)? = null,
+) {
+    var menu by remember { mutableStateOf(false) }
+    val sorting = sortingOf(category)
+    Box(modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth()
+                .then(if (toggle == null) Modifier else Modifier.combinedClickable(
+                    onClickLabel = if (category.collapsed) "Expand" else "Collapse",
+                    onClick = toggle,
+                    onLongClickLabel = if (onSort != null) "Sort conversations" else null,
+                    onLongClick = if (onSort != null) ({ menu = true }) else null,
+                ))
+                .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            // While rearranging, categories stay open, so there is nothing to toggle.
+            if (toggle != null) Icon(
+                Icons.Filled.ArrowDropDown,
+                null,
+                Modifier.size(20.dp).rotate(if (category.collapsed) -90f else 0f),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                category.name.uppercase(),
+                Modifier.weight(1f, fill = false),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (toggle == null && onSort != null) {
+                Spacer(Modifier.weight(1f))
+                Row(
+                    Modifier.clip(MaterialTheme.shapes.small).clickable(onClickLabel = "Sort conversations") { menu = true }
+                        .padding(start = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(sortingLabel(sorting), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    Icon(Icons.Filled.ArrowDropDown, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
+        if (onSort != null) Box(Modifier.align(Alignment.TopEnd)) {
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                // The server keeps the direct messages category in its own order.
+                for (choice in listOf("alpha", "recent", "manual").filter { it != "manual" || !category.isDirect }) {
+                    DropdownMenuItem(
+                        text = { Text(sortingLabel(choice)) },
+                        trailingIcon = { if (choice == sorting) Icon(Icons.Filled.Check, "Current") },
+                        onClick = {
+                            menu = false
+                            if (choice != sorting) onSort(choice)
+                        },
+                    )
+                }
+            }
+        }
     }
 }
 
