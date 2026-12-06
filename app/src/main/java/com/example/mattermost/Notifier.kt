@@ -100,7 +100,8 @@ internal object Notifier {
         createChannel(context)
         val text = push.message.ifBlank { "Sign in again to keep receiving notifications." }
         val builder = NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(R.drawable.ic_notifications)
+            .setSmallIcon(R.drawable.ic_stat_logo)
+            .setColor(context.getColor(R.color.notification_accent))
             .setContentTitle(context.getString(R.string.app_name))
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
@@ -133,7 +134,8 @@ internal object Notifier {
             return
         }
         val summary = NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(R.drawable.ic_notifications)
+            .setSmallIcon(R.drawable.ic_stat_logo)
+            .setColor(context.getColor(R.color.notification_accent))
             .setContentTitle(context.getString(R.string.app_name))
             .setContentText(if (shown.size == 1) "New messages" else "New messages in ${shown.size} conversations")
             .setGroup(GROUP)
@@ -147,7 +149,8 @@ internal object Notifier {
 
     private fun base(context: Context, push: PushMessage, key: String): NotificationCompat.Builder =
         NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(R.drawable.ic_notifications)
+            .setSmallIcon(R.drawable.ic_stat_logo)
+            .setColor(context.getColor(R.color.notification_accent))
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
