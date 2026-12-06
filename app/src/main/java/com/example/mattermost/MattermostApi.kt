@@ -122,25 +122,6 @@ internal fun sidebar(channels: List<Channel>, categories: List<Category>): List<
     return sections + if (homeless.isEmpty()) emptyList() else listOf(SidebarSection(null, homeless.sortedWith(channelOrder)))
 }
 
-/**
- * The categories that change when [channelId] moves to the category [targetId]: it leaves the one it was in and
- * goes to the top of the new one, like moving it there in the web app.
- */
-internal fun moveChannel(categories: List<Category>, channelId: String, targetId: String): List<Category> =
-    categories.mapNotNull { category ->
-        val ids = when {
-            category.id == targetId -> if (channelId in category.channelIds) return@mapNotNull null
-            else listOf(channelId) + category.channelIds
-            channelId in category.channelIds -> category.channelIds - channelId
-            else -> return@mapNotNull null
-        }
-        category.copy(channelIds = ids)
-    }
-
-/** The categories [channel] may move to: direct messages and channels each have a default category of their own. */
-internal fun moveTargets(categories: List<Category>, channel: Channel): List<Category> =
-    categories.filter { it.type != if (channel.isDirect) CHANNELS else DIRECT_MESSAGES }
-
 internal const val FAVORITES = "favorites"
 internal const val CHANNELS = "channels"
 internal const val DIRECT_MESSAGES = "direct_messages"
@@ -263,25 +244,27 @@ internal class MattermostApi {
             session.token, row.toString().toRequestBody(json), method = "PUT")
     }
 
-    /** Saves [changed] categories, as [moveChannel] makes them; the server keeps favourites in step. */
+    /** Saves [changed] categories with the order and members they now have; the server keeps favourites in step. */
     fun updateCategories(session: Session, me: Person, team: Team, changed: List<Category>) {
         if (changed.isEmpty()) return
         request(session.server.address,
             "/users/${Uri.encode(me.id)}/teams/${Uri.encode(team.id)}/channels/categories",
             session.token,
-            JSONArray(changed.map { JSONObject(it.json).put("channel_ids", JSONArray(it.channelIds)) }).toString()
+            JSONArray(changed.map {
+                JSONObject(it.json).put("channel_ids", JSONArray(it.channelIds)).put("sorting", it.sorting)
+            }).toString()
                 .toRequestBody(json),
             method = "PUT")
     }
 
-    /** Makes a category of the user's own named [name], with [channelId] moved into it. */
-    fun createCategory(session: Session, me: Person, team: Team, name: String, channelId: String) {
+    /** Makes a category of the user's own named [name], with no conversations in it yet. */
+    fun createCategory(session: Session, me: Person, team: Team, name: String) {
         request(session, "/users/${Uri.encode(me.id)}/teams/${Uri.encode(team.id)}/channels/categories", JSONObject()
             .put("user_id", me.id)
             .put("team_id", team.id)
             .put("display_name", name)
             .put("type", "custom")
-            .put("channel_ids", JSONArray(listOf(channelId))))
+            .put("channel_ids", JSONArray()))
     }
 
     fun channels(session: Session, team: Team?, me: Person, categories: List<Category> = emptyList()): List<Channel> {

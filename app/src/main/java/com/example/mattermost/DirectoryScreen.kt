@@ -12,6 +12,12 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import android.text.format.DateFormat
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import sh.calvin.reorderable.rememberReorderableLazyListState
+import sh.calvin.reorderable.ReorderableItem
+import androidx.compose.animation.core.animateDpAsState
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.shape.CircleShape
@@ -103,13 +109,38 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
     val tabs = remember(sections) { listOf(inTab(sections, direct = false), inTab(sections, direct = true)) }
     val shown = if (tabbed) tabs[tab] else sections
     val lists = listOf(rememberLazyListState(), rememberLazyListState())
-    var moving by remember { mutableStateOf<Channel?>(null) }
+    // Rearranging the sidebar: drag the handles to reorder, also into other categories.
+    var reordering by rememberSaveable { mutableStateOf(false) }
+    // The name of a new category while it is being typed, null when none is.
+    var naming by rememberSaveable { mutableStateOf<String?>(null) }
+    val organizable = chat != null && chat.share == null && state.team != null && state.categories.isNotEmpty()
+    if (reordering && !organizable) reordering = false
+    BackHandler(enabled = reordering) { reordering = false }
+    val haptics = LocalHapticFeedback.current
+    val directTab = tabbed && tab == DIRECT_TAB
+    val list = lists[if (tabbed) tab else CHANNEL_TAB]
+    // The lines as the user has dragged them. They start over only when the server's arrangement changes, not for
+    // an unread count, so that a drag isn't undone by a message coming in.
+    val original = remember(reordering, directTab, state.categories, state.channels.map { it.id }) {
+        if (reordering) reorderEntries(sections, directTab) else emptyList()
+    }
+    var arranged by remember(original) { mutableStateOf(original) }
+    val reorderState = rememberReorderableLazyListState(list) { from, to ->
+        val lines = arranged.toMutableList()
+        val moved = lines.indexOfFirst { it.key == from.key }
+        val target = lines.indexOfFirst { it.key == to.key }
+        if (moved >= 0 && target >= 0) {
+            lines.add(target, lines.removeAt(moved))
+            // Above the first heading a conversation would belong to no category.
+            if (lines.first() is SidebarEntry.Heading) arranged = lines
+        }
+    }
     Scaffold(
         topBar = { Column {
             TopAppBar(
                 expandedHeight = 56.dp,
                 title = {
-                    Box {
+                    if (reordering) Text("Rearrange", maxLines = 1) else Box {
                         Column(Modifier.clip(MaterialTheme.shapes.small).then(
                             if (state.teams.size > 1 && !state.busy) Modifier.clickable(onClickLabel = "Switch team") {
                                 teamOpen = true
@@ -137,6 +168,11 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                     }
                 },
                 actions = {
+                    if (reordering) {
+                        IconButton(onClick = { naming = "" }) { Icon(Icons.Filled.Add, "New category") }
+                        TextButton(onClick = { reordering = false }) { Text("Done") }
+                        return@TopAppBar
+                    }
                     if (chat != null) DownloadsAction(chat)
                     if (chat != null && state.team != null) IconButton(onClick = chat::openInbox) {
                         val unread = chat.inbox.unread
@@ -159,6 +195,7 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                             if (chat != null && state.team != null) {
                                 MenuItem("Recent mentions", AppIcons.Mention) { pick(chat::openRecentMentions) }
                                 MenuItem("Browse channels", AppIcons.Channel) { pick(chat::openChannelBrowse) }
+                                if (organizable) MenuItem("Rearrange channels", AppIcons.MoveTo) { pick { reordering = true } }
                             }
                             if (chatLinksNeedApproval(context)) {
                                 MenuItem("Open chat links in this app", AppIcons.Link) { pick { openLinkSettings(context) } }
@@ -181,7 +218,7 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
             chat?.share?.let { share -> ShareBanner(share, chat) }
         } },
         floatingActionButton = {
-            if (chat != null && chat.share == null) FloatingActionButton(
+            if (chat != null && chat.share == null && !reordering) FloatingActionButton(
                 onClick = chat::startSearch,
                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -190,12 +227,34 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
     ) { padding ->
         PullToRefreshBox(
             isRefreshing = state.busy,
-            onRefresh = model::refresh,
+            onRefresh = { if (!reordering) model.refresh() },
             modifier = Modifier.fillMaxSize().padding(padding),
         ) {
-            val list = lists[if (tabbed) tab else CHANNEL_TAB]
             LazyColumn(Modifier.fillMaxSize().touchStopsScroll(list), list,
                 contentPadding = PaddingValues(bottom = 88.dp)) {
+                if (reordering) {
+                    item(key = "rearrange-hint") { RearrangeHint() }
+                    val byId = state.channels.associateBy { it.id }
+                    items(arranged, key = { it.key }) { entry ->
+                        ReorderableItem(reorderState, key = entry.key) { dragging ->
+                            when (entry) {
+                                is SidebarEntry.Heading -> CategoryHeading(entry.category, Modifier, toggle = null)
+                                is SidebarEntry.Row -> RearrangeRow(
+                                    byId[entry.channel.id] ?: entry.channel, chat, dragging,
+                                    Modifier.draggableHandle(
+                                        onDragStarted = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
+                                        onDragStopped = {
+                                            model.saveCategories(
+                                                rearrangedCategories(state.categories, state.channels, original, arranged, directTab),
+                                            )
+                                        },
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                    return@LazyColumn
+                }
                 if (chat != null && state.team != null && chat.share == null) item(key = "search") {
                     Surface(
                         onClick = chat::openMessageSearch,
@@ -253,7 +312,7 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                         val organize = chat != null && chat.share == null && state.team != null
                         DirectoryRow(channel, chat, Modifier.animateItem(),
                             organize = organize,
-                            move = if (organize && state.categories.isNotEmpty()) ({ moving = channel }) else null,
+                            reorder = if (organizable) ({ reordering = true }) else null,
                             leave = chat?.takeIf { it.share == null }?.let { { it.leave(channel) } }) {
                             if (chat?.share != null) chat.shareTo(channel, state.team?.id)
                             else chat?.openChannel(channel, state.team?.id)
@@ -264,19 +323,14 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
         }
     }
 
-    moving?.let { channel ->
-        MoveDialog(
-            channel,
-            targets = moveTargets(state.categories, channel),
-            current = sections.firstOrNull { section -> section.channels.any { it.id == channel.id } }?.category,
-            onDismiss = { moving = null },
-            onMove = { target ->
-                moving = null
-                model.moveToCategory(channel, target)
-            },
-            onCreate = { name ->
-                moving = null
-                model.moveToNewCategory(channel, name)
+    naming?.let { name ->
+        NewCategoryDialog(
+            name,
+            onChange = { naming = it },
+            onDismiss = { naming = null },
+            onCreate = {
+                naming = null
+                model.createCategory(it)
             },
         )
     }
@@ -299,15 +353,17 @@ private fun inTab(sections: List<SidebarSection>, direct: Boolean): List<Sidebar
 
 /** A category's name, which collapses or expands it. */
 @Composable
-private fun CategoryHeading(category: Category, modifier: Modifier, toggle: () -> Unit) {
+private fun CategoryHeading(category: Category, modifier: Modifier, toggle: (() -> Unit)?) {
     Row(
         modifier.fillMaxWidth()
-            .clickable(onClickLabel = if (category.collapsed) "Expand" else "Collapse", onClick = toggle)
+            .then(if (toggle == null) Modifier else Modifier.clickable(
+                onClickLabel = if (category.collapsed) "Expand" else "Collapse", onClick = toggle))
             .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Icon(
+        // While rearranging, categories stay open, so there is nothing to toggle.
+        if (toggle != null) Icon(
             Icons.Filled.ArrowDropDown,
             null,
             Modifier.size(20.dp).rotate(if (category.collapsed) -90f else 0f),
@@ -360,7 +416,7 @@ private fun DirectoryRow(
     chat: ChatController?,
     modifier: Modifier,
     organize: Boolean,
-    move: (() -> Unit)?,
+    reorder: (() -> Unit)?,
     leave: (() -> Unit)?,
     open: () -> Unit,
 ) {
@@ -388,10 +444,10 @@ private fun DirectoryRow(
                         leadingIcon = { Icon(if (channel.favorite) AppIcons.Favorite else AppIcons.AddFavorite, null) },
                         onClick = pick { chat.setFavorite(channel, !channel.favorite) },
                     )
-                    if (move != null) DropdownMenuItem(
-                        text = { Text("Move to…") },
+                    if (reorder != null) DropdownMenuItem(
+                        text = { Text("Rearrange…") },
                         leadingIcon = { Icon(AppIcons.MoveTo, null) },
-                        onClick = pick(move),
+                        onClick = pick(reorder),
                     )
                     DropdownMenuItem(
                         text = { Text(if (channel.muted) "Unmute" else "Mute") },
@@ -572,65 +628,58 @@ private fun DirectSearchDialog(state: DirectSearch, chat: ChatController) {
     )
 }
 
-/**
- * Moves [channel] to another of the user's sidebar categories, or to a new one, like dragging it there in the web
- * app. [current] is the category it's in.
- */
+/** Asks for the name of a new category of the user's own, which starts out empty. */
 @Composable
-private fun MoveDialog(
-    channel: Channel,
-    targets: List<Category>,
-    current: Category?,
-    onDismiss: () -> Unit,
-    onMove: (Category) -> Unit,
-    onCreate: (String) -> Unit,
-) {
-    // null while picking a category, the new category's name while naming it.
-    var naming by rememberSaveable { mutableStateOf<String?>(null) }
-    val name = naming
+private fun NewCategoryDialog(name: String, onChange: (String) -> Unit, onDismiss: () -> Unit, onCreate: (String) -> Unit) {
+    val focus = remember { FocusRequester() }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (name == null) "Move ${channel.title} to" else "New category") },
+        title = { Text("New category") },
         text = {
-            if (name != null) {
-                val focus = remember { FocusRequester() }
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { naming = it.take(MAX_CATEGORY_NAME) },
-                    label = { Text("Name") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { if (name.isNotBlank()) onCreate(name.trim()) }),
-                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
-                )
-                LaunchedEffect(Unit) { focus.requestFocus() }
-            } else Column(Modifier.verticalScroll(rememberScrollState())) {
-                for (target in targets) {
-                    val here = target.id == current?.id
-                    Row(
-                        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
-                            .selectable(selected = here, role = Role.RadioButton) { if (here) onDismiss() else onMove(target) }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(selected = here, onClick = null, modifier = Modifier.padding(horizontal = 12.dp))
-                        Text(target.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                Row(
-                    Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable { naming = "" }.padding(vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Filled.Add, null, Modifier.padding(horizontal = 12.dp))
-                    Text("New category")
-                }
-            }
+            OutlinedTextField(
+                value = name,
+                onValueChange = { onChange(it.take(MAX_CATEGORY_NAME)) },
+                label = { Text("Name") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { if (name.isNotBlank()) onCreate(name.trim()) }),
+                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+            )
+            LaunchedEffect(Unit) { focus.requestFocus() }
         },
-        confirmButton = {
-            if (name != null) TextButton(onClick = { onCreate(name.trim()) }, enabled = name.isNotBlank()) { Text("Create and move") }
-        },
+        confirmButton = { TextButton(onClick = { onCreate(name.trim()) }, enabled = name.isNotBlank()) { Text("Create") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+/** What the list says while rearranging. */
+@Composable
+private fun RearrangeHint() {
+    Text(
+        "Drag the handles to reorder, or to move a conversation to another category. A category you change keeps your " +
+            "own order from then on, here and in the web app.",
+        Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+/** A conversation while rearranging: the usual row with a handle to drag it by, lifted while it is dragged. */
+@Composable
+private fun RearrangeRow(channel: Channel, chat: ChatController?, dragging: Boolean, modifier: Modifier = Modifier) {
+    val lift by animateDpAsState(if (dragging) 6.dp else 0.dp, label = "lift")
+    Surface(
+        shadowElevation = lift,
+        color = if (dragging) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent,
+        shape = MaterialTheme.shapes.medium,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            DirectoryItem(channel, chat, Modifier.weight(1f))
+            Box(modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                Icon(AppIcons.DragHandle, "Drag to rearrange ${channel.title}", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
 }
 
 /** Mattermost's limit on a category's name. */
