@@ -73,6 +73,20 @@ internal data class Post(
     // The pictures the message links to or shows, by URL.
     val images: Map<String, WebImage> = emptyMap(),
     val preview: LinkPreview? = null,
+    // The message that a link in this one points to, as the server shows it in place of the link.
+    val quote: PostQuote? = null,
+)
+
+/** Another message, quoted where a message links to it: who wrote it, where and when, and the start of its text. */
+internal data class PostQuote(
+    val postId: String,
+    val author: String,
+    val authorId: String,
+    /** The conversation's name as a title, like "#web", or blank if the server didn't say. */
+    val channel: String,
+    val text: String,
+    val created: Long,
+    val files: Int,
 )
 
 /**
@@ -163,6 +177,8 @@ internal data class ChatTimeline(
     val focusRequest: Int = 0,
     // The focused post is the first unread one: scroll to it without highlighting it.
     val focusUnread: Boolean = false,
+    // The focused post is already loaded here, so the list glides to it instead of jumping.
+    val smoothFocus: Boolean = false,
     // The first unread post, which gets a "New messages" line above it.
     val unreadFrom: String? = null,
     // Set while loading a thread that has unread replies after this time, to scroll to the first of them.

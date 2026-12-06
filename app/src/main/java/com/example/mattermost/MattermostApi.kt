@@ -448,6 +448,7 @@ internal class MattermostApi {
         val row = JSONObject(request(session, "/posts/${Uri.encode(id)}"))
         if (row.optLong("delete_at") != 0L) throw HttpError(404)
         val author = users(session, setOfNotNull(row.optString("user_id").takeIf(String::isNotBlank)))
+        loadQuoteAuthors(session, listOf(row))
         return post(row, author[row.optString("user_id")]?.name.orEmpty(), files(row))
     }
 
@@ -788,6 +789,8 @@ internal class MattermostApi {
 
     // When each user seen so far last changed their profile picture; 0 if they never set one.
     private val pictures = ConcurrentHashMap<String, Long>()
+    /** The names that people were last seen under, by user id. */
+    private val names = ConcurrentHashMap<String, String>()
 
     /** When [userId] last changed their profile picture: 0 if they have none, null for a user not seen yet. */
     fun pictureVersion(userId: String): Long? = pictures[userId]
@@ -954,6 +957,7 @@ internal class MattermostApi {
         val ids = List(ordered.length()) { ordered.getString(it) }
         val posts = ids.mapNotNull { rows.optJSONObject(it) }.filter { it.optLong("delete_at") == 0L }
         val authors = users(session, posts.mapNotNull { it.optString("user_id").takeIf(String::isNotBlank) }.toSet())
+        loadQuoteAuthors(session, posts)
         return posts.map { row ->
             val author = authors[row.optString("user_id")]?.name.orEmpty()
             row.optString("root_id") to post(row, author, files(row))
@@ -972,7 +976,9 @@ internal class MattermostApi {
         val username = row.getString("username")
         val fullName = listOf(row.optString("first_name"), row.optString("last_name"))
             .filter { it.isNotBlank() }.joinToString(" ")
-        return Person(row.getString("id"), username, row.optString("nickname").ifBlank { fullName.ifBlank { username } })
+        val name = row.optString("nickname").ifBlank { fullName.ifBlank { username } }
+        names[row.getString("id")] = name
+        return Person(row.getString("id"), username, name)
     }
 
     private fun peerId(name: String, me: String): String = name.split("__").firstOrNull { it != me } ?: me
@@ -1037,6 +1043,7 @@ internal class MattermostApi {
             }
         }.orEmpty()
         val preview = metadata?.optJSONArray("embeds")?.objects { linkPreview(it, images) }?.firstNotNullOfOrNull { it }
+        val quote = metadata?.optJSONArray("embeds")?.objects(::quote)?.firstNotNullOfOrNull { it }
         val type = row.optString("type")
         return Post(
             id = row.getString("id"),
@@ -1057,7 +1064,43 @@ internal class MattermostApi {
             pinned = row.optBoolean("is_pinned"),
             images = images,
             preview = preview,
+            quote = quote,
         )
+    }
+
+    /** The message quoted by one of the server's embeds, or null for embeds that aren't a message link. */
+    private fun quote(embed: JSONObject): PostQuote? {
+        if (embed.optString("type") != "permalink") return null
+        val data = embed.optJSONObject("data") ?: return null
+        val post = data.optJSONObject("post") ?: return null
+        val id = post.optString("id").ifBlank { data.optString("post_id") }.takeIf { it.isNotBlank() } ?: return null
+        val type = data.optString("channel_type")
+        val name = data.optString("channel_display_name")
+        val authorId = post.optString("user_id")
+        return PostQuote(
+            postId = id,
+            author = names[authorId].orEmpty(),
+            authorId = authorId,
+            channel = when {
+                type == "D" || type == "G" -> name.ifBlank { "a direct message" }
+                name.isNotBlank() -> "#$name"
+                else -> ""
+            },
+            text = post.optString("message"),
+            created = post.optLong("create_at"),
+            files = post.optJSONObject("metadata")?.optJSONArray("files")?.length() ?: 0,
+        )
+    }
+
+    /** Loads the names of those who wrote the messages that [rows] quote, so that [quote] can show them. */
+    private fun loadQuoteAuthors(session: Session, rows: List<JSONObject>) {
+        val missing = rows.flatMap { row ->
+            row.optJSONObject("metadata")?.optJSONArray("embeds")?.objects {
+                if (it.optString("type") == "permalink") it.optJSONObject("data")?.optJSONObject("post")?.optString("user_id")
+                else null
+            }.orEmpty()
+        }.filterNotNull().filter { it.isNotBlank() && !names.containsKey(it) }.toSet()
+        if (missing.isNotEmpty()) runCatching { users(session, missing) }
     }
 
     /** A link preview from one of the server's embeds, or null for embeds that aren't one. */

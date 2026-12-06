@@ -197,10 +197,14 @@ internal class ChatController(
         }
     }
 
-    /** Shows the message that [transfer]'s file is attached to, in its conversation or thread. */
+    /** Shows the message [id] in its conversation or thread, on top of the current screen. */
+    fun openMessage(id: String) {
+        if (!closed) scope.launch { openPostLink(id) }
+    }
+
+    /** Shows the message that [transfer]'s file is attached to. */
     fun showTransferMessage(transfer: Transfer) {
-        val id = transfer.postId ?: return
-        scope.launch { openPostLink(id) }
+        openMessage(transfer.postId ?: return)
     }
 
     fun cancelTransfer(fileId: String) {
@@ -791,8 +795,21 @@ internal class ChatController(
     private fun openChannelAt(channel: Channel, postId: String, stacked: Boolean = false) {
         val target = ChatTarget(channel, teamId = inboxTeam)
         val previous = timelines[target.key]
+        // Its messages are already here: keep them, so that the list can glide to the one linked.
+        if (previous != null && !previous.loading && previous.error == null && previous.posts.any { it.id == postId }) {
+            timelines[target.key] = previous.copy(
+                focus = postId,
+                focusRequest = previous.focusRequest + 1,
+                focusUnread = false,
+                smoothFocus = true,
+            )
+            path = pathTo(target, stacked)
+            return
+        }
         timelines[target.key] = ChatTimeline(
             target,
+            // What is on screen stays until the messages around the linked one arrive, rather than going blank.
+            posts = previous?.posts.orEmpty(),
             focus = postId,
             focusRequest = (previous?.focusRequest ?: 0) + 1,
             jumpToLatest = previous?.jumpToLatest ?: 0,
@@ -823,6 +840,7 @@ internal class ChatController(
             focus = focus,
             focusRequest = (previous?.focusRequest ?: 0) + 1,
             focusUnread = false,
+            smoothFocus = previous != null && !previous.loading && previous.posts.any { it.id == focus },
             unreadSince = null,
         )
         path = pathTo(target, stacked)

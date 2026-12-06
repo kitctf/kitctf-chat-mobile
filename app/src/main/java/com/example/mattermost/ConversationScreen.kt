@@ -306,11 +306,19 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
         val index = posts.indexOfFirst { it.id == focus }.takeIf { it >= 0 }?.plus(leading)
             ?: if (timeline.root?.id == focus) posts.size + leading else return@LaunchedEffect
         shownFocus = timeline.focusRequest
-        list.scrollToItem(index)
         // Lift the post from the bottom edge so that the context below it shows too. The first unread post goes
         // near the top, with the messages after it below.
         val lift = if (timeline.focusUnread) 0.75f else 1 / 3f
-        list.scrollBy(-list.layoutInfo.viewportSize.height * lift)
+        if (timeline.smoothFocus && list.layoutInfo.totalItemsCount > 0) {
+            // Glide to it. From far away, first jump to just short of it, so that the glide is quick and short.
+            val from = list.firstVisibleItemIndex
+            val run = 18
+            if (index > from + run) list.scrollToItem(index - run) else if (index < from - run) list.scrollToItem(index + run)
+            list.animateScrollToItem(index, scrollOffset = (-list.layoutInfo.viewportSize.height * lift).toInt())
+        } else {
+            list.scrollToItem(index)
+            list.scrollBy(-list.layoutInfo.viewportSize.height * lift)
+        }
     }
     LaunchedEffect(shownFocus) {
         if (shownFocus != 0) {
@@ -723,11 +731,13 @@ private fun MessageRow(
                             overflow = TextOverflow.Ellipsis,
                         )
                         // The time can only share the last line of the text if nothing comes after it.
-                        val endsInText = post.preview == null && post.cards.isEmpty() && post.files.isEmpty()
-                        val lastLine = remember(post.message, endsInText) { LastLine().takeIf { endsInText } }
+                        val endsInText = post.preview == null && post.quote == null && post.cards.isEmpty() && post.files.isEmpty()
+                        // A message that is only a link to a message shows that message, not the link.
+                        val text = if (post.quote != null && isOnlyLink(post.message)) "" else post.message
+                        val lastLine = remember(text, endsInText) { LastLine().takeIf { endsInText } }
                         BesideOrBelow(footer = { MessageFooter(post) }, lastLine) {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                if (post.message.isNotEmpty()) {
+                                if (text.isNotEmpty()) {
                                     val showImage = remember(post.images) {
                                         @Composable { url: String, alt: String ->
                                             val image = (post.images[url] ?: WebImage(url)).copy(name = alt)
@@ -735,9 +745,10 @@ private fun MessageRow(
                                         }
                                     }
                                     CompositionLocalProvider(LocalMessageImage provides showImage) {
-                                        MarkdownMessage(post.message, selectable = false, lastLine = lastLine, largeEmoji = true)
+                                        MarkdownMessage(text, selectable = false, lastLine = lastLine, largeEmoji = true)
                                     }
                                 }
+                                post.quote?.let { QuoteCard(chat, it) }
                                 post.preview?.let { LinkPreviewCard(chat, it) { image -> chat.openImage(image, post) } }
                                 post.cards.forEach { card ->
                                     WebhookCard(card, busy = chat.actionRunning == post.id) { action, option ->
