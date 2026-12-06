@@ -1,0 +1,57 @@
+# KITCTF Chat
+
+A native Android client for KITCTF Mattermost, written in Kotlin with Jetpack Compose and Material 3. Sign in with KITCTF SSO to chat in channels and DMs or catch up on followed threads.
+
+- **Messages:** Markdown, every Mattermost emoji and the server's custom emojis, reactions from a searchable picker that shares Mattermost's recent emojis (long-press one to see who reacted), and attachments, picked from your recent photos, the camera, the gallery or your files. Long-press a message to react, reply in a thread, copy or select its text, or edit it. Several pictures in one message are tiled in a grid; tap one to open the media viewer, or save other attachments through Android's document picker. Mentions are highlighted, and mentions of you stand out.
+- **Writing:** type `@` to mention someone and `:` to pick an emoji. Messages that start with `/` run as slash commands, and replies only you can see appear in the conversation until you dismiss them. Drafts are stored on the device.
+- **Finding things:** search finds messages in your channels and DMs and opens each result at its post or thread reply. The ⋮ menu has Recent mentions and Browse channels for joining public channels, and the pencil button starts a direct message.
+- **Channels:** tap a channel's name for its purpose, header, pinned messages and members. Long-press a message to pin it, mark it unread or copy its link. The list follows your sidebar categories from the web app, with channels and DMs in separate tabs; tap a category to collapse it. Long-press a conversation to add it to your favourites, move it to another category or a new one, mute it, or leave it; a closed DM comes back when a new message arrives.
+- **Links and sharing:** links to messages, channels and DMs on the server open in the app, and Back returns to where you tapped them. On Android 12 and later, allow `chat.kitctf.de` links under ⋮ > Open chat links in this app. Share text and files from other apps to send them to a conversation.
+- **Notifications:** push notifications arrive through Firebase Cloud Messaging, like in the other Mattermost apps: the app registers its token on its session, the server hands each notification to its push proxy, and the proxy sends it to the device. Notifications are grouped by channel (or followed thread), show the avatar, and can be answered or marked read from the shade; they go away when the conversation is read here or elsewhere. Nothing is shown while the app is open. See [Push notifications](#push-notifications).
+- Unread channels and followed threads open at the first new message. Messages update live while the app is in the foreground, and the open conversation comes back after Android stops the app.
+
+The launcher artwork comes from the [KITCTF Chat Android icon patch](https://github.com/kitctf/kitctf-chat-mobile/blob/824aa490b3e1cda70dee09321e19093a8a66883b/0002-Change-icon.patch).
+The icons in `app/src/main/res/drawable/ic_*.xml` are [Material Symbols](https://github.com/google/material-design-icons) by Google, under the Apache License 2.0.
+
+## Build
+
+Install JDK 17 or 21 and Android SDK Platform 35, then open the project in Android Studio or run:
+
+```sh
+./gradlew assembleDebug
+```
+
+Set `ANDROID_HOME` to your Android SDK directory, or set `sdk.dir` in an untracked `local.properties` file. The debug APK is written to `app/build/outputs/apk/debug/`. It is a separate app, `de.kitctf.chat.debug` ("KITCTF Chat (debug)"), so it installs next to the real one and signs in on its own.
+
+## Push notifications
+
+The app receives notifications through Firebase Cloud Messaging. Like the KITCTF build of the official app, it uses Mattermost's own Firebase project (the public values from the official app's `google-services.json`, set in `app/build.gradle.kts`), so the Mattermost push proxy that the server is configured with, which sends with that project's credentials, can reach it. The server needs nothing else for this app. Mattermost has rotated that key before; if a fresh install gets no token (`API key expired` in the log), copy the current key from the official repository.
+
+To use your own Firebase project, register an Android app with the package `de.kitctf.chat` and set `firebase.apiKey`, `firebase.appId`, `firebase.projectId` and `firebase.senderId` (from its `google-services.json`) as Gradle properties, for example in `~/.gradle/gradle.properties`. Your own push proxy must then send with that project's service account.
+
+Android 13 and later ask for the notification permission once after sign-in.
+
+To try notifications against the dev VM, `dev/mock-push-proxy.py` plays the push proxy and passes what the server sends to a debug build with `adb`; its header explains the setup. The VM's server only sends a push to a user who isn't active, so set the user's status to offline first.
+
+## Local Mattermost server
+
+`dev/` holds a NixOS VM that runs the same patched Mattermost build as the KITCTF server. It imports the prod Mattermost, nginx and PostgreSQL modules from the infra repo. Secrets, TLS and Keycloak are left out. A small mock IdP takes Keycloak's place and sends the same extra claims (`mattermost_roles`, `mattermost_channels`).
+
+```sh
+cd dev
+nix run path:.                   # boots the VM in this terminal; quit with Ctrl-A X
+adb reverse tcp:8065 tcp:8065    # the emulator/device reaches the server at http://localhost:8065
+adb reverse tcp:8090 tcp:8090    # and the mock IdP, for the in-app SSO step
+adb reverse tcp:8091 tcp:8091    # and the mock Giphy's GIFs
+```
+
+- Server: http://localhost:8065. As in prod, the only login is "OpenID" (KITCTF SSO), which goes to the mock IdP at http://localhost:8090.
+- IdP users are listed in `dev/idp-users.json`. You can also type any username on the login page. On first login, users are added to team `kitctf` and the channels named in their `channels` list.
+- The VM state is stored in `dev/mattermost-dev.qcow2`. Delete it to start over.
+- `dev/sso-login.sh alice` runs the mobile SSO flow and prints a session token for `Authorization: Bearer`.
+- Prod's plugins run too. `/gif` works with a mock of the Giphy API (`dev/mock-giphy.py`), which hands out generated GIFs from http://localhost:8091. Calls doesn't start: the version prod pins needs Mattermost 12.
+- `dev/vm-ssh.sh [cmd]` gives a root shell in the VM, for example `dev/vm-ssh.sh mmctl user list` or `dev/vm-ssh.sh journalctl -u mattermost`. All forwarded ports (8065, 8090, 8091, 2222) listen on 127.0.0.1 only.
+- To test against a local infra checkout: `nix run path:. --override-input infra 'git+file:///path/to/infra?dir=nixos'`.
+
+Debug builds may use plain HTTP to `localhost`, `127.0.0.1` and `10.0.2.2`.
+The debug app defaults to `http://localhost:8065`. Release builds default to `https://chat.kitctf.de`.

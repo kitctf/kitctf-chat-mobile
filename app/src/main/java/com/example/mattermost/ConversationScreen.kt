@@ -1,0 +1,1182 @@
+package com.example.mattermost
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import android.text.format.DateUtils
+import android.widget.Toast
+import android.net.Uri
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.text.style.TextAlign
+import kotlinx.coroutines.flow.first
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.saveable.SaveableStateHolder
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LifecycleStartEffect
+import kotlinx.coroutines.launch
+
+@Composable
+internal fun SignedInScreen(workspace: Screen.Channels, model: AppViewModel) {
+    val chat = model.chat
+    if (chat == null) {
+        DirectoryScreen(workspace, model, null)
+        return
+    }
+
+    LifecycleStartEffect(chat) {
+        chat.startLive()
+        onStopOrDispose { chat.stopLive() }
+    }
+    LaunchedEffect(workspace.team?.id) { chat.setTeam(workspace.team?.id) }
+    val target = chat.target
+    val media = chat.media
+    val stateHolder = rememberSaveableStateHolder()
+    val messageSearch = chat.messageSearch
+    BackHandler(enabled = target != null || media != null || chat.directorySearch != null || chat.inboxOpen ||
+        chat.catchUp != null ||
+        messageSearch != null || chat.share != null || chat.info != null) {
+        chat.back()
+    }
+    val context = LocalContext.current
+    LaunchedEffect(chat.notice) {
+        chat.notice?.let {
+            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+            chat.clearNotice()
+        }
+    }
+    val browser = LocalUriHandler.current
+    LaunchedEffect(chat.browse) {
+        chat.browse?.let {
+            runCatching { browser.openUri(it) }
+            chat.clearBrowse()
+        }
+    }
+    val openLink = remember(chat) { chat::openLink }
+    val openMention = remember(chat) { { username: String -> chat.openProfile(username) } }
+    val avatars = remember(chat) { chat::avatar }
+    val cachedAvatars = remember(chat) { chat::cachedAvatar }
+    CompositionLocalProvider(
+        LocalLinkHandler provides openLink,
+        LocalMentionHandler provides openMention,
+        LocalEmojis provides chat.emojis,
+        LocalAvatars provides avatars,
+        LocalCachedAvatars provides cachedAvatars,
+        LocalUsername provides chat.username,
+    ) {
+        SignedInContent(chat, workspace, model, stateHolder)
+        LeaveDialog(chat)
+        PingDialog(chat)
+    }
+}
+
+@Composable
+private fun SignedInContent(
+    chat: ChatController,
+    workspace: Screen.Channels,
+    model: AppViewModel,
+    stateHolder: SaveableStateHolder,
+) {
+    val target = chat.target
+    val media = chat.media
+    val messageSearch = chat.messageSearch
+    val info = chat.info
+    val catchUp = chat.catchUp
+    // The viewer lies over the screen it was opened from, which shows through as a picture is dragged away. Out of
+    // sight, that screen is left out of what accessibility services read.
+    Box(if (media != null) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {
+        ScreenBelowMedia(chat, workspace, model, stateHolder, target, info, catchUp, messageSearch)
+    }
+    if (media != null) MediaViewer(chat, media)
+    chat.profile?.let { ProfileSheet(it, chat) }
+}
+
+@Composable
+private fun ScreenBelowMedia(
+    chat: ChatController,
+    workspace: Screen.Channels,
+    model: AppViewModel,
+    stateHolder: SaveableStateHolder,
+    target: ChatTarget?,
+    info: ChannelInfo?,
+    catchUp: CatchUp?,
+    messageSearch: MessageSearch?,
+) {
+    when {
+        info != null -> ChannelInfoScreen(chat, info)
+        // A new screen for each conversation, rather than the last one's parts reused, which inside the box above
+        // left the old conversation on screen.
+        target != null -> key(target.key) {
+            stateHolder.SaveableStateProvider(target.key) { ConversationScreen(chat, target) }
+        }
+        chat.inboxOpen -> stateHolder.SaveableStateProvider("threads") {
+            ThreadInboxScreen(chat, workspace.channels)
+        }
+        catchUp != null -> CatchUpScreen(chat, catchUp)
+        messageSearch != null -> stateHolder.SaveableStateProvider("search") {
+            MessageSearchScreen(chat, messageSearch)
+        }
+        else -> stateHolder.SaveableStateProvider("directory") {
+            DirectoryScreen(workspace, model, chat)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
+    val timeline = chat.timeline(target)
+    val posts = chat.posts(target)
+    val list = rememberLazyListState()
+    val atLatest by remember(list) { derivedStateOf { list.firstVisibleItemIndex == 0 } }
+    var lastSeenLatest by rememberSaveable(target.key) { mutableStateOf<String?>(null) }
+    var lastJump by rememberSaveable(target.key) { mutableIntStateOf(timeline.jumpToLatest) }
+    val latest = posts.firstOrNull()?.id
+    val isThread = target.root != null
+    var offline by remember { mutableStateOf(false) }
+    var resumed by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(target.key) {
+        resumed = true
+        onPauseOrDispose { resumed = false }
+    }
+
+    LaunchedEffect(chat.liveConnected) {
+        if (!chat.liveConnected) kotlinx.coroutines.delay(2_000)
+        offline = !chat.liveConnected
+    }
+    LaunchedEffect(atLatest, latest) {
+        if (atLatest || lastSeenLatest == null) lastSeenLatest = latest
+    }
+    // New messages come into view while the list is scrolled all the way down, like in chat apps. On its own, the
+    // list would keep the message at the bottom in place and put new ones below the screen.
+    LaunchedEffect(list) {
+        var bottom: Any? = null // The message at the bottom while scrolled all the way down.
+        snapshotFlow {
+            // Not the first laid-out item: that can be one just below the screen.
+            val index = list.firstVisibleItemIndex
+            list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
+                ?.let { Triple(index, it.key, list.firstVisibleItemScrollOffset) }
+        }.collect { first ->
+            val (index, key, offset) = first ?: return@collect
+            when {
+                index == 0 && offset == 0 -> bottom = key
+                bottom == null -> {}
+                // The user scrolled: the same message moved up, or others took its place.
+                index == 0 && key == bottom || index > 0 && key != bottom -> bottom = null
+                // Something new came in below it.
+                else -> list.animateScrollToItem(0)
+            }
+        }
+    }
+    LaunchedEffect(timeline.jumpToLatest) {
+        if (timeline.jumpToLatest != lastJump) {
+            lastJump = timeline.jumpToLatest
+            list.scrollToItem(0)
+        }
+    }
+    val windowed = timeline.newer != null
+    val leading = if (windowed) 1 else 0 // The "Load newer messages" item comes first in the reversed list.
+    // A window around older messages, like the first unread one, loads newer ones as the list nears its newest
+    // loaded message, until it reaches the latest, from where new messages come in live.
+    LaunchedEffect(list, timeline.newer, timeline.loading, timeline.loadingNewer, timeline.newerError) {
+        if (timeline.newer == null || timeline.loading || timeline.loadingNewer || timeline.newerError) return@LaunchedEffect
+        snapshotFlow { list.firstVisibleItemIndex <= 5 }.first { it }
+        chat.loadNewer(target)
+    }
+    // Newer messages load in below the ones on screen. While the list is at its bottom edge, it would stay there and
+    // skip past them; keep the message that was the newest where it was instead, so that the new ones follow it.
+    val newest = posts.firstOrNull()?.id
+    val shownNewest = remember(target.key) { arrayOfNulls<String>(1) }
+    // A message the user just sent shows at the bottom right away, in the frame it comes in, rather than below the
+    // screen until the list scrolls down to it.
+    SideEffect {
+        val before = shownNewest[0]
+        shownNewest[0] = newest
+        if (before == null || before == newest) return@SideEffect
+        val bottom = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == list.firstVisibleItemIndex }?.key
+        val index = posts.indexOfFirst { it.id == before }
+        val atLatest = !windowed && list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0
+        when {
+            bottom == NEWER_ITEM && index >= 0 -> list.requestScrollToItem(index + leading)
+            atLatest && posts.firstOrNull()?.let(chat::owns) == true -> list.requestScrollToItem(0)
+        }
+    }
+    var shownFocus by rememberSaveable(target.key) { mutableIntStateOf(0) }
+    LaunchedEffect(timeline.focusRequest, timeline.focus, timeline.loading, posts.size) {
+        val focus = timeline.focus ?: return@LaunchedEffect
+        if (timeline.loading || shownFocus == timeline.focusRequest) return@LaunchedEffect
+        val index = posts.indexOfFirst { it.id == focus }.takeIf { it >= 0 }?.plus(leading)
+            ?: if (timeline.root?.id == focus) posts.size + leading else return@LaunchedEffect
+        shownFocus = timeline.focusRequest
+        // Lift the post from the bottom edge so that the context below it shows too. The first unread post goes
+        // near the top, with the messages after it below.
+        val lift = if (timeline.focusUnread) 0.75f else 1 / 3f
+        if (timeline.smoothFocus && list.layoutInfo.totalItemsCount > 0) {
+            // Glide to it. From far away, first jump to just short of it, so that the glide is quick and short.
+            val from = list.firstVisibleItemIndex
+            val run = 18
+            if (index > from + run) list.scrollToItem(index - run) else if (index < from - run) list.scrollToItem(index + run)
+            list.animateScrollToItem(index, scrollOffset = (-list.layoutInfo.viewportSize.height * lift).toInt())
+        } else {
+            list.scrollToItem(index)
+            list.scrollBy(-list.layoutInfo.viewportSize.height * lift)
+        }
+    }
+    LaunchedEffect(shownFocus) {
+        if (shownFocus != 0) {
+            kotlinx.coroutines.delay(4_000)
+            chat.clearFocus(target, shownFocus)
+        }
+    }
+    // Message actions and the emoji picker live here rather than in the list items, which come and go as they scroll.
+    var actionsFor by remember(target.key) { mutableStateOf<Post?>(null) }
+    var reactingTo by remember(target.key) { mutableStateOf<Post?>(null) }
+    // A message and the emoji whose reactions show first.
+    var reactionsOf by remember(target.key) { mutableStateOf<Pair<Post, String>?>(null) }
+    var selecting by remember(target.key) { mutableStateOf<Post?>(null) }
+    val haptics = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
+    val showActions = { post: Post ->
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        focusManager.clearFocus()
+        actionsFor = post
+    }
+    // The current version of a post, whose reactions may have changed since the sheet opened.
+    fun current(post: Post): Post? = posts.firstOrNull { it.id == post.id } ?: timeline.root?.takeIf { it.id == post.id }
+        ?: post.takeIf { it.ephemeral }
+
+    // Load older messages when the list nears its oldest loaded message.
+    LaunchedEffect(list, timeline.older, timeline.loading, timeline.loadingOlder, timeline.olderError) {
+        if (timeline.older == null || timeline.loading || timeline.loadingOlder || timeline.olderError) return@LaunchedEffect
+        snapshotFlow {
+            val info = list.layoutInfo
+            (info.visibleItemsInfo.lastOrNull()?.index ?: 0) >= info.totalItemsCount - 6
+        }.first { it }
+        chat.loadOlder(target)
+    }
+
+    val latestTime = timeline.posts.firstOrNull()?.created ?: timeline.root?.created ?: 0L
+    LaunchedEffect(resumed, atLatest, latestTime, timeline.loading, timeline.root?.following, chat.visiblyAdvanced,
+        windowed) {
+        if (resumed && atLatest && !windowed && !timeline.loading && timeline.error == null && latestTime != 0L) {
+            chat.markVisible(target, latestTime)
+        }
+    }
+
+    val slot = remember(target.key) { SuggestionSlot() }
+    Scaffold(
+        modifier = Modifier.imePadding(),
+        topBar = {
+            ConversationTopBar(chat, target, timeline)
+        },
+        bottomBar = { Composer(chat, target, slot) },
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding)) {
+        Column(Modifier.fillMaxSize()) {
+            if (offline) Row(
+                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // A still icon rather than a spinner: this can show for a long time, and an endless animation
+                // redraws the screen every frame.
+                Icon(AppIcons.Offline, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Waiting for connection…", style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (timeline.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            timeline.error?.let {
+                ErrorMessage(it, Modifier.padding(horizontal = 16.dp), retry = { chat.refresh(target) })
+            }
+            val root = timeline.root
+            if (posts.isEmpty() && root == null && !timeline.loading && timeline.error == null) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    EmptyState(AppIcons.Thread, "No messages yet", "Send the first one.")
+                }
+            } else {
+                Box(Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.chatBackground)) {
+                    LazyColumn(
+                        state = list,
+                        reverseLayout = true,
+                        modifier = Modifier.fillMaxSize().touchStopsScroll(list),
+                        contentPadding = PaddingValues(vertical = 8.dp),
+                    ) {
+                        if (windowed) item(key = NEWER_ITEM) {
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                if (timeline.loadingNewer) LinearProgressIndicator(Modifier.fillMaxWidth())
+                                else TextButton(onClick = { chat.loadNewer(target) }) {
+                                    Text(if (timeline.newerError) "Retry loading newer messages" else "Load newer messages")
+                                }
+                            }
+                        }
+                        itemsIndexed(posts, key = { _, post -> post.id }) { index, post ->
+                            val older = posts.getOrNull(index + 1)
+                            val newer = posts.getOrNull(index - 1)
+                            // The first loaded reply follows the root, unless older replies are still unloaded.
+                            val previousTime = older?.created ?: root?.created?.takeIf { timeline.older == null }
+                            val newDay = previousTime == null || !sameDay(previousTime, post.created)
+                            // Runs of messages by one person, which share a bubble outline. What hangs below a
+                            // message, or the line above the first unread one, ends a run.
+                            val endsRun = newer == null || startsRun(post, newer, !sameDay(post.created, newer.created)) ||
+                                newer.id == timeline.unreadFrom || post.reactions.isNotEmpty() ||
+                                !isThread && post.replies > 0 || post.ephemeral
+                            // One child per item: a reversed LazyColumn would also reverse the item's own children.
+                            Column {
+                                if (newDay) DayDivider(post.created)
+                                if (post.id == timeline.unreadFrom) NewMessagesDivider()
+                                MessageRow(
+                                    post = post,
+                                    chat = chat,
+                                    target = target,
+                                    showAuthor = startsRun(older, post, newDay),
+                                    firstInRun = startsRun(older, post, newDay) || post.id == timeline.unreadFrom ||
+                                        older?.let { it.reactions.isNotEmpty() || !isThread && it.replies > 0 || it.ephemeral } == true,
+                                    lastInRun = endsRun,
+                                    openThread = if (!isThread && !post.system) ({ chat.openThread(target, post) }) else null,
+                                    highlighted = post.id == timeline.focus && !timeline.focusUnread,
+                                    onLongPress = { showActions(post) },
+                                    onAddReaction = { reactingTo = post },
+                                    onShowReactions = { reactionsOf = post to it },
+                                )
+                            }
+                        }
+                        if (root != null) item(key = "root-${root.id}") {
+                            Column {
+                                DayDivider(root.created)
+                                MessageRow(root, chat, target, showAuthor = true, highlighted = root.id == timeline.focus,
+                                    onLongPress = { showActions(root) }, onAddReaction = { reactingTo = root },
+                                    onShowReactions = { reactionsOf = root to it })
+                                val replies = maxOf(root.replies, posts.count { !it.ephemeral && !it.system })
+                                LabelledDivider(when (replies) {
+                                    0 -> "No replies yet"
+                                    1 -> "1 reply"
+                                    else -> "$replies replies"
+                                }, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        // Older messages load as this comes into view, see above.
+                        if (timeline.older != null) item(key = "older") {
+                            Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+                                if (timeline.olderError) TextButton(onClick = { chat.loadOlder(target) }) {
+                                    Text("Retry loading older messages")
+                                } else CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp)
+                            }
+                        }
+                    }
+                    val scope = rememberCoroutineScope()
+                    JumpButton(
+                        visible = windowed || !atLatest,
+                        unseen = !windowed && latest != lastSeenLatest && latest != null,
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                    ) {
+                        if (windowed) chat.jumpToLatest(target) else scope.launch { list.animateScrollToItem(0) }
+                    }
+                }
+            }
+        }
+        SuggestionOverlay(slot, Modifier.align(Alignment.BottomCenter))
+        }
+    }
+    chat.postAction?.let { PostActionDialog(it, chat) }
+    actionsFor?.let { shown ->
+        val post = current(shown)
+        if (post == null) actionsFor = null
+        else MessageActionSheet(
+            post, chat, target,
+            canReply = !isThread,
+            onDismiss = { actionsFor = null },
+            onPickReaction = { reactingTo = post },
+            onSelectText = { selecting = post },
+        )
+    }
+    reactingTo?.let { shown ->
+        EmojiPicker(chat.recentEmoji, onDismiss = { reactingTo = null }) { emoji ->
+            reactingTo = null
+            current(shown)?.let { chat.react(it, emoji) }
+        }
+    }
+    reactionsOf?.let { (shown, emoji) ->
+        val post = current(shown)?.takeIf { it.reactions.isNotEmpty() }
+        if (post == null) reactionsOf = null
+        else ReactionsSheet(post, emoji, chat) { reactionsOf = null }
+    }
+    selecting?.let { SelectTextDialog(it.message) { selecting = null } }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ConversationTopBar(chat: ChatController, target: ChatTarget, timeline: ChatTimeline) {
+    val isThread = target.root != null
+    val channel = target.channel
+    TopAppBar(
+        expandedHeight = 56.dp,
+        navigationIcon = { BackButton(chat::back) },
+        title = {
+            val emojis = LocalEmojis.current
+            val header = remember(channel.header, emojis) {
+                emojis.replaceCodes(plainText(channel.header)).takeIf { it.isNotBlank() }
+            }
+            Row(
+                if (isThread) Modifier else Modifier.clip(MaterialTheme.shapes.small)
+                    .clickable(onClickLabel = "Channel info") { chat.openInfo(channel) },
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (!isThread) ConversationIcon(channel, chat.peerId(channel), 34.dp)
+                Column {
+                    Text(if (isThread) "Thread" else channel.name, style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val subtitle = if (isThread) channel.title else header
+                    if (subtitle != null) Text(
+                        subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        },
+        actions = {
+            DownloadsAction(chat)
+            val root = timeline.root
+            if (isThread && target.teamId != null && root != null) FilterChip(
+                selected = root.following,
+                onClick = { chat.toggleFollow(target) },
+                enabled = !chat.followBusy,
+                label = { Text(if (root.following) "Following" else "Follow") },
+                leadingIcon = if (root.following) ({ Icon(Icons.Filled.Check, null, Modifier.size(18.dp)) }) else null,
+                colors = selectedChipColors(),
+                border = selectedChipBorder(root.following),
+            )
+            var menu by remember { mutableStateOf(false) }
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More options") }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    if (!isThread) DropdownMenuItem(
+                        text = { Text(if (channel.isDirect) "Conversation info" else "Channel info") },
+                        leadingIcon = { Icon(Icons.Filled.Info, null) },
+                        onClick = {
+                            menu = false
+                            chat.openInfo(channel)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Refresh") },
+                        leadingIcon = { Icon(Icons.Filled.Refresh, null) },
+                        enabled = !timeline.loading,
+                        onClick = {
+                            menu = false
+                            chat.refresh(target)
+                        },
+                    )
+                    if (!isThread) DropdownMenuItem(
+                        text = { Text(if (channel.isDirect) "Close conversation" else "Leave channel") },
+                        leadingIcon = { Icon(AppIcons.Logout, null) },
+                        onClick = {
+                            menu = false
+                            chat.leave(channel)
+                        },
+                    )
+                }
+            }
+        },
+    )
+}
+
+/** Jumps to the latest message; [unseen] marks that new ones arrived while scrolled back. */
+@Composable
+private fun JumpButton(visible: Boolean, unseen: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    AnimatedVisibility(visible, modifier, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
+        BadgedBox(badge = { if (unseen) Badge(containerColor = MaterialTheme.colorScheme.primary) }) {
+            SmallFloatingActionButton(
+                onClick = onClick,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            ) {
+                Icon(AppIcons.ArrowDown, if (unseen) "New messages, jump to latest" else "Jump to latest")
+            }
+        }
+    }
+}
+
+@Composable
+private fun DayDivider(time: Long) {
+    Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.bubble) {
+            Text(
+                dayLabel(time),
+                Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun NewMessagesDivider() {
+    LabelledDivider("New messages", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primary)
+}
+
+@Composable
+private fun LabelledDivider(label: String, line: Color, text: Color) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        HorizontalDivider(Modifier.weight(1f), color = line)
+        Text(label, style = MaterialTheme.typography.labelMedium, color = text)
+        HorizontalDivider(Modifier.weight(1f), color = line)
+    }
+}
+
+private const val NEWER_ITEM = "newer"
+
+/** Whether [post] starts a new run of messages after [older]: another author, another day, or after a while. */
+private fun startsRun(older: Post?, post: Post, newDay: Boolean): Boolean =
+    older == null || newDay || older.authorId != post.authorId || older.author != post.author || older.system ||
+        post.system || post.created - older.created > 5 * 60_000
+
+@Composable
+private fun MessageRow(
+    post: Post,
+    chat: ChatController,
+    target: ChatTarget,
+    showAuthor: Boolean,
+    // Where the message sits in a run by its author, which rounds the bubble's corners on the author's side.
+    firstInRun: Boolean = true,
+    lastInRun: Boolean = true,
+    openThread: (() -> Unit)? = null,
+    highlighted: Boolean = false,
+    onLongPress: () -> Unit = {},
+    onAddReaction: () -> Unit = {},
+    onShowReactions: (emoji: String) -> Unit = {},
+) {
+    val highlight by animateColorAsState(
+        if (highlighted) MaterialTheme.colorScheme.selectedTint else Color.Transparent,
+        label = "highlight",
+    )
+    if (post.system) {
+        val emojis = LocalEmojis.current
+        val text = remember(post.message, emojis) { emojis.replaceCodes(plainText(post.message)) }
+        Box(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
+            Text(
+                text,
+                Modifier.background(MaterialTheme.colorScheme.bubble.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center,
+            )
+        }
+        return
+    }
+
+    // Like chat apps: the user's own messages on the right, everyone else's on the left. A direct message has only
+    // the two people in it, so it needs neither names nor pictures.
+    val mine = !post.webhook && chat.owns(post)
+    val oneToOne = target.channel.type == "D"
+    val claim = remember { LongPressClaim() }
+    Row(Modifier.fillMaxWidth().background(highlight)
+        .messageLongPress(onLongPress, claim)
+        .padding(
+            start = if (mine) 56.dp else 12.dp,
+            end = if (mine) 12.dp else 40.dp,
+            top = if (showAuthor) 4.dp else 1.dp,
+            bottom = 1.dp,
+        ),
+        horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+        if (!mine && !oneToOne) {
+            if (showAuthor) Avatar(
+                post.author, post.authorId, 28.dp, picture = !post.webhook,
+                modifier = if (post.webhook || post.system) Modifier else Modifier.opensProfile(chat, post.authorId, post.author),
+            )
+            else Spacer(Modifier.width(28.dp))
+            Spacer(Modifier.width(6.dp))
+        }
+        Column(
+            Modifier.weight(1f, fill = false),
+            horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            // A run of messages reads as one group, like in chat apps: on the author's side, only its first message
+            // has a round top corner and only its last a round bottom one.
+            val round = 16.dp
+            val tight = 4.dp
+            val top = if (firstInRun) round else tight
+            val bottom = if (lastInRun) round else tight
+            val bubbleColor = if (mine) MaterialTheme.colorScheme.ownBubble else MaterialTheme.colorScheme.bubble
+            val reactions = !post.ephemeral && post.reactions.isNotEmpty()
+            HangingBelow(alignEnd = mine, hanging = if (!reactions) null else {
+                {
+                    CompositionLocalProvider(LocalLongPressClaim provides claim) {
+                        MessageReactions(post, chat, bubbleColor, onAddReaction, onShowReactions)
+                    }
+                }
+            }) {
+                Surface(
+                    shape = if (mine) RoundedCornerShape(round, top, bottom, round)
+                    else RoundedCornerShape(top, round, round, bottom),
+                    color = bubbleColor,
+                ) {
+                    Column(
+                        // Room for the reactions that reach into the bubble.
+                        Modifier.padding(start = 9.dp, end = 9.dp, top = 4.dp, bottom = if (reactions) 3.dp + ReactionOverlap else 3.dp),
+                        verticalArrangement = Arrangement.spacedBy(1.dp),
+                    ) {
+                        if (showAuthor && !mine && !oneToOne) Text(
+                            post.author,
+                            modifier = if (post.webhook || post.system) Modifier
+                            else Modifier.opensProfile(chat, post.authorId, post.author),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = personColor(post.authorId),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        // The time can only share the last line of the text if nothing comes after it.
+                        val endsInText = post.preview == null && post.quote == null && post.cards.isEmpty() && post.files.isEmpty()
+                        // A message that is only a link to a message shows that message, not the link.
+                        val text = if (post.quote != null && isOnlyLink(post.message)) "" else post.message
+                        val lastLine = remember(text, endsInText) { LastLine().takeIf { endsInText } }
+                        BesideOrBelow(footer = { MessageFooter(post) }, lastLine) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (text.isNotEmpty()) {
+                                    val showImage = remember(post.images) {
+                                        @Composable { url: String, alt: String ->
+                                            val image = (post.images[url] ?: WebImage(url)).copy(name = alt)
+                                            WebImageTile(chat, image) { chat.openImage(image, post) }
+                                        }
+                                    }
+                                    CompositionLocalProvider(LocalMessageImage provides showImage) {
+                                        MarkdownMessage(text, selectable = false, lastLine = lastLine, largeEmoji = true)
+                                    }
+                                }
+                                post.quote?.let { QuoteCard(chat, it) }
+                                post.preview?.let { LinkPreviewCard(chat, it) { image -> chat.openImage(image, post) } }
+                                post.cards.forEach { card ->
+                                    WebhookCard(card, busy = chat.actionRunning == post.id) { action, option ->
+                                        chat.runAction(post, action, option)
+                                    }
+                                }
+                                val (visual, other) = post.files.partition { it.isVisual }
+                                if (visual.isNotEmpty()) MediaGallery(chat, visual) { chat.openMedia(post, it) }
+                                other.forEach { file ->
+                                    key(file.id) { AttachmentTile(chat, file, post) { chat.openMedia(post, file) } }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (post.ephemeral) Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Only visible to you", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = { chat.dismiss(target, post) }) { Text("Dismiss") }
+            } else if (openThread != null && post.replies > 0) ThreadLink(post.replies, openThread)
+        }
+    }
+}
+
+/**
+ * Hangs [hanging] off the bottom edge of [bubble], reaching [ReactionOverlap] into it, a little in from its start (its
+ * end if [alignEnd]). It may stick out past a narrow bubble.
+ */
+@Composable
+private fun HangingBelow(alignEnd: Boolean, hanging: (@Composable () -> Unit)?, bubble: @Composable () -> Unit) {
+    if (hanging == null) return bubble()
+    val inset = with(LocalDensity.current) { 8.dp.roundToPx() }
+    val overlap = with(LocalDensity.current) { ReactionOverlap.roundToPx() }
+    Layout(contents = listOf(bubble, hanging)) { (bubbleMeasurables, hangingMeasurables), constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val top = bubbleMeasurables.first().measure(loose)
+        val below = hangingMeasurables.first().measure(loose.copy(maxWidth = (loose.maxWidth - inset).coerceAtLeast(0)))
+        val width = maxOf(top.width, inset + below.width).coerceIn(constraints.minWidth, constraints.maxWidth)
+        val height = maxOf(top.height, top.height - overlap + below.height)
+        layout(width, height) {
+            top.place(if (alignEnd) width - top.width else 0, 0)
+            below.place(if (alignEnd) width - inset - below.width else inset, top.height - overlap)
+        }
+    }
+}
+
+/**
+ * Places [footer] at the bottom right of [content], like chat apps: beside a short message, at the end of the last
+ * line of a longer one if there is room after it, and otherwise on a line of its own below it.
+ */
+@Composable
+private fun BesideOrBelow(footer: @Composable () -> Unit, lastLine: LastLine?, content: @Composable () -> Unit) {
+    val gap = with(LocalDensity.current) { 6.dp.roundToPx() }
+    Layout(contents = listOf(content, footer)) { (contentMeasurables, footerMeasurables), constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val main = contentMeasurables.first().measure(loose)
+        val end = footerMeasurables.first().measure(loose)
+        // Read after measuring the content, which is when its text reports where its last line ends.
+        val lineEnd = lastLine?.end ?: -1
+        val beside = main.width + gap + end.width <= constraints.maxWidth
+        val onLastLine = !beside && lineEnd >= 0 && lineEnd + gap + end.width <= constraints.maxWidth
+        val width = when {
+            beside -> main.width + gap + end.width
+            onLastLine -> maxOf(main.width, lineEnd + gap + end.width)
+            else -> maxOf(main.width, end.width)
+        }.coerceIn(constraints.minWidth, constraints.maxWidth)
+        val height = if (beside || onLastLine) maxOf(main.height, end.height) else main.height + end.height
+        layout(width, height) {
+            main.place(0, 0)
+            end.place(width - end.width, height - end.height)
+        }
+    }
+}
+
+/** The bottom line of a message's bubble: whether it's pinned or edited, and when it was sent. */
+@Composable
+private fun MessageFooter(post: Post) {
+    Row(
+        Modifier.padding(top = 1.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val color = MaterialTheme.colorScheme.onSurfaceVariant
+        if (post.pinned) Icon(AppIcons.Pin, "Pinned", Modifier.size(12.dp), tint = color)
+        if (post.edited) Text("edited ·", style = MaterialTheme.typography.labelSmall, color = color)
+        Text(
+            DateUtils.formatDateTime(LocalContext.current, post.created, DateUtils.FORMAT_SHOW_TIME),
+            style = MaterialTheme.typography.labelSmall,
+            color = color,
+        )
+    }
+}
+
+/** Opens a message's thread, which has [replies] replies. */
+@Composable
+private fun ThreadLink(replies: Int, open: () -> Unit) {
+    Row(
+        Modifier.minimumInteractiveComponentSize().clip(MaterialTheme.shapes.small)
+            .clickable(onClickLabel = "Open thread", onClick = open).padding(horizontal = 2.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(AppIcons.Thread, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+        Text(if (replies == 1) "1 reply" else "$replies replies", style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary)
+    }
+}
+
+@Composable
+private fun PostActionDialog(action: PostAction, chat: ChatController) {
+    AlertDialog(
+        onDismissRequest = chat::closePostAction,
+        title = { Text(if (action.deleting) "Delete message?" else "Edit message") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (action.deleting) {
+                    Text("This removes the message for everyone.")
+                } else {
+                    OutlinedTextField(
+                        value = action.text,
+                        onValueChange = chat::editPostAction,
+                        label = { Text("Message") },
+                        enabled = !action.busy,
+                        modifier = Modifier.fillMaxWidth(),
+                        maxLines = 6,
+                    )
+                }
+                if (action.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                action.error?.let { ErrorMessage(it) }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = chat::confirmPostAction,
+                enabled = !action.busy && (action.deleting || action.text.isNotBlank() || action.post.files.isNotEmpty()),
+            ) { Text(if (action.deleting) "Delete" else "Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = chat::closePostAction, enabled = !action.busy) { Text("Cancel") }
+        },
+    )
+}
+
+@Composable
+private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionSlot) {
+    val draft = chat.draft(target)
+    // The pickers live here rather than in the attach sheet, which closes while they're open.
+    val context = LocalContext.current
+    var attaching by remember { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
+        chat.attach(target, it)
+    }
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(5)) {
+        chat.attach(target, it)
+    }
+    var photo by rememberSaveable { mutableStateOf<String?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+        val uri = photo?.let(Uri::parse)
+        photo = null
+        if (uri != null) {
+            if (taken) chat.attach(target, listOf(uri)) else context.contentResolver.delete(uri, null, null)
+        }
+    }
+    if (attaching) AttachSheet(
+        limit = 5 - draft.files.size,
+        onDismiss = { attaching = false },
+        onAttach = {
+            attaching = false
+            chat.attach(target, it)
+        },
+        onGallery = {
+            attaching = false
+            gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+        },
+        onCamera = {
+            attaching = false
+            val uri = Shares.newPhoto(context)
+            photo = uri.toString()
+            runCatching { camera.launch(uri) }.onFailure {
+                photo = null
+                context.contentResolver.delete(uri, null, null)
+                Toast.makeText(context, "No camera app found.", Toast.LENGTH_SHORT).show()
+            }
+        },
+        onFiles = {
+            attaching = false
+            picker.launch(arrayOf("*/*"))
+        },
+    )
+    // The field keeps the cursor; the draft stays the source of truth for the text (it changes after sending
+    // and when a saved draft is restored).
+    var field by remember(target.key) { mutableStateOf(TextFieldValue(draft.message, TextRange(draft.message.length))) }
+    val value = if (field.text == draft.message) field else TextFieldValue(draft.message, TextRange(draft.message.length))
+    val commandInput = if (draft.sending || !value.selection.collapsed) null
+    else commandInput(value.text, value.selection.start)
+    LaunchedEffect(target.key, commandInput) { chat.suggestCommands(target, commandInput) }
+    val commands = chat.commands?.takeIf { it.key == target.key && it.input == commandInput && it.options.isNotEmpty() }
+    val query = if (draft.sending || !value.selection.collapsed) null else findMention(value.text, value.selection.start)
+    LaunchedEffect(target.key, query) { chat.suggestMentions(target, query) }
+    // The list of the last key stays until the one for this key arrives, instead of being gone for a moment.
+    val mentions = chat.mentions?.takeIf { it.key == target.key && query != null && it.options.isNotEmpty() }
+        ?.takeIf { commands == null }
+    val emojiQuery = if (draft.sending || !value.selection.collapsed || query != null || commands != null) null
+    else findEmoji(value.text, value.selection.start)
+    val emojis = LocalEmojis.current
+    val emojiOptions = remember(emojiQuery?.prefix, emojis, chat.recentEmoji) {
+        emojiQuery?.let { emojiSuggestions(it.prefix, chat.recentEmoji, emojis) }.orEmpty()
+    }
+    // On the chat background, so that the field sits with the messages it adds to.
+    Surface(color = MaterialTheme.colorScheme.chatBackground) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp)) {
+            if (draft.files.isNotEmpty()) FlowRow(
+                Modifier.padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                draft.files.forEach { file ->
+                    InputChip(
+                        selected = false,
+                        onClick = { chat.removeAttachment(target, file.uri) },
+                        enabled = !draft.sending,
+                        label = {
+                            Text(file.name, Modifier.widthIn(max = 200.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        },
+                        leadingIcon = { Icon(AppIcons.File, null, Modifier.size(18.dp)) },
+                        trailingIcon = { Icon(Icons.Filled.Close, "Remove ${file.name}", Modifier.size(18.dp)) },
+                    )
+                }
+            }
+            draft.error?.let { ErrorMessage(it, Modifier.padding(bottom = 6.dp)) }
+            if (draft.unknownCommand) TextButton(onClick = { chat.send(target, asMessage = true) }) {
+                Text("Send as a message")
+            }
+            draft.progress?.let {
+                Text(it, Modifier.padding(start = 4.dp, bottom = 4.dp), style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val uploaded = chat.uploadProgress(target)
+                if (uploaded == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 6.dp))
+                else {
+                    val shown by animateFloatAsState(uploaded, label = "upload")
+                    LinearProgressIndicator({ shown }, Modifier.fillMaxWidth().padding(bottom = 6.dp))
+                }
+            }
+            val suggestions: (@Composable () -> Unit)? =
+                if (commands != null || mentions != null || emojiQuery != null && emojiOptions.isNotEmpty()) ({
+                    commands?.let { suggestions ->
+                        CommandList(suggestions.options) { option ->
+                            val text = "/${option.complete} "
+                            field = TextFieldValue(text, TextRange(text.length))
+                            chat.edit(target, text)
+                        }
+                    }
+                    mentions?.let { suggestions ->
+                        MentionList(suggestions.options) { option ->
+                            val edit = completeMention(value.text, query ?: suggestions.query, option.handle)
+                            field = TextFieldValue(edit.text, TextRange(edit.cursor))
+                            chat.edit(target, edit.text)
+                        }
+                    }
+                    if (emojiQuery != null && emojiOptions.isNotEmpty()) EmojiList(emojiOptions) { name ->
+                        val edit = completeEmoji(value.text, emojiQuery, name)
+                        field = TextFieldValue(edit.text, TextRange(edit.cursor))
+                        chat.edit(target, edit.text)
+                    }
+                }) else null
+            SideEffect { slot.content = suggestions }
+            DisposableEffect(slot) { onDispose { slot.content = null } }
+            val canSend = !draft.sending && (draft.message.isNotBlank() || draft.files.isNotEmpty())
+            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Surface(Modifier.weight(1f), shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.bubble) {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        TextField(
+                            value = value,
+                            onValueChange = {
+                                // Typing waits until the message is sent. The field stays editable, though: a
+                                // read-only one gives up the keyboard, which would close and open again.
+                                if (draft.sending && it.text != draft.message) return@TextField
+                                field = it
+                                if (it.text != draft.message) chat.edit(target, it.text)
+                            },
+                            modifier = Modifier.weight(1f),
+                            placeholder = {
+                                Text(if (target.root == null) "Message ${target.channel.title}" else "Reply",
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            },
+                            maxLines = 6,
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                disabledContainerColor = Color.Transparent,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent,
+                                disabledIndicatorColor = Color.Transparent,
+                            ),
+                        )
+                        if (chat.attachmentsAllowed) IconButton(
+                            onClick = { attaching = true },
+                            enabled = !draft.sending && draft.files.size < 5,
+                            modifier = Modifier.padding(bottom = 4.dp, end = 4.dp),
+                        ) { Icon(AppIcons.Attach, "Attach files", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    }
+                }
+                FilledIconButton(
+                    onClick = { chat.send(target) },
+                    enabled = canSend,
+                    // As tall as the field while it holds one line, and level with its last line as it grows.
+                    modifier = Modifier.size(56.dp),
+                    // Both colours, not just the disabled ones: left out, the arrow takes the text colour around
+                    // it rather than the one that goes on red.
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        disabledContainerColor = MaterialTheme.colorScheme.bubble,
+                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                    ),
+                ) {
+                    if (draft.sending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    else Icon(Icons.AutoMirrored.Filled.Send, "Send")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmojiList(names: List<String>, pick: (String) -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.bubble,
+    ) {
+        LazyColumn(Modifier.heightIn(max = 220.dp)) {
+            items(names, key = { it }) { name ->
+                ListItem(
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier.clickable { pick(name) },
+                    leadingContent = { EmojiGlyph(name, 24.dp) },
+                    headlineContent = { Text(":$name:", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CommandList(options: List<CommandOption>, pick: (CommandOption) -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.bubble,
+    ) {
+        LazyColumn(Modifier.heightIn(max = 260.dp)) {
+            items(options, key = { it.complete }) { option ->
+                ListItem(
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier.clickable { pick(option) },
+                    headlineContent = {
+                        Text(
+                            buildAnnotatedString {
+                                append("/${option.label}")
+                                if (option.hint.isNotBlank()) withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) {
+                                    append("  ${option.hint}")
+                                }
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    supportingContent = if (option.description.isBlank()) null else ({
+                        Text(option.description, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The suggestions for what is being typed, handed from the composer, which knows them, to the layout above it, which
+ * shows them over the messages. They sit there, rather than between the messages and the field, so that they
+ * growing and shrinking with every key neither moves the messages nor lags behind the field.
+ */
+private class SuggestionSlot {
+    var content: (@Composable () -> Unit)? by mutableStateOf(null)
+}
+
+@Composable
+private fun SuggestionOverlay(slot: SuggestionSlot, modifier: Modifier) {
+    slot.content?.let { content -> Box(modifier.fillMaxWidth().padding(horizontal = 8.dp)) { content() } }
+}
+
+@Composable
+private fun MentionList(options: List<MentionOption>, pick: (MentionOption) -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.bubble,
+    ) {
+        LazyColumn(Modifier.heightIn(max = 220.dp)) {
+            items(options, key = { it.handle }) { option ->
+                ListItem(
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    leadingContent = {
+                        if (option.userId.isEmpty()) Box(
+                            Modifier.size(36.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(AppIcons.Mention, null, Modifier.size(20.dp)) }
+                        else Avatar(option.label, option.userId, 36.dp)
+                    },
+                    modifier = Modifier.clickable { pick(option) },
+                    headlineContent = { Text(option.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    supportingContent = {
+                        Text(option.detail, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    },
+                )
+            }
+        }
+    }
+}

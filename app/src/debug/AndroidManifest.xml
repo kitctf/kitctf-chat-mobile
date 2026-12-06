@@ -1,0 +1,24 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Debug builds may talk plain HTTP to the local dev server (see dev/). -->
+    <application android:networkSecurityConfig="@xml/network_security_config">
+        <!-- Stands in for Firebase when trying notifications against the dev server. -->
+        <receiver android:name=".DebugPushReceiver" android:exported="true" android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="com.example.mattermost.DEBUG_TOKEN" />
+                <action android:name="com.example.mattermost.DEBUG_PUSH" />
+            </intent-filter>
+        </receiver>
+        <activity android:name=".MainActivity" android:exported="true">
+            <!-- Links to the dev server. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" android:host="localhost" android:port="8065" />
+                <data android:pathPattern="/.*/pl/.*" />
+                <data android:pathPattern="/.*/channels/.*" />
+                <data android:pathPattern="/.*/messages/@.*" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

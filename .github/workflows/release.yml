@@ -1,0 +1,56 @@
+name: Build & release KITCTF Chat
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The version code counts commits.
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - uses: android-actions/setup-android@v4
+
+      # The key of the KITCTF Chat app that this one replaces, so that Android installs it as an update.
+      - name: Write the release keystore
+        run: echo "$RELEASE_KEYSTORE" | base64 -d > "$RUNNER_TEMP/kitctf_chat.keystore"
+        env:
+          RELEASE_KEYSTORE: ${{ secrets.RELEASE_KEYSTORE }}
+
+      - name: Test and build
+        run: >
+          ./gradlew testDebugUnitTest assembleRelease
+          -Prelease.keystore="$RUNNER_TEMP/kitctf_chat.keystore"
+          -Prelease.storePassword="$RELEASE_PASSWORD"
+          -Prelease.keyAlias=kitctf_chat
+        env:
+          RELEASE_PASSWORD: ${{ secrets.RELEASE_PASSWORD }}
+
+      - name: Name the APK
+        run: cp app/build/outputs/apk/release/app-release.apk KITCTF_Chat.apk
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: KITCTF_Chat.apk
+          path: KITCTF_Chat.apk
+
+      - name: Create release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          fail_on_unmatched_files: true
+          files: KITCTF_Chat.apk
