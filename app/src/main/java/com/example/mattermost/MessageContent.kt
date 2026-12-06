@@ -110,6 +110,9 @@ private val bareLink = Regex("""https?://[^\s<>]+""")
 /** The signed-in user's username, to highlight mentions of them. */
 internal val LocalUsername = staticCompositionLocalOf { "" }
 
+/** Shows the profile of the person a `@mention` names, given their username. */
+internal val LocalMentionHandler = staticCompositionLocalOf<(String) -> Unit> { {} }
+
 private val mention = Regex("""(?<![\w@.])@([a-z0-9][a-z0-9._-]*[a-z0-9]|[a-z0-9])""", RegexOption.IGNORE_CASE)
 private val everyone = setOf("channel", "all", "here")
 
@@ -275,14 +278,15 @@ private fun InlineText(nodes: List<Node>, style: TextStyle, lastLine: LastLine? 
     val links = Links(LocalLinkHandler.current, LocalUriHandler.current)
     val emojis = LocalEmojis.current
     val username = LocalUsername.current
+    val openMention = LocalMentionHandler.current
     // Mentions of the user or the channel get a soft tint of the link colour behind them.
     val highlight = color.copy(alpha = 0.16f)
     val codeBackground = MaterialTheme.colorScheme.inset
-    val (text, custom) = remember(nodes, color, links.inApp, links.browser, emojis.table, emojis.custom, username, highlight,
+    val (text, custom) = remember(nodes, color, links.inApp, links.browser, emojis.table, emojis.custom, username, openMention, highlight,
         codeBackground) {
         val custom = mutableSetOf<CustomEmoji>()
         val mentionStyle = Mentions(username.lowercase(), SpanStyle(color = color, fontWeight = FontWeight.Medium),
-            SpanStyle(color = color, fontWeight = FontWeight.Medium, background = highlight))
+            SpanStyle(color = color, fontWeight = FontWeight.Medium, background = highlight), openMention)
         buildAnnotatedString { Inline(color, codeBackground, links, emojis, custom, mentionStyle).append(this, nodes) } to custom
     }
     val inline = remember(custom) {
@@ -297,8 +301,11 @@ private fun InlineText(nodes: List<Node>, style: TextStyle, lastLine: LastLine? 
     })
 }
 
-/** How to show `@mentions`: mentions of [username] or the whole channel stand out. */
-private class Mentions(val username: String, val other: SpanStyle, val own: SpanStyle)
+/**
+ * How to show `@mentions`: mentions of [username] or the whole channel stand out, and one of a person opens their
+ * profile through [open].
+ */
+private class Mentions(val username: String, val other: SpanStyle, val own: SpanStyle, val open: (String) -> Unit)
 
 /** Builds a paragraph's text; collects the custom emojis it shows in [custom]. */
 private class Inline(
@@ -348,7 +355,13 @@ private class Inline(
                     for (match in mention.findAll(text)) {
                         val handle = match.groupValues[1].lowercase()
                         val own = handle == mentions.username || handle in everyone
-                        addStyle(if (own) mentions.own else mentions.other, start + match.range.first, start + match.range.last + 1)
+                        val style = if (own) mentions.own else mentions.other
+                        val from = start + match.range.first
+                        val to = start + match.range.last + 1
+                        if (handle in everyone) addStyle(style, from, to)
+                        else addLink(LinkAnnotation.Clickable(
+                            "@$handle", TextLinkStyles(style = style), LinkInteractionListener { mentions.open(handle) },
+                        ), from, to)
                     }
                     for (match in bareLink.findAll(text)) {
                         val url = match.value.trimEnd('.', ',', ')', ']', '!', '?')

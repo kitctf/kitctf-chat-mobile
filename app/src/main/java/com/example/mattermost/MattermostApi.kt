@@ -700,6 +700,10 @@ internal class MattermostApi {
 
     fun person(session: Session, id: String): Person = person(JSONObject(request(session, "/users/${Uri.encode(id)}")))
 
+    /** The person called [username], or an [HttpError] with status 404 if there is none. */
+    fun personByUsername(session: Session, username: String): Person =
+        person(JSONObject(request(session, "/users/username/${Uri.encode(username)}")))
+
     fun edit(session: Session, post: Post, message: String): Post {
         val body = JSONObject().put("message", message).toString().toRequestBody(json)
         val response = request(session.server.address, "/posts/${Uri.encode(post.id)}/patch",

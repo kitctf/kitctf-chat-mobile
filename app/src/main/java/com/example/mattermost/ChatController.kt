@@ -1210,6 +1210,26 @@ internal class ChatController(
         openProfile(known ?: Person(userId, "", name))
     }
 
+    /** As [openProfile], for the person a `@mention` names. */
+    fun openProfile(username: String) {
+        if (closed) return
+        val known = knownPeople.values.firstOrNull { it.username.equals(username, ignoreCase = true) }
+        if (known != null) {
+            openProfile(known)
+            return
+        }
+        scope.launch {
+            io { api.personByUsername(session, username) }.onSuccess { person ->
+                knownPeople[person.id] = person
+                openProfile(person)
+            }.onFailure {
+                if (handleExpired(it)) return@onFailure
+                // Not everything that looks like a mention is one: a group, or an email address's end.
+                showNotice(if (it is HttpError && it.status == 404) "No one is called @$username." else "Couldn’t open @$username. Try again.")
+            }
+        }
+    }
+
     private fun loadProfile(card: ProfileCard) {
         profile = card
         profileJob?.cancel()
