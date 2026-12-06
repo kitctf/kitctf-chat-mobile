@@ -525,6 +525,7 @@ private fun ConversationTopBar(chat: ChatController, target: ChatTarget, timelin
             }
         },
         actions = {
+            DownloadsAction(chat)
             val root = timeline.root
             if (isThread && target.teamId != null && root != null) FilterChip(
                 selected = root.following,

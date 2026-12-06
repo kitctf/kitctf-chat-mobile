@@ -129,6 +129,7 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                     }
                 },
                 actions = {
+                    if (chat != null) DownloadsAction(chat)
                     if (chat != null && state.team != null) IconButton(onClick = chat::openInbox) {
                         val unread = chat.inbox.unread
                         BadgedBox(badge = {

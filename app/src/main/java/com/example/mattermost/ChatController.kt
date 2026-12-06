@@ -25,7 +25,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** A download under way: [percent] of it has arrived, null until the first bytes or if its size isn't known. */
-internal class Transfer(val saveTo: Uri?, val handle: DownloadHandle) {
+internal class Transfer(val file: FileInfo, val saveTo: Uri?, val handle: DownloadHandle) {
     var percent: Int? by mutableStateOf(null)
 }
 
@@ -155,7 +155,7 @@ internal class ChatController(
     fun startTransfer(context: Context, file: FileInfo, saveTo: Uri? = null) {
         if (closed || file.id in transfers) return
         val app = context.applicationContext
-        val transfer = Transfer(saveTo, DownloadHandle())
+        val transfer = Transfer(file, saveTo, DownloadHandle())
         transfers[file.id] = transfer
         finished.remove(file.id)
         scope.launch {
