@@ -1023,7 +1023,8 @@ private fun Composer(chat: ChatController, target: ChatTarget) {
                 FilledIconButton(
                     onClick = { chat.send(target) },
                     enabled = canSend,
-                    modifier = Modifier.padding(bottom = 4.dp).size(48.dp),
+                    // As tall as the field while it holds one line, and level with its last line as it grows.
+                    modifier = Modifier.size(56.dp),
                     // Both colours, not just the disabled ones: left out, the arrow takes the text colour around
                     // it rather than the one that goes on red.
                     colors = IconButtonDefaults.filledIconButtonColors(
