@@ -152,3 +152,13 @@ internal fun parseServerLink(url: String, server: String): ServerLink? {
 internal fun commandInput(text: String, cursor: Int): String? =
     text.takeIf { it.startsWith("/") && cursor == it.length && '\n' !in it }
 
+
+private val codeSpans = Regex("```.*?```|`[^`\\n]*`", RegexOption.DOT_MATCHES_ALL)
+private val specialMention = Regex("(?:^|(?<=\\W))@(all|channel|here)(?![.\\-_]*\\w)", RegexOption.IGNORE_CASE)
+
+/**
+ * The `@all`, `@channel` and `@here` in [message] that notify a whole channel, in the order they first appear and
+ * in lower case, like the web app finds them: not those in code.
+ */
+internal fun channelMentions(message: String): List<String> =
+    specialMention.findAll(codeSpans.replace(message, " ")).map { it.groupValues[1].lowercase(Locale.ROOT) }.distinct().toList()

@@ -123,4 +123,13 @@ class TextQueriesTest {
         assertNull(commandInput("hi /gi", 6))
         assertNull(commandInput("/code\nmore", 10))
     }
+
+    @Test
+    fun findsMentionsOfAWholeChannelOutsideOfCode() {
+        assertEquals(listOf("channel", "here"), channelMentions("Hey @channel, @here and @Channel!"))
+        assertEquals(listOf("all"), channelMentions("@all"))
+        assertEquals(emptyList<String>(), channelMentions("write to me@all.example or @alice or @channeling"))
+        assertEquals(emptyList<String>(), channelMentions("use `@channel` or\n```\n@all\n```"))
+        assertEquals(listOf("here"), channelMentions("(@here)"))
+    }
 }

@@ -3,7 +3,11 @@ package com.example.mattermost
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.Icon
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import android.text.format.DateUtils
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -137,5 +141,41 @@ internal fun LeaveDialog(chat: ChatController) {
         },
         confirmButton = { TextButton(onClick = { chat.leave(channel, confirmed = true) }) { Text("Leave") } },
         dismissButton = { TextButton(onClick = chat::cancelLeave) { Text("Cancel") } },
+    )
+}
+
+/**
+ * The web app's warning before a message notifies a whole channel: who it reaches, in how many time zones, to guard
+ * against pinging by accident.
+ */
+@Composable
+internal fun PingDialog(chat: ChatController) {
+    val ping = chat.pingConfirm ?: return
+    val here = ping.mentions.all { it == "here" }
+    val reach = buildAnnotatedString {
+        append("By using ")
+        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(if (here) "@here" else "@all") }
+        if (!here) {
+            append(" or ")
+            withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append("@channel") }
+        }
+        append(" you are about to send notifications to ")
+        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+            append(if (here) "at least ${ping.people} other people" else "${ping.people} people")
+        }
+        if (ping.timezones > 0) {
+            append(" in ")
+            withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                append("${ping.timezones} ${if (ping.timezones == 1) "timezone" else "timezones"}")
+            }
+        }
+        append(". Are you sure you want to do this?")
+    }
+    AlertDialog(
+        onDismissRequest = chat::cancelPing,
+        title = { Text("Confirm sending notifications to entire channel") },
+        text = { Text(reach) },
+        confirmButton = { TextButton(onClick = chat::confirmPing) { Text("Confirm") } },
+        dismissButton = { TextButton(onClick = chat::cancelPing) { Text("Cancel") } },
     )
 }

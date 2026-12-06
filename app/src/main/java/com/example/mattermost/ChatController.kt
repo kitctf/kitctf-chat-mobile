@@ -219,6 +219,23 @@ internal class ChatController(
     var info: ChannelInfo? by mutableStateOf(null)
         private set
     private var infoJob: Job? = null
+    /** A message to a whole channel waiting for the user to confirm it. */
+    internal class PingConfirm(val target: ChatTarget, val mentions: List<String>, val people: Int, val timezones: Int,
+        val asMessage: Boolean)
+
+    var pingConfirm: PingConfirm? by mutableStateOf(null)
+        private set
+
+    fun confirmPing() {
+        val pending = pingConfirm ?: return
+        pingConfirm = null
+        send(pending.target, pending.asMessage, confirmed = true)
+    }
+
+    fun cancelPing() {
+        pingConfirm = null
+    }
+
     /** Whose profile card is open, if any. */
     var profile: ProfileCard? by mutableStateOf(null)
         private set
@@ -1677,9 +1694,14 @@ internal class ChatController(
     /** How much of [target]'s attachments has been uploaded, from 0 to 1; null when that isn't known. */
     fun uploadProgress(target: ChatTarget): Float? = uploadProgress[target.key]
 
-    fun send(target: ChatTarget, asMessage: Boolean = false) {
+    fun send(target: ChatTarget, asMessage: Boolean = false, confirmed: Boolean = false) {
         var draft = draft(target)
         if (closed || draft.sending || (draft.message.isBlank() && draft.files.isEmpty())) return
+        val pings = if (confirmed || target.channel.type == "D") emptyList() else channelMentions(draft.message)
+        if (pings.isNotEmpty() && !(draft.message.startsWith("/") && !asMessage && draft.files.isEmpty())) {
+            guardPing(target, draft, pings, asMessage)
+            return
+        }
         // A leading space sends a message that starts with a slash, as in Mattermost.
         if (!asMessage && draft.files.isEmpty() && draft.message.startsWith("/")) {
             runCommand(target, draft)
@@ -1752,6 +1774,27 @@ internal class ChatController(
                     else -> "Couldn’t send. Your draft is still here."
                 }
                 saveDraft(target, draft.copy(sending = false, progress = null, error = message))
+            }
+        }
+    }
+
+    /**
+     * Asks before a message notifies a whole channel of more than a few people, like the web app, unless the server
+     * has that turned off. If that can't be found out, the message goes out.
+     */
+    private fun guardPing(target: ChatTarget, draft: Draft, mentions: List<String>, asMessage: Boolean) {
+        // The send button spins while the channel's size is looked up.
+        drafts[target.key] = draft.copy(sending = true, error = null)
+        scope.launch {
+            val guard = io { api.pingGuard(session, target.channel.id) }
+            if (closed) return@launch
+            drafts[target.key]?.let { drafts[target.key] = it.copy(sending = false) }
+            val needed = guard.getOrNull()
+            if (needed == null) {
+                send(target, asMessage, confirmed = true)
+            } else {
+                // Without the sender, who isn't told about their own message.
+                pingConfirm = PingConfirm(target, mentions, needed.members - 1, needed.timezones, asMessage)
             }
         }
     }

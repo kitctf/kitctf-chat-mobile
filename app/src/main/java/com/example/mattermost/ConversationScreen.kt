@@ -169,6 +169,7 @@ internal fun SignedInScreen(workspace: Screen.Channels, model: AppViewModel) {
     ) {
         SignedInContent(chat, workspace, model, stateHolder)
         LeaveDialog(chat)
+        PingDialog(chat)
     }
 }
 

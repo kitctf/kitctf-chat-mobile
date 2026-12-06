@@ -128,6 +128,12 @@ internal fun sidebar(
     return sections + if (homeless.isEmpty()) emptyList() else listOf(SidebarSection(null, homeless.sortedWith(channelOrder)))
 }
 
+/** The size of a channel above which a message to all of it asks for confirmation, as in the web app. */
+internal const val NOTIFY_ALL_MEMBERS = 5
+
+/** How many people, in how many time zones, a message to a whole channel reaches. */
+internal data class PingGuard(val members: Int, val timezones: Int)
+
 internal const val FAVORITES = "favorites"
 internal const val CHANNELS = "channels"
 internal const val DIRECT_MESSAGES = "direct_messages"
@@ -208,6 +214,19 @@ internal class MattermostApi {
             ),
             session.token,
         )
+    }
+
+    /**
+     * Whether sending a message that notifies the whole channel needs the user's confirmation, as in the web app: the
+     * server asks for it and the channel has more than [NOTIFY_ALL_MEMBERS] members. Null when it doesn't.
+     */
+    fun pingGuard(session: Session, channelId: String): PingGuard? {
+        val config = JSONObject(request(session, "/config/client?format=old"))
+        if (!config.optString("EnableConfirmNotificationsToChannel").equals("true", ignoreCase = true)) return null
+        val members = JSONObject(request(session, "/channels/${Uri.encode(channelId)}/stats")).optInt("member_count", 0)
+        if (members <= NOTIFY_ALL_MEMBERS) return null
+        val zones = JSONArray(request(session, "/channels/${Uri.encode(channelId)}/timezones"))
+        return PingGuard(members, zones.length())
     }
 
     fun me(session: Session): Person = person(JSONObject(request(session, "/users/me")))
