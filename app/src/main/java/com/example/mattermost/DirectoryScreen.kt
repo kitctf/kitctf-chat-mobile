@@ -248,17 +248,20 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                         ReorderableItem(reorderState, key = entry.key) { dragging ->
                             when (entry) {
                                 is SidebarEntry.Heading -> CategoryHeading(entry.category, Modifier, toggle = null, onSort = sortBy(entry.category))
-                                is SidebarEntry.Row -> RearrangeRow(
-                                    byId[entry.channel.id] ?: entry.channel, chat, dragging,
-                                    Modifier.draggableHandle(
-                                        onDragStarted = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
-                                        onDragStopped = {
-                                            model.saveCategories(
-                                                rearrangedCategories(state.categories, state.channels, original, arranged, directTab),
-                                            )
-                                        },
-                                    ),
-                                )
+                                is SidebarEntry.Row -> {
+                                    val started = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                    val stopped = {
+                                        model.saveCategories(
+                                            rearrangedCategories(state.categories, state.channels, original, arranged, directTab),
+                                        )
+                                    }
+                                    // The handle drags at once; the rest of the row after a press and hold, so that a swipe still scrolls.
+                                    RearrangeRow(
+                                        byId[entry.channel.id] ?: entry.channel, chat, dragging,
+                                        Modifier.longPressDraggableHandle(onDragStarted = { started() }, onDragStopped = { stopped() }),
+                                        Modifier.draggableHandle(onDragStarted = { started() }, onDragStopped = { stopped() }),
+                                    )
+                                }
                             }
                         }
                     }
@@ -726,18 +729,22 @@ private fun RearrangeHint() {
     )
 }
 
-/** A conversation while rearranging: the usual row with a handle to drag it by, lifted while it is dragged. */
+/**
+ * A conversation while rearranging: the usual row, lifted while it is dragged. [modifier] drags it from anywhere on the
+ * row and [handle] from the handle at its end.
+ */
 @Composable
-private fun RearrangeRow(channel: Channel, chat: ChatController?, dragging: Boolean, modifier: Modifier = Modifier) {
+private fun RearrangeRow(channel: Channel, chat: ChatController?, dragging: Boolean, modifier: Modifier, handle: Modifier) {
     val lift by animateDpAsState(if (dragging) 6.dp else 0.dp, label = "lift")
     Surface(
+        modifier = modifier,
         shadowElevation = lift,
         color = if (dragging) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent,
         shape = MaterialTheme.shapes.medium,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             DirectoryItem(channel, chat, Modifier.weight(1f))
-            Box(modifier.size(48.dp), contentAlignment = Alignment.Center) {
+            Box(handle.size(48.dp), contentAlignment = Alignment.Center) {
                 Icon(AppIcons.DragHandle, "Drag to rearrange ${channel.title}", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
