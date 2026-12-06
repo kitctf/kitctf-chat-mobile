@@ -35,6 +35,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -104,10 +105,15 @@ internal object AppIcons {
 }
 
 @Composable
-internal fun BackButton(onClick: () -> Unit, tint: Color = Color.Unspecified) {
+internal fun BackButton(onClick: () -> Unit, tint: Color = Color.Unspecified, unreadBehind: Boolean = false) {
     IconButton(onClick = onClick) {
-        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back",
-            tint = if (tint == Color.Unspecified) MaterialTheme.colorScheme.onSurface else tint)
+        val arrow = @Composable {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, if (unreadBehind) "Back, more unread" else "Back",
+                tint = if (tint == Color.Unspecified) MaterialTheme.colorScheme.onSurface else tint)
+        }
+        // A dot on the arrow tells there's more to read where Back leads.
+        if (unreadBehind) BadgedBox(badge = { Badge(containerColor = MaterialTheme.colorScheme.primary) }) { arrow() }
+        else arrow()
     }
 }
 

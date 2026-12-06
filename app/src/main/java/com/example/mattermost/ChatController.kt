@@ -307,6 +307,16 @@ internal class ChatController(
     }
 
     val target: ChatTarget? get() = path.lastOrNull()
+
+    /**
+     * Whether anything else is unread, which Back leads toward: another conversation with new messages or a mention,
+     * or, from a channel, a followed thread with unread replies. What's open doesn't count.
+     */
+    val unreadElsewhere: Boolean get() {
+        val open = target ?: return false
+        val others = knownChannels().any { (it.unread || it.mentions > 0) && (open.root != null || it.id != open.channel.id) }
+        return others || (open.root == null && inbox.unread > 0)
+    }
     val attachmentsAllowed: Boolean get() = session.server.attachments
     fun timeline(target: ChatTarget): ChatTimeline = timelines.getValue(target.key)
     fun draft(target: ChatTarget): Draft = drafts[target.key] ?: Draft()

@@ -533,7 +533,7 @@ private fun ConversationTopBar(chat: ChatController, target: ChatTarget, timelin
     val channel = target.channel
     TopAppBar(
         expandedHeight = 56.dp,
-        navigationIcon = { BackButton(chat::back) },
+        navigationIcon = { BackButton(chat::back, unreadBehind = chat.unreadElsewhere) },
         title = {
             val emojis = LocalEmojis.current
             val header = remember(channel.header, emojis) {
