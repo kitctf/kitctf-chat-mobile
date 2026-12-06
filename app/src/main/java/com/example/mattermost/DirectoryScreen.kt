@@ -168,6 +168,8 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                 },
             )
             if (tabbed) ConversationTabs(tabs, tab) { tab = it }
+            // Out of the list, so that it stays in sight however far the list is scrolled.
+            chat?.share?.let { share -> ShareBanner(share, chat) }
         } },
         floatingActionButton = {
             if (chat != null && chat.share == null) FloatingActionButton(
@@ -185,7 +187,6 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
             val list = lists[if (tabbed) tab else CHANNEL_TAB]
             LazyColumn(Modifier.fillMaxSize().touchStopsScroll(list), list,
                 contentPadding = PaddingValues(bottom = 88.dp)) {
-                chat?.share?.let { share -> item(key = "share") { ShareBanner(share, chat) } }
                 if (chat != null && state.team != null && chat.share == null) item(key = "search") {
                     Surface(
                         onClick = chat::openMessageSearch,
@@ -454,7 +455,7 @@ private fun DirectoryItem(channel: Channel, chat: ChatController?, modifier: Mod
 @Composable
 private fun ShareBanner(share: IncomingShare, chat: ChatController) {
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.secondaryContainer,
     ) {
