@@ -1,5 +1,6 @@
 package com.example.mattermost
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -300,6 +301,11 @@ private fun AttachmentFile(chat: ChatController, file: FileInfo) {
     val scope = rememberCoroutineScope()
     var status by remember(file.id) { mutableStateOf<String?>(null) }
     var busy by remember(file.id) { mutableStateOf(false) }
+    // How much of the file has arrived, in whole percent; null until the first bytes, or if its size isn't known.
+    var percent by remember(file.id) { mutableStateOf<Int?>(null) }
+    val progress = { received: Long ->
+        if (file.size > 0) percent = (received * 100 / file.size).toInt().coerceIn(0, 100)
+    }
     val type = Downloads.type(file)
     val saved = chat.savedFiles[file.id]
     // The user may have deleted the copy since: then the file is just a download again.
@@ -310,8 +316,9 @@ private fun AttachmentFile(chat: ChatController, file: FileInfo) {
         if (uri == null) return@rememberLauncherForActivityResult
         busy = true
         status = null
+        percent = null
         scope.launch {
-            io { Downloads.save(chat, context, file, uri) }
+            io { Downloads.save(chat, context, file, uri, progress) }
                 .onSuccess {
                     // Lets the app still open the copy itself after a restart, if the Files app allows it.
                     runCatching {
@@ -330,8 +337,9 @@ private fun AttachmentFile(chat: ChatController, file: FileInfo) {
     val open = {
         busy = true
         status = null
+        percent = null
         scope.launch {
-            io { Downloads.fetch(chat, context, file) }
+            io { Downloads.fetch(chat, context, file, progress) }
                 .onSuccess { uri ->
                     val view = Intent(Intent.ACTION_VIEW)
                         .setDataAndType(uri, type)
@@ -354,11 +362,21 @@ private fun AttachmentFile(chat: ChatController, file: FileInfo) {
     FileRow(
         file,
         AppIcons.File,
-        listOfNotNull(size, status ?: "Saved".takeIf { saved != null }).joinToString(" · "),
+        listOfNotNull(
+            if (busy && percent != null) "$percent% of $size" else size,
+            status ?: "Saved".takeIf { saved != null },
+        ).joinToString(" · "),
         Modifier.clickable(enabled = !busy, onClickLabel = "Open file", onClick = open),
     ) {
         Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-            if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            if (busy) {
+                val shown = percent
+                if (shown == null) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                else {
+                    val fraction by animateFloatAsState(shown / 100f, label = "download")
+                    CircularProgressIndicator({ fraction }, Modifier.size(20.dp), strokeWidth = 2.dp)
+                }
+            }
             else if (saved != null) IconButton({
                 if (!Downloads.showFolder(context, saved, type)) status = "Couldn’t open the folder"
             }) {

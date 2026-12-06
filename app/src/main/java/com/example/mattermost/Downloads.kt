@@ -26,7 +26,7 @@ internal object Downloads {
      * A content URI for [file] in this app's cache, downloading it unless an earlier download is still there. Copies
      * older than a day are removed on the way.
      */
-    fun fetch(chat: ChatController, context: Context, file: FileInfo): Uri {
+    fun fetch(chat: ChatController, context: Context, file: FileInfo, onProgress: (Long) -> Unit = {}): Uri {
         val root = File(context.cacheDir, DIR)
         val cutoff = System.currentTimeMillis() - KEEP_MS
         root.listFiles()?.forEach { if (it.name != file.id && it.lastModified() < cutoff) it.deleteRecursively() }
@@ -35,7 +35,7 @@ internal object Downloads {
         if (!(target.isFile && target.length() == file.size)) {
             val part = File(dir, ".part")
             try {
-                download(chat, file) { input -> part.outputStream().use { input.copyTo(it) } }
+                download(chat, file) { input -> part.outputStream().use { input.copyCounting(it, onProgress) } }
                 if (!part.renameTo(target)) throw IOException("Couldn’t keep the download")
             } finally {
                 part.delete()
@@ -46,10 +46,10 @@ internal object Downloads {
     }
 
     /** Downloads [file] into [destination], a document the user picked. */
-    fun save(chat: ChatController, context: Context, file: FileInfo, destination: Uri) {
+    fun save(chat: ChatController, context: Context, file: FileInfo, destination: Uri, onProgress: (Long) -> Unit = {}) {
         val staging = File.createTempFile("attachment-", ".part", context.cacheDir)
         try {
-            download(chat, file) { input -> staging.outputStream().use { input.copyTo(it) } }
+            download(chat, file) { input -> staging.outputStream().use { input.copyCounting(it, onProgress) } }
             val output = context.contentResolver.openOutputStream(destination, "w") ?: throw IOException()
             output.use { stream -> staging.inputStream().use { it.copyTo(stream) } }
         } finally {
@@ -121,6 +121,19 @@ internal object Downloads {
 
     private const val EXTERNAL_STORAGE = "com.android.externalstorage.documents"
     private const val DOWNLOADS = "com.android.providers.downloads.documents"
+
+    /** Copies the stream, telling [onProgress] how many bytes have been copied so far. */
+    private fun java.io.InputStream.copyCounting(output: java.io.OutputStream, onProgress: (Long) -> Unit) {
+        val buffer = ByteArray(64 * 1024)
+        var total = 0L
+        while (true) {
+            val read = read(buffer)
+            if (read < 0) break
+            output.write(buffer, 0, read)
+            total += read
+            onProgress(total)
+        }
+    }
 
     private fun download(chat: ChatController, file: FileInfo, write: (java.io.InputStream) -> Unit) {
         val request = Request.Builder().url(chat.api.fileUrl(chat.session, file)).build()
