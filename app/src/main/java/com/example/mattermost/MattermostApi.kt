@@ -202,6 +202,24 @@ internal class MattermostApi {
         )
     }
 
+    /**
+     * [session] with the file limits the server reports to signed-in users. The settings anyone can read before
+     * signing in leave out the largest file size, so [connect] can only guess it.
+     */
+    fun withServerLimits(session: Session): Session {
+        val config = JSONObject(request(session, "/config/client?format=old"))
+        val server = session.server
+        return Session(
+            server.copy(
+                attachments = if (config.has("EnableFileAttachments")) {
+                    config.optString("EnableFileAttachments").equals("true", ignoreCase = true)
+                } else server.attachments,
+                maxFileSize = config.optLong("MaxFileSize", 0L).takeIf { it > 0 } ?: server.maxFileSize,
+            ),
+            session.token,
+        )
+    }
+
     fun me(session: Session): Person = person(JSONObject(request(session, "/users/me")))
 
     fun teams(session: Session): List<Team> = JSONArray(request(session, "/users/me/teams")).objects { team ->

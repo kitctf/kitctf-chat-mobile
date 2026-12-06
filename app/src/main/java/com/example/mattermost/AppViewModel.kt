@@ -59,10 +59,13 @@ internal class AppViewModel(
     init {
         viewModelScope.launch { io { Shares.sweep(application) } }
         viewModelScope.launch {
-            val saved = io { store.load() }.getOrNull()
-            if (saved == null) {
+            val stored = io { store.load() }.getOrNull()
+            if (stored == null) {
                 screen = Screen.Connecting(BuildConfig.DEFAULT_SERVER)
             } else {
+                // The server's limits may have changed since the last sign-in; if it can't be asked, the stored ones do.
+                val saved = io { api.withServerLimits(stored).also { if (it.server != stored.server) store.save(it) } }
+                    .getOrDefault(stored)
                 session = saved
                 loadWorkspace(saved)
             }
@@ -132,11 +135,12 @@ internal class AppViewModel(
         viewModelScope.launch {
             io {
                 val user = api.me(candidate)
-                store.save(candidate)
-                user
-            }.onSuccess {
-                session = candidate
-                loadWorkspace(candidate, it)
+                val ready = runCatching { api.withServerLimits(candidate) }.getOrDefault(candidate)
+                store.save(ready)
+                ready to user
+            }.onSuccess { (ready, user) ->
+                session = ready
+                loadWorkspace(ready, user)
             }.onFailure {
                 screen = Screen.SignIn(current.server, "Couldn’t finish signing in. Try again.")
             }
