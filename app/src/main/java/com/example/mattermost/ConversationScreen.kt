@@ -353,7 +353,6 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
     var reactingTo by remember(target.key) { mutableStateOf<Post?>(null) }
     // A message and the emoji whose reactions show first.
     var reactionsOf by remember(target.key) { mutableStateOf<Pair<Post, String>?>(null) }
-    var selecting by remember(target.key) { mutableStateOf<Post?>(null) }
     val haptics = LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
     val showActions = { post: Post ->
@@ -509,7 +508,6 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
             canReply = !isThread,
             onDismiss = { actionsFor = null },
             onPickReaction = { reactingTo = post },
-            onSelectText = { selecting = post },
         )
     }
     reactingTo?.let { shown ->
@@ -523,7 +521,6 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
         if (post == null) reactionsOf = null
         else ReactionsSheet(post, emoji, chat) { reactionsOf = null }
     }
-    selecting?.let { SelectTextDialog(it.message) { selecting = null } }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

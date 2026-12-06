@@ -121,7 +121,6 @@ internal fun MessageActionSheet(
     canReply: Boolean,
     onDismiss: () -> Unit,
     onPickReaction: () -> Unit,
-    onSelectText: () -> Unit,
 ) {
     val context = LocalContext.current
     val emojis = LocalEmojis.current
@@ -193,10 +192,7 @@ internal fun MessageActionSheet(
             if (!post.ephemeral) Action(AppIcons.Pin, if (post.pinned) "Unpin from channel" else "Pin to channel") {
                 act { chat.pin(target, post) }
             }
-            if (post.message.isNotBlank()) {
-                Action(AppIcons.Copy, "Copy text") { act { copy("Message", post.message) } }
-                Action(AppIcons.SelectText, "Select text") { act(onSelectText) }
-            }
+            if (post.message.isNotBlank()) Action(AppIcons.Copy, "Copy text") { act { copy("Message", post.message) } }
             if (!post.ephemeral) Action(AppIcons.Link, "Copy link") { act { copy("Message link", chat.permalink(post)) } }
             if (!post.ephemeral && chat.owns(post)) {
                 Action(rememberVectorPainter(Icons.Filled.Edit), "Edit") { act { chat.startEdit(target, post) } }
@@ -230,17 +226,5 @@ private fun Action(icon: Painter, label: String, color: Color = Color.Unspecifie
         leadingContent = { Icon(icon, null, tint = tint) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier = Modifier.heightIn(min = 52.dp).clickable(onClick = onClick).padding(horizontal = 8.dp),
-    )
-}
-
-/** A message's text, rendered, where any part of it can be selected and copied. */
-@Composable
-internal fun SelectTextDialog(message: String, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Select text") },
-        textContentColor = MaterialTheme.colorScheme.onSurface,
-        text = { Column(Modifier.verticalScroll(rememberScrollState())) { MarkdownMessage(message) } },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
     )
 }
