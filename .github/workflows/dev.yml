@@ -24,28 +24,33 @@ jobs:
 
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
 
-      # Without the DEV_KEYSTORE secret the build is signed with the runner's throwaway debug key, and Android
-      # won't update an installed dev build with it.
+      # Without the DEV_KEYSTORE secret the build is signed with a key made for the run, and Android won't update
+      # an installed dev build with it.
       - name: Test and build
         run: |
-          args=()
+          keystore="$RUNNER_TEMP/kitctf_chat_dev.keystore"
+          password="$DEV_PASSWORD"
           if [ -n "$DEV_KEYSTORE" ]; then
-            keystore="$RUNNER_TEMP/kitctf_chat_dev.keystore"
             if ! echo "$DEV_KEYSTORE" | base64 -d > "$keystore"; then
               echo "::error::DEV_KEYSTORE is not valid base64"
               exit 1
             fi
-            # Say what is wrong with the key before Gradle fails on it.
-            if ! listing=$(keytool -list -keystore "$keystore" -storepass "$DEV_PASSWORD" -alias kitctf_chat_dev 2>&1); then
-              echo "::error::The dev keystore can't be used: $(echo "$listing" | head -n 3 | tr '\n' ' ')"
-              exit 1
-            fi
-            args=(
-              -Pdev.keystore="$keystore"
-              -Pdev.storePassword="$DEV_PASSWORD"
-              -Pdev.keyAlias=kitctf_chat_dev
-            )
+          else
+            echo "::warning::No DEV_KEYSTORE secret, so this build is signed with a key made just for this run."
+            password=android
+            keytool -genkeypair -keystore "$keystore" -storetype PKCS12 -storepass "$password" -alias kitctf_chat_dev \
+              -keyalg RSA -keysize 2048 -validity 30 -dname "CN=KITCTF Chat dev"
           fi
+          # Say what is wrong with the key before Gradle fails on it.
+          if ! listing=$(keytool -list -keystore "$keystore" -storepass "$password" -alias kitctf_chat_dev 2>&1); then
+            echo "::error::The dev keystore can't be used: $(echo "$listing" | head -n 3 | tr '\n' ' ')"
+            exit 1
+          fi
+          args=(
+            -Pdev.keystore="$keystore"
+            -Pdev.storePassword="$password"
+            -Pdev.keyAlias=kitctf_chat_dev
+          )
           status=0
           ./gradlew testDebugUnitTest assembleDev "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/build.log" || status=$?
           if [ "$status" -ne 0 ]; then
