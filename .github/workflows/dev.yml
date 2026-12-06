@@ -28,6 +28,7 @@ jobs:
       # an installed dev build with it.
       - name: Test and build
         run: |
+          set -o pipefail
           keystore="$RUNNER_TEMP/kitctf_chat_dev.keystore"
           password="$DEV_PASSWORD"
           if [ -n "$DEV_KEYSTORE" ]; then
