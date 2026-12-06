@@ -54,8 +54,30 @@ android {
         }
     }
 
+    // The dev build is a release build that installs next to the real app: its own package (de.kitctf.chat.dev), its
+    // own name and its own key, so it never replaces or conflicts with KITCTF Chat. It uses the key in the
+    // dev.keystore, dev.storePassword, dev.keyAlias and dev.keyPassword Gradle properties, and Android's debug key
+    // when they are missing.
+    val devKeystore = providers.gradleProperty("dev.keystore").orNull
+    signingConfigs.create("dev") {
+        if (devKeystore != null) {
+            storeFile = file(devKeystore)
+            storePassword = providers.gradleProperty("dev.storePassword").get()
+            keyAlias = providers.gradleProperty("dev.keyAlias").get()
+            keyPassword = providers.gradleProperty("dev.keyPassword").orElse(providers.gradleProperty("dev.storePassword")).get()
+        } else {
+            initWith(signingConfigs.getByName("debug"))
+        }
+    }
+
     buildTypes {
         if (releaseKeystore != null) release { signingConfig = signingConfigs.getByName("release") }
+        create("dev") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".dev"
+            versionNameSuffix = "-dev"
+            signingConfig = signingConfigs.getByName("dev")
+        }
         debug {
             // A separate app, so that a debug build installs next to the real one and has its own sign-in.
             applicationIdSuffix = ".debug"

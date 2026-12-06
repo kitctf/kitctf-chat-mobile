@@ -1,0 +1,48 @@
+name: Build dev KITCTF Chat
+# A build of master that installs next to the real app (de.kitctf.chat.dev, signed with its own key).
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The version code counts commits.
+          fetch-depth: 0
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+
+      # Without the DEV_KEYSTORE secret the build is signed with the runner's throwaway debug key, and Android
+      # won't update an installed dev build with it.
+      - name: Write the dev keystore
+        if: ${{ secrets.DEV_KEYSTORE != '' }}
+        run: echo "$DEV_KEYSTORE" | base64 -d > "$RUNNER_TEMP/kitctf_chat_dev.keystore"
+        env:
+          DEV_KEYSTORE: ${{ secrets.DEV_KEYSTORE }}
+
+      - name: Test and build
+        run: >
+          ./gradlew testDebugUnitTest assembleDev
+          ${{ secrets.DEV_KEYSTORE != '' && '-Pdev.keystore="$RUNNER_TEMP/kitctf_chat_dev.keystore" -Pdev.storePassword="$DEV_PASSWORD" -Pdev.keyAlias=kitctf_chat_dev' || '' }}
+        env:
+          DEV_PASSWORD: ${{ secrets.DEV_PASSWORD }}
+
+      - name: Name the APK
+        run: cp app/build/outputs/apk/dev/app-dev.apk KITCTF_Chat_dev.apk
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: KITCTF_Chat_dev.apk
+          path: KITCTF_Chat_dev.apk
