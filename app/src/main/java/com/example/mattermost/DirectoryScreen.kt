@@ -39,6 +39,14 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import kotlin.math.roundToInt
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -359,35 +367,44 @@ private fun DirectoryRow(
     var menu by remember { mutableStateOf(false) }
     // Town Square can't be left.
     val canLeave = leave != null && (channel.isDirect || channel.slug != "town-square")
+    // Where the row was last touched, so that the menu opens there rather than below the row's left edge.
+    var touch by remember { mutableStateOf(Offset.Zero) }
     Box(modifier) {
-        DirectoryItem(channel, chat, Modifier.combinedClickable(
-            onClick = open,
-            onLongClick = if (organize || canLeave) ({ menu = true }) else null,
-        ))
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            fun pick(action: () -> Unit) = { menu = false; action() }
-            if (chat != null && organize) {
-                DropdownMenuItem(
-                    text = { Text(if (channel.favorite) "Remove from favourites" else "Add to favourites") },
-                    leadingIcon = { Icon(if (channel.favorite) AppIcons.Favorite else AppIcons.AddFavorite, null) },
-                    onClick = pick { chat.setFavorite(channel, !channel.favorite) },
-                )
-                if (move != null) DropdownMenuItem(
-                    text = { Text("Move to…") },
-                    leadingIcon = { Icon(AppIcons.MoveTo, null) },
-                    onClick = pick(move),
-                )
-                DropdownMenuItem(
-                    text = { Text(if (channel.muted) "Unmute" else "Mute") },
-                    leadingIcon = { Icon(if (channel.muted) AppIcons.Unmute else AppIcons.Muted, null) },
-                    onClick = pick { chat.setMuted(channel, !channel.muted) },
+        DirectoryItem(channel, chat, Modifier
+            .pointerInput(Unit) {
+                awaitEachGesture { touch = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial).position }
+            }
+            .combinedClickable(
+                onClick = open,
+                onLongClick = if (organize || canLeave) ({ menu = true }) else null,
+            ))
+        // The menu hangs from a point, which puts it under the finger, and slides over to fit at the screen's edges.
+        Box(Modifier.offset { IntOffset(touch.x.roundToInt(), touch.y.roundToInt()) }) {
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                fun pick(action: () -> Unit) = { menu = false; action() }
+                if (chat != null && organize) {
+                    DropdownMenuItem(
+                        text = { Text(if (channel.favorite) "Remove from favourites" else "Add to favourites") },
+                        leadingIcon = { Icon(if (channel.favorite) AppIcons.Favorite else AppIcons.AddFavorite, null) },
+                        onClick = pick { chat.setFavorite(channel, !channel.favorite) },
+                    )
+                    if (move != null) DropdownMenuItem(
+                        text = { Text("Move to…") },
+                        leadingIcon = { Icon(AppIcons.MoveTo, null) },
+                        onClick = pick(move),
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (channel.muted) "Unmute" else "Mute") },
+                        leadingIcon = { Icon(if (channel.muted) AppIcons.Unmute else AppIcons.Muted, null) },
+                        onClick = pick { chat.setMuted(channel, !channel.muted) },
+                    )
+                }
+                if (canLeave) DropdownMenuItem(
+                    text = { Text(if (channel.isDirect) "Close conversation" else "Leave channel") },
+                    leadingIcon = { Icon(AppIcons.Logout, null) },
+                    onClick = pick { leave?.invoke() },
                 )
             }
-            if (canLeave) DropdownMenuItem(
-                text = { Text(if (channel.isDirect) "Close conversation" else "Leave channel") },
-                leadingIcon = { Icon(AppIcons.Logout, null) },
-                onClick = pick { leave?.invoke() },
-            )
         }
     }
 }
