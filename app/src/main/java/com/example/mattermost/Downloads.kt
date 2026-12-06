@@ -9,7 +9,25 @@ import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import java.io.File
 import java.io.IOException
+import okhttp3.Call
 import okhttp3.Request
+
+/** Lets the user stop a download that is under way: [cancel] ends its request, so that the transfer stops at once. */
+internal class DownloadHandle {
+    @Volatile var cancelled = false
+        private set
+    @Volatile private var call: Call? = null
+
+    fun cancel() {
+        cancelled = true
+        call?.cancel()
+    }
+
+    fun attach(call: Call) {
+        this.call = call
+        if (cancelled) call.cancel()
+    }
+}
 
 /** Attachments downloaded to cache so another app can open them, and copies saved where the user picked. */
 internal object Downloads {
@@ -26,7 +44,13 @@ internal object Downloads {
      * A content URI for [file] in this app's cache, downloading it unless an earlier download is still there. Copies
      * older than a day are removed on the way.
      */
-    fun fetch(chat: ChatController, context: Context, file: FileInfo, onProgress: (Long) -> Unit = {}): Uri {
+    fun fetch(
+        chat: ChatController,
+        context: Context,
+        file: FileInfo,
+        handle: DownloadHandle = DownloadHandle(),
+        onProgress: (Long) -> Unit = {},
+    ): Uri {
         val root = File(context.cacheDir, DIR)
         val cutoff = System.currentTimeMillis() - KEEP_MS
         root.listFiles()?.forEach { if (it.name != file.id && it.lastModified() < cutoff) it.deleteRecursively() }
@@ -35,7 +59,7 @@ internal object Downloads {
         if (!(target.isFile && target.length() == file.size)) {
             val part = File(dir, ".part")
             try {
-                download(chat, file) { input -> part.outputStream().use { input.copyCounting(it, onProgress) } }
+                download(chat, file, handle) { input -> part.outputStream().use { input.copyCounting(it, handle, onProgress) } }
                 if (!part.renameTo(target)) throw IOException("Couldn’t keep the download")
             } finally {
                 part.delete()
@@ -45,13 +69,27 @@ internal object Downloads {
         return FileProvider.getUriForFile(context, Shares.authority(context), target)
     }
 
-    /** Downloads [file] into [destination], a document the user picked. */
-    fun save(chat: ChatController, context: Context, file: FileInfo, destination: Uri, onProgress: (Long) -> Unit = {}) {
+    /**
+     * Downloads [file] into [destination], a document the user picked. If that fails or is cancelled, the empty
+     * document the picker made is removed again.
+     */
+    fun save(
+        chat: ChatController,
+        context: Context,
+        file: FileInfo,
+        destination: Uri,
+        handle: DownloadHandle = DownloadHandle(),
+        onProgress: (Long) -> Unit = {},
+    ) {
         val staging = File.createTempFile("attachment-", ".part", context.cacheDir)
         try {
-            download(chat, file) { input -> staging.outputStream().use { input.copyCounting(it, onProgress) } }
+            download(chat, file, handle) { input -> staging.outputStream().use { input.copyCounting(it, handle, onProgress) } }
+            if (handle.cancelled) throw IOException("Cancelled")
             val output = context.contentResolver.openOutputStream(destination, "w") ?: throw IOException()
             output.use { stream -> staging.inputStream().use { it.copyTo(stream) } }
+        } catch (error: Throwable) {
+            runCatching { DocumentsContract.deleteDocument(context.contentResolver, destination) }
+            throw error
         } finally {
             staging.delete()
         }
@@ -124,22 +162,25 @@ internal object Downloads {
     private const val EXTERNAL_STORAGE = "com.android.externalstorage.documents"
     private const val DOWNLOADS = "com.android.providers.downloads.documents"
 
-    /** Copies the stream, telling [onProgress] how many bytes have been copied so far. */
-    private fun java.io.InputStream.copyCounting(output: java.io.OutputStream, onProgress: (Long) -> Unit) {
+    /** Copies the stream, telling [onProgress] how many bytes have been copied so far; stops once [handle] is cancelled. */
+    private fun java.io.InputStream.copyCounting(output: java.io.OutputStream, handle: DownloadHandle, onProgress: (Long) -> Unit) {
         val buffer = ByteArray(64 * 1024)
         var total = 0L
         while (true) {
             val read = read(buffer)
             if (read < 0) break
+            if (handle.cancelled) throw IOException("Cancelled")
             output.write(buffer, 0, read)
             total += read
             onProgress(total)
         }
     }
 
-    private fun download(chat: ChatController, file: FileInfo, write: (java.io.InputStream) -> Unit) {
+    private fun download(chat: ChatController, file: FileInfo, handle: DownloadHandle, write: (java.io.InputStream) -> Unit) {
         val request = Request.Builder().url(chat.api.fileUrl(chat.session, file)).build()
-        chat.api.mediaCalls(chat.session).newCall(request).execute().use { response ->
+        val call = chat.api.mediaCalls(chat.session).newCall(request)
+        handle.attach(call)
+        call.execute().use { response ->
             if (!response.isSuccessful) throw HttpError(response.code)
             val body = response.body ?: throw IOException()
             body.byteStream().use(write)
