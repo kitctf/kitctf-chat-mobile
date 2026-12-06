@@ -133,7 +133,19 @@ internal val messageTextStyle: TextStyle
     @Composable get() = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp, lineHeight = 19.sp)
 
 @Composable
-internal fun MarkdownMessage(message: String, selectable: Boolean = true, lastLine: LastLine? = null) {
+internal fun MarkdownMessage(
+    message: String,
+    selectable: Boolean = true,
+    lastLine: LastLine? = null,
+    // Show a message that is only emojis with them large, as a conversation does.
+    largeEmoji: Boolean = false,
+) {
+    val emojis = LocalEmojis.current
+    if (largeEmoji && remember(message, emojis) { isOnlyEmoji(message) { it in emojis.custom || emojis.glyph(it) != null } }) {
+        val nodes = remember(message) { listOf<Node>(TextNode(message.trim())) }
+        InlineText(nodes, messageTextStyle.copy(fontSize = 36.sp, lineHeight = 44.sp), lastLine)
+        return
+    }
     val document = remember(message) { markdown.parse(message) }
     // Selection takes over long presses, which the timeline needs for its message actions.
     if (selectable) SelectionContainer { Blocks(document, lastLine) } else Blocks(document, lastLine)
@@ -543,4 +555,53 @@ private fun ReactionPill(
         horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) { content() }
+}
+
+/** How many emojis a message can have and still show them large. */
+private const val LARGE_EMOJI_LIMIT = 8
+
+/** Whether [code] draws a picture on its own: not a modifier, joiner or flag half, which only join one. */
+private fun isPictograph(code: Int): Boolean = when (code) {
+    in 0x1F3FB..0x1F3FF, in 0x1F1E6..0x1F1FF -> false
+    in 0x1F300..0x1FAFF, in 0x1F004..0x1F251, in 0x2600..0x27BF, in 0x2B05..0x2B07, in 0x2B1B..0x2B1C,
+    0x2B50, 0x2B55, in 0x231A..0x231B, in 0x23E9..0x23F3, in 0x23F8..0x23FA, 0x2934, 0x2935,
+    in 0x2194..0x21AA, in 0x25AA..0x25FE, 0x203C, 0x2049, 0x2139, 0x24C2, 0x3030, 0x303D, 0x3297, 0x3299 -> true
+    else -> false
+}
+
+/**
+ * Whether [message] is only emojis, at most [LARGE_EMOJI_LIMIT] of them, with spaces between: such a message shows
+ * its emojis large. [known] tells whether a `:shortcode:` is an emoji the server has.
+ */
+internal fun isOnlyEmoji(message: String, known: (String) -> Boolean): Boolean {
+    var count = 0
+    var index = 0
+    var joined = false
+    var halfFlag = false
+    while (index < message.length) {
+        val shortcode = shortcode.matchAt(message, index)
+        if (shortcode != null && known(shortcode.groupValues[1])) {
+            count++
+            index = shortcode.range.last + 1
+            joined = false
+            continue
+        }
+        val code = message.codePointAt(index)
+        index += Character.charCount(code)
+        when {
+            Character.isWhitespace(code) -> joined = false
+            code == 0x200D -> joined = true
+            code == 0xFE0F || code == 0x20E3 || code in 0x1F3FB..0x1F3FF -> {}
+            code in 0x1F1E6..0x1F1FF -> {
+                halfFlag = !halfFlag
+                if (!halfFlag) count++
+            }
+            isPictograph(code) -> {
+                if (!joined) count++
+                joined = false
+            }
+            else -> return false
+        }
+    }
+    return count in 1..LARGE_EMOJI_LIMIT && !halfFlag
 }

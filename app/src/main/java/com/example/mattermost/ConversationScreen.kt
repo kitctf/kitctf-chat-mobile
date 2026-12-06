@@ -734,7 +734,7 @@ private fun MessageRow(
                                         }
                                     }
                                     CompositionLocalProvider(LocalMessageImage provides showImage) {
-                                        MarkdownMessage(post.message, selectable = false, lastLine = lastLine)
+                                        MarkdownMessage(post.message, selectable = false, lastLine = lastLine, largeEmoji = true)
                                     }
                                 }
                                 post.preview?.let { LinkPreviewCard(chat, it) { image -> chat.openImage(image, post) } }
