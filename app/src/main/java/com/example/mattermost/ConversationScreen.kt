@@ -114,7 +114,16 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.foundation.layout.height
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import kotlinx.coroutines.launch
@@ -954,7 +963,8 @@ private fun Composer(chat: ChatController, target: ChatTarget) {
     val commands = chat.commands?.takeIf { it.key == target.key && it.input == commandInput && it.options.isNotEmpty() }
     val query = if (draft.sending || !value.selection.collapsed) null else findMention(value.text, value.selection.start)
     LaunchedEffect(target.key, query) { chat.suggestMentions(target, query) }
-    val mentions = chat.mentions?.takeIf { it.key == target.key && it.query == query && it.options.isNotEmpty() }
+    // The list of the last key stays until the one for this key arrives, instead of being gone for a moment.
+    val mentions = chat.mentions?.takeIf { it.key == target.key && query != null && it.options.isNotEmpty() }
         ?.takeIf { commands == null }
     val emojiQuery = if (draft.sending || !value.selection.collapsed || query != null || commands != null) null
     else findEmoji(value.text, value.selection.start)
@@ -996,24 +1006,28 @@ private fun Composer(chat: ChatController, target: ChatTarget) {
                     LinearProgressIndicator({ shown }, Modifier.fillMaxWidth().padding(bottom = 6.dp))
                 }
             }
-            commands?.let { suggestions ->
-                CommandList(suggestions.options) { option ->
-                    val text = "/${option.complete} "
-                    field = TextFieldValue(text, TextRange(text.length))
-                    chat.edit(target, text)
+            // Over the messages rather than between them and the field, so that the list growing and shrinking with
+            // every key doesn't move the messages.
+            if (commands != null || mentions != null || emojiQuery != null && emojiOptions.isNotEmpty()) FloatsAboveField {
+                commands?.let { suggestions ->
+                    CommandList(suggestions.options) { option ->
+                        val text = "/${option.complete} "
+                        field = TextFieldValue(text, TextRange(text.length))
+                        chat.edit(target, text)
+                    }
                 }
-            }
-            mentions?.let { suggestions ->
-                MentionList(suggestions.options) { option ->
-                    val edit = completeMention(value.text, suggestions.query, option.handle)
+                mentions?.let { suggestions ->
+                    MentionList(suggestions.options) { option ->
+                        val edit = completeMention(value.text, query ?: suggestions.query, option.handle)
+                        field = TextFieldValue(edit.text, TextRange(edit.cursor))
+                        chat.edit(target, edit.text)
+                    }
+                }
+                if (emojiQuery != null && emojiOptions.isNotEmpty()) EmojiList(emojiOptions) { name ->
+                    val edit = completeEmoji(value.text, emojiQuery, name)
                     field = TextFieldValue(edit.text, TextRange(edit.cursor))
                     chat.edit(target, edit.text)
                 }
-            }
-            if (emojiQuery != null && emojiOptions.isNotEmpty()) EmojiList(emojiOptions) { name ->
-                val edit = completeEmoji(value.text, emojiQuery, name)
-                field = TextFieldValue(edit.text, TextRange(edit.cursor))
-                chat.edit(target, edit.text)
             }
             val canSend = !draft.sending && (draft.message.isNotBlank() || draft.files.isNotEmpty())
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1125,6 +1139,32 @@ private fun CommandList(options: List<CommandOption>, pick: (CommandOption) -> U
             }
         }
     }
+}
+
+/**
+ * Shows [content] in a window of its own just above where this is placed, as wide as this and without taking any of
+ * its room, and without taking the keyboard.
+ */
+@Composable
+private fun FloatsAboveField(content: @Composable () -> Unit) {
+    var width by remember { mutableIntStateOf(0) }
+    Box(Modifier.fillMaxWidth().height(0.dp).onSizeChanged { width = it.width }) {
+        if (width > 0) Popup(
+            popupPositionProvider = AboveAnchor,
+            properties = PopupProperties(focusable = false, clippingEnabled = false),
+        ) {
+            Column(Modifier.width(with(LocalDensity.current) { width.toDp() })) { content() }
+        }
+    }
+}
+
+private object AboveAnchor : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ) = IntOffset(anchorBounds.left, anchorBounds.top - popupContentSize.height)
 }
 
 @Composable
