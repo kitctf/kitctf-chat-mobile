@@ -102,6 +102,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -308,9 +309,14 @@ private fun AttachmentFile(chat: ChatController, file: FileInfo) {
     }
     val type = Downloads.type(file)
     val saved = chat.savedFiles[file.id]
-    // The user may have deleted the copy since: then the file is just a download again.
-    LaunchedEffect(saved) {
-        if (saved != null && io { Downloads.exists(context, saved) }.getOrNull() == false) chat.forgetSaved(file)
+    // The user may have deleted the copy, such as in the Files app and back here: then the file is just a download
+    // again. Checked whenever the app comes back to the screen.
+    LifecycleResumeEffect(saved) {
+        val copy = saved
+        val check = copy?.let {
+            scope.launch { if (io { Downloads.exists(context, it) }.getOrNull() == false) chat.forgetSaved(file) }
+        }
+        onPauseOrDispose { check?.cancel() }
     }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(type)) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult

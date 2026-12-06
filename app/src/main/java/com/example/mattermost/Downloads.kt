@@ -58,14 +58,16 @@ internal object Downloads {
     }
 
     /**
-     * Whether the document [saved] still exists: false once the user deleted it, null if the Files app won't say, as
-     * for a copy saved before the app kept its access.
+     * Whether the document [saved] still exists. Anything short of the Files app confirming it counts as gone: it
+     * answers with nothing or an error for a deleted document, and once the app has lost access to the copy, as
+     * after a restart on a phone that doesn't keep it, there is no telling. Only a failure that says nothing about
+     * the document, like the Files app being busy, gives null: unknown.
      */
     fun exists(context: Context, saved: Uri): Boolean? = try {
         context.contentResolver.query(saved, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)
-            ?.use { it.moveToFirst() }
+            ?.use { it.moveToFirst() } ?: false
     } catch (_: SecurityException) {
-        null
+        false
     } catch (_: IllegalArgumentException) {
         false
     } catch (_: java.io.FileNotFoundException) {
