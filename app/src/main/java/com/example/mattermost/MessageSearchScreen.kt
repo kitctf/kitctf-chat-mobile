@@ -19,6 +19,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import java.util.Locale
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
@@ -46,9 +50,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
+// Channel matches shown before "Show all": enough to find a channel, few enough to leave room for messages.
+private const val CHANNELS_SHOWN = 5
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun MessageSearchScreen(chat: ChatController, search: MessageSearch) {
+internal fun MessageSearchScreen(chat: ChatController, search: MessageSearch, channels: List<Channel>) {
     val focus = LocalFocusManager.current
     val field = remember { FocusRequester() }
     val terms = remember(search.submitted) { searchTerms(search.submitted) }
@@ -59,6 +66,12 @@ internal fun MessageSearchScreen(chat: ChatController, search: MessageSearch) {
     LaunchedEffect(Unit) { if (search.submitted.isEmpty()) field.requestFocus() }
 
     val mentions = search.submitted == "@${chat.username}"
+    // Channels are matched at every key, but only for plain words: operators like from: are for messages.
+    val findChannels = !mentions && !hasSearchOperators(search.query) && channelQuery(search.query).isNotEmpty()
+    val hits = remember(search.query, channels, search.joinable, search.archived, findChannels) {
+        if (findChannels) channelHits(search.query, channels, search.joinable.orEmpty(), search.archived) else emptyList()
+    }
+    val recent = remember(channels) { recentChannels(channels) }
     Scaffold(
         modifier = Modifier.imePadding(),
         topBar = {
@@ -70,7 +83,7 @@ internal fun MessageSearchScreen(chat: ChatController, search: MessageSearch) {
                         value = search.query,
                         onValueChange = chat::editMessageSearch,
                         modifier = Modifier.fillMaxWidth().focusRequester(field),
-                        placeholder = { Text("Search messages", maxLines = 1) },
+                        placeholder = { Text("Search channels and messages", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         singleLine = true,
                         textStyle = MaterialTheme.typography.bodyLarge,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -93,38 +106,128 @@ internal fun MessageSearchScreen(chat: ChatController, search: MessageSearch) {
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            if (search.loading && search.results.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
+            // While a new search loads over earlier results, and while the first one does; not while "load more" does.
+            if (search.loading && !search.more) LinearProgressIndicator(Modifier.fillMaxWidth())
             search.error?.let { ErrorMessage(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
-            when {
-                search.submitted.isEmpty() -> EmptyState(
-                    rememberVectorPainter(Icons.Filled.Search),
-                    "Search your channels and direct messages",
-                    "Narrow it down with from:username, in:channel, on:, before: or after: with a date " +
-                        "(YYYY-MM-DD), \"exact phrases\" and word* for prefixes.",
-                )
-                search.results.isEmpty() && !search.loading && search.error == null -> EmptyState(
-                    rememberVectorPainter(Icons.Filled.Search),
-                    if (mentions) "No mentions yet" else "No results",
-                    if (mentions) null else "No messages match “${search.submitted}”.",
-                )
-                else -> {
-                    val list = rememberLazyListState()
-                    LazyColumn(Modifier.weight(1f).touchStopsScroll(list), list) {
-                        items(search.results, key = { it.post.id }) { result ->
-                            SearchResultRow(result, terms, opening = search.opening == result.post.id,
-                                enabled = search.opening == null) { chat.openSearchResult(result) }
-                        }
-                        if (search.more || (search.loading && search.results.isNotEmpty())) item(key = "more") {
-                            Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
-                                if (search.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-                                else TextButton(onClick = { chat.submitMessageSearch(more = true) }) { Text("Load more results") }
+            val list = rememberLazyListState()
+            val noMessages = search.submitted.isNotEmpty() && search.results.isEmpty() && !search.loading && search.error == null
+            LazyColumn(Modifier.weight(1f).touchStopsScroll(list), list) {
+                if (search.query.isBlank() && !mentions) {
+                    if (recent.isNotEmpty()) {
+                        item(key = "recent-heading") { SectionHeading("Recent") }
+                        items(recent, key = { "recent-${it.id}" }) { channel ->
+                            ChannelRow(chat, ChannelHit(channel, ChannelState.Member), "", search.joining) {
+                                chat.openChannel(channel)
                             }
                         }
+                    }
+                    item(key = "hint") {
+                        Text(
+                            "Search messages in your channels and direct messages. Narrow it down with from:username, " +
+                                "in:channel, on:, before: or after: with a date (YYYY-MM-DD), \"exact phrases\" and " +
+                                "word* for prefixes.",
+                            Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (hits.isNotEmpty()) {
+                    item(key = "channels-heading") { SectionHeading("Channels") }
+                    val shown = if (search.showAllChannels) hits else hits.take(CHANNELS_SHOWN)
+                    items(shown, key = { "channel-${it.channel.id}" }) { hit ->
+                        ChannelRow(chat, hit, channelQuery(search.query), search.joining) {
+                            if (hit.state == ChannelState.Joinable) chat.joinSearchChannel(hit.channel)
+                            else chat.openChannel(hit.channel)
+                        }
+                    }
+                    if (shown.size < hits.size) item(key = "channels-more") {
+                        TextButton(onClick = chat::showAllSearchChannels, modifier = Modifier.padding(horizontal = 8.dp)) {
+                            Text("Show all ${hits.size} channels")
+                        }
+                    }
+                }
+                if (findChannels && search.channelsError) item(key = "channels-error") {
+                    Text(
+                        "Couldn’t load the channels you can join.",
+                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (hits.isNotEmpty() && (search.results.isNotEmpty() || noMessages)) {
+                    item(key = "messages-heading") { SectionHeading("Messages") }
+                }
+                items(search.results, key = { it.post.id }) { result ->
+                    SearchResultRow(result, terms, opening = search.opening == result.post.id,
+                        enabled = search.opening == null) { chat.openSearchResult(result) }
+                }
+                if (noMessages) item(key = "no-results") {
+                    if (hits.isEmpty()) EmptyState(
+                        rememberVectorPainter(Icons.Filled.Search),
+                        if (mentions) "No mentions yet" else "No results",
+                        if (mentions) null else "No channels or messages match “${search.submitted}”.",
+                    ) else Text(
+                        "No messages match “${search.submitted}”.",
+                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (search.more) item(key = "more") {
+                    Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
+                        if (search.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        else TextButton(onClick = { chat.submitMessageSearch(more = true) }) { Text("Load more results") }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun SectionHeading(title: String) {
+    Text(
+        title,
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+    )
+}
+
+/** A channel, or direct message, found by search: it opens, or for one the user isn't in, joins and opens. */
+@Composable
+private fun ChannelRow(chat: ChatController, hit: ChannelHit, query: String, joining: String?, onClick: () -> Unit) {
+    val channel = hit.channel
+    val highlight = MaterialTheme.colorScheme.primary
+    val name = remember(channel.name, query, highlight) {
+        buildAnnotatedString {
+            append(channel.name)
+            val at = if (query.isEmpty()) -1 else channel.name.lowercase(Locale.ROOT).indexOf(query.lowercase(Locale.ROOT))
+            if (at >= 0) addStyle(SpanStyle(fontWeight = FontWeight.Bold, color = highlight), at, at + query.length)
+        }
+    }
+    val about = channel.purpose.ifBlank { channel.header }.replace(Regex("\\s+"), " ").trim()
+    ListItem(
+        modifier = Modifier.clickable(enabled = joining == null, onClick = onClick),
+        leadingContent = { ConversationIcon(channel, chat.peerId(channel), 40.dp) },
+        headlineContent = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        supportingContent = when {
+            hit.state == ChannelState.Archived -> ({
+                Text(if (about.isEmpty()) "Archived" else "Archived · $about", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            })
+            about.isNotEmpty() -> ({ Text(about, maxLines = 1, overflow = TextOverflow.Ellipsis) })
+            else -> null
+        },
+        trailingContent = when (hit.state) {
+            ChannelState.Member -> ({ UnreadBadge(channel.mentions, channel.unread, channel.muted) })
+            ChannelState.Joinable -> ({
+                if (joining == channel.id) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                else FilledTonalButton(onClick = onClick, enabled = joining == null) { Text("Join") }
+            })
+            ChannelState.Archived -> null
+        },
+    )
 }
 
 @Composable

@@ -307,7 +307,7 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("Search messages", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("Search channels and messages", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }

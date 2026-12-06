@@ -223,7 +223,7 @@ private fun ScreenBelowMedia(
         }
         catchUp != null -> CatchUpScreen(chat, catchUp)
         messageSearch != null -> stateHolder.SaveableStateProvider("search") {
-            MessageSearchScreen(chat, messageSearch)
+            MessageSearchScreen(chat, messageSearch, workspace.channels)
         }
         else -> stateHolder.SaveableStateProvider("directory") {
             DirectoryScreen(workspace, model, chat)
@@ -378,7 +378,7 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
         topBar = {
             ConversationTopBar(chat, target, timeline)
         },
-        bottomBar = { Composer(chat, target, slot) },
+        bottomBar = { if (target.channel.archived) ArchivedNote() else Composer(chat, target, slot) },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
         Column(Modifier.fillMaxSize()) {
@@ -878,6 +878,22 @@ private fun DeleteDialog(deletion: PostDeletion, chat: ChatController) {
             TextButton(onClick = chat::closeDeletion, enabled = !deletion.busy) { Text("Cancel") }
         },
     )
+}
+
+/** Where the composer would be, in a channel that has been archived: it can still be read, but nothing can be added. */
+@Composable
+private fun ArchivedNote() {
+    Surface(color = MaterialTheme.colorScheme.chatBackground) {
+        Row(
+            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.Info, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("This channel is archived. You can read it, but not post in it.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }
 
 @Composable

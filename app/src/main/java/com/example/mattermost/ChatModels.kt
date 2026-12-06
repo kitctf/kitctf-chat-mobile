@@ -205,6 +205,13 @@ internal data class MessageSearch(
     val loading: Boolean = false,
     val opening: String? = null,
     val error: String? = null,
+    // Channels to find alongside messages: public ones the user could join, and ones archived while they were in
+    // them. Null until loaded.
+    val joinable: List<Channel>? = null,
+    val archived: List<Channel> = emptyList(),
+    val channelsError: Boolean = false,
+    val joining: String? = null,
+    val showAllChannels: Boolean = false,
 )
 
 // userId is empty for @here, @channel and @all.

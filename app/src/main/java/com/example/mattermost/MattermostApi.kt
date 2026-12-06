@@ -153,6 +153,8 @@ internal data class Channel(
     // A direct or group message the user closed, listed only while it has unread messages.
     val closed: Boolean = false,
     val favorite: Boolean = false,
+    // Nothing more can be posted in an archived channel; its members can still read it.
+    val archived: Boolean = false,
 ) {
     val isPrivate: Boolean get() = type == "P"
     val isDirect: Boolean get() = type == "D" || type == "G"
@@ -380,6 +382,14 @@ internal class MattermostApi {
             if (batch.size < 200) break
         }
         return rows.filter { it.optLong("delete_at") == 0L }.map { channel(it, null) }
+            .sortedBy { it.name.lowercase(Locale.ROOT) }
+    }
+
+    /** The channels in the team that were archived while the user was in them, which they can still read. */
+    fun archivedChannels(session: Session, teamId: String): List<Channel> {
+        val rows = JSONArray(request(session, "/users/me/teams/${Uri.encode(teamId)}/channels?include_deleted=true"))
+            .objects { it }
+        return rows.filter { it.optLong("delete_at") != 0L }.map { channel(it, null) }
             .sortedBy { it.name.lowercase(Locale.ROOT) }
     }
 
@@ -1072,6 +1082,7 @@ internal class MattermostApi {
             slug = row.optString("name"),
             header = row.optString("header"),
             purpose = row.optString("purpose"),
+            archived = row.optLong("delete_at") != 0L,
         )
     }
 

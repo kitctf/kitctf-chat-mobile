@@ -286,6 +286,8 @@ internal class ChatController(
     private var syncJob: Job? = null
     private var searchJob: Job? = null
     private var messageSearchJob: Job? = null
+    private var searchDebounce: Job? = null
+    private var channelListJob: Job? = null
     private var mentionJob: Job? = null
     private var linkJob: Job? = null
     private val mentionCache = mutableMapOf<String, List<MentionOption>>()
@@ -402,7 +404,10 @@ internal class ChatController(
         inbox = ThreadInbox()
         closeCatchUp()
         messageSearchJob?.cancel()
+        searchDebounce?.cancel()
+        channelListJob?.cancel()
         if (messageSearch != null) messageSearch = if (teamId == null) null else MessageSearch()
+        if (messageSearch != null) loadSearchChannels()
         reloadInbox()
     }
 
@@ -612,6 +617,53 @@ internal class ChatController(
         if (inboxTeam == null || closed) return
         inboxOpen = false
         messageSearch = messageSearch ?: MessageSearch()
+        if (messageSearch?.joinable == null) loadSearchChannels()
+    }
+
+    /** Fetches the channels that search can offer beyond those the user is in. */
+    private fun loadSearchChannels() {
+        val team = inboxTeam ?: return
+        channelListJob?.cancel()
+        channelListJob = scope.launch {
+            // Each can fail without the other: not being allowed to see archived channels shouldn't hide the rest.
+            val joinable = io { api.publicChannels(session, team) }
+            val archived = io { api.archivedChannels(session, team) }
+            if (closed || inboxTeam != team) return@launch
+            joinable.exceptionOrNull()?.let { if (handleExpired(it)) return@launch }
+            val joined = knownChannels().map { it.id }.toSet()
+            messageSearch = messageSearch?.copy(
+                joinable = joinable.getOrNull()?.filter { it.id !in joined }.orEmpty(),
+                archived = archived.getOrNull().orEmpty(),
+                channelsError = joinable.isFailure,
+            )
+        }
+    }
+
+    fun showAllSearchChannels() {
+        messageSearch = messageSearch?.copy(showAllChannels = true)
+    }
+
+    /** Joins [channel], found by search, and opens it. */
+    fun joinSearchChannel(channel: Channel) {
+        val search = messageSearch ?: return
+        if (search.joining != null || closed) return
+        messageSearch = search.copy(joining = channel.id, error = null)
+        val team = inboxTeam
+        scope.launch {
+            io { api.join(session, me, channel) }.onSuccess {
+                if (closed) return@onSuccess
+                messageSearch = messageSearch?.copy(
+                    joining = null,
+                    joinable = messageSearch?.joinable?.filter { it.id != channel.id },
+                )
+                onDirectoryChanged()
+                openChannel(channel, team)
+            }.onFailure {
+                if (!handleExpired(it)) {
+                    messageSearch = messageSearch?.copy(joining = null, error = "Couldn’t join ${channel.title}. Try again.")
+                }
+            }
+        }
     }
 
     val username: String get() = me.username
@@ -626,13 +678,28 @@ internal class ChatController(
 
     private fun closeMessageSearch() {
         messageSearchJob?.cancel()
+        searchDebounce?.cancel()
+        channelListJob?.cancel()
         messageSearch = null
         onDirectoryChanged()
     }
 
+    /** Takes what was typed. Messages are searched for once typing pauses, channels at every key. */
     fun editMessageSearch(query: String) {
         val search = messageSearch ?: return
-        messageSearch = search.copy(query = query)
+        searchDebounce?.cancel()
+        if (query.isBlank()) {
+            messageSearchJob?.cancel()
+            messageSearch = search.copy(query = query, submitted = "", results = emptyList(), page = 0, more = false,
+                loading = false, error = null, showAllChannels = false)
+            return
+        }
+        messageSearch = search.copy(query = query, showAllChannels = false)
+        if (!worthSearchingWhileTyping(query)) return
+        searchDebounce = scope.launch {
+            delay(SEARCH_DEBOUNCE_MS)
+            if (messageSearch?.query == query && messageSearch?.submitted != query.trim()) submitMessageSearch()
+        }
     }
 
     fun submitMessageSearch(more: Boolean = false) {
@@ -642,15 +709,16 @@ internal class ChatController(
         if (terms.isEmpty() || (more && (!search.more || search.loading))) return
         val page = if (more) search.page + 1 else 0
         messageSearchJob?.cancel()
+        // The last results stay until the new ones arrive, so the list doesn't empty at every pause in typing.
         val start = if (more) search.copy(loading = true, error = null) else
-            search.copy(submitted = terms, results = emptyList(), page = 0, more = false, loading = true, error = null)
+            search.copy(submitted = terms, page = 0, more = false, loading = true, error = null)
         messageSearch = start
         val known = knownChannels().associateBy { it.id }
         messageSearchJob = scope.launch {
             io { api.searchPosts(session, team, terms, page, me, known) }.onSuccess { result ->
                 if (messageSearch?.submitted != terms || inboxTeam != team) return@onSuccess
                 messageSearch = messageSearch?.copy(
-                    results = (start.results + result.results).distinctBy { it.post.id },
+                    results = if (more) (start.results + result.results).distinctBy { it.post.id } else result.results,
                     page = page,
                     more = result.more,
                     loading = false,
@@ -2102,6 +2170,9 @@ internal class ChatController(
             mime.ifBlank { "application/octet-stream" }, size)
     }
 }
+
+// How long typing pauses before the messages are searched for what has been typed so far.
+private const val SEARCH_DEBOUNCE_MS = 400L
 
 internal suspend fun <T> io(block: () -> T): Result<T> = withContext(Dispatchers.IO) {
     try {
