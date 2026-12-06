@@ -911,6 +911,10 @@ internal class MattermostApi {
                     val channel = message.optJSONObject("broadcast")?.optString("channel_id")
                         ?.takeIf { it.isNotBlank() }
                     val data = message.optJSONObject("data")
+                    if (event.startsWith(CALLS_EVENT_PREFIX)) {
+                        trySend(LiveEvent.Call(event.removePrefix(CALLS_EVENT_PREFIX), channel.orEmpty(), data ?: JSONObject()))
+                        return
+                    }
                     when (event) {
                         "hello" -> trySend(LiveEvent.Connected)
                         "posted" -> trySend(posted(data) ?: LiveEvent.Changed(channel, true))
@@ -976,6 +980,32 @@ internal class MattermostApi {
             mentions = mentions?.let { list -> List(list.length()) { list.optString(it) }.toSet() }.orEmpty(),
         )
     }
+
+    /** A request to the Calls plugin, whose routes are under the server's own, not under /api/v4. */
+    fun calls(session: Session, path: String, body: JSONObject? = null, post: Boolean = body != null): String {
+        val request = Request.Builder().url("${session.server.address.url}/plugins/$CALLS_PLUGIN$path")
+            .header("Accept", "application/json")
+            .header("Authorization", "Bearer ${session.token}")
+            .method(if (post) "POST" else "GET", if (post) (body?.toString() ?: "{}").toRequestBody(json) else null)
+            .build()
+        return http.newCall(request).execute().use {
+            if (!it.isSuccessful) throw httpError(it.code, it.body?.string())
+            it.body?.string().orEmpty()
+        }
+    }
+
+    /**
+     * The websocket that carries a call's signalling. It is its own connection, not the one that brings the
+     * messages: the plugin answers on the connection that asked to join, and the live connection closes when the
+     * app is in the background, which a call survives.
+     */
+    fun callSocket(session: Session, connectionId: String, sequence: Long, listener: WebSocketListener): WebSocket =
+        http.newWebSocket(
+            Request.Builder()
+                .url("${session.server.address.url}/api/v4/websocket?calls=true&connection_id=$connectionId&sequence_number=$sequence")
+                .header("Authorization", "Bearer ${session.token}").build(),
+            listener,
+        )
 
     /** Tells the server which device this session's push notifications go to, and whether Android lets it show them. */
     fun attachDevice(session: Session, deviceId: String, disabled: Boolean, version: String) {
@@ -1148,6 +1178,11 @@ internal class MattermostApi {
             images = images,
             preview = preview,
             quote = quote,
+            call = if (type == "custom_calls") CallPost(
+                startAt = props?.optLong("start_at") ?: 0L,
+                endAt = props?.optLong("end_at") ?: 0L,
+                participants = props?.optJSONArray("participants")?.let { list -> List(list.length()) { list.optString(it) } }.orEmpty(),
+            ) else null,
         )
     }
 
@@ -1254,6 +1289,8 @@ internal class MattermostApi {
         List(length()) { transform(getJSONObject(it)) }
 }
 
+internal const val CALLS_PLUGIN = "com.mattermost.calls"
+internal const val CALLS_EVENT_PREFIX = "custom_${CALLS_PLUGIN}_"
 private const val DIRECT_SHOW = "direct_channel_show"
 private const val FAVORITE_CHANNEL = "favorite_channel"
 private const val GROUP_SHOW = "group_channel_show"

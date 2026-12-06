@@ -39,7 +39,25 @@ until curl -fsS http://localhost:8065/api/v4/system/ping; do sleep 2; done
 - **Inside the VM:** `dev/vm-ssh.sh <cmd>` runs as root. Useful commands: `journalctl -u mattermost`, `mmctl …` (local mode, no login), `systemctl status mattermost-seed mock-idp`.
 - **Emulator access:** run `adb reverse tcp:8065 tcp:8065`, `adb reverse tcp:8090 tcp:8090` and `adb reverse tcp:8091 tcp:8091`. The app then uses `http://localhost:8065`, the login browser reaches the IdP at `localhost:8090`, and the mock Giphy's GIFs load from `localhost:8091`. Debug builds allow cleartext HTTP to `localhost`, `127.0.0.1` and `10.0.2.2` (`app/src/debug/`).
 - **Seed data:** team `kitctf` with channels `town-square`, `off-topic`, `pwn`, `web`, `crypto`, and private `secret`.
-- **Plugins:** prod's Giphy plugin runs against a mock Giphy API (`dev/mock-giphy.py`, reached through a hosts entry and a CA the VM trusts), so `/gif` and its Send/Shuffle/Cancel buttons work. The real API key lives in prod's System Console, not in infra. Prod's Calls plugin needs Mattermost 12 and doesn't start.
+- **Plugins:** prod's Giphy plugin runs against a mock Giphy API (`dev/mock-giphy.py`, reached through a hosts entry and a CA the VM trusts), so `/gif` and its Send/Shuffle/Cancel buttons work. The real API key lives in prod's System Console, not in infra. Prod's Calls plugin runs too, see below.
+
+### Calls
+
+Prod runs the Calls plugin 1.12.3, the last release for Mattermost 11. 1.12.5 and later need Mattermost 12 and won't start (`plugin requires Mattermost 12.0.0` in `journalctl -u mattermost`). Renovate may bump it again.
+
+- **Media path.** Signalling goes over the normal websocket on 8065. Audio is WebRTC to the plugin's own RTC server on port 8443 (UDP, TCP fallback). In the VM, the plugin advertises `10.0.2.2:8443` as its only ICE candidate (`MM_CALLS_ICE_HOST_OVERRIDE` in `vm.nix`), and QEMU forwards host `127.0.0.1:8443` into the VM. `10.0.2.2` means "the host's loopback" both inside the Android emulator and inside the VM, so the emulator and the VM can reach the call. A browser on the host and a physical phone can't, and `adb reverse` isn't needed (or able: it doesn't carry UDP) for 8443.
+- **Dev differs from prod in two Calls settings.** `MM_CALLS_DEFAULT_ENABLED=true` turns off test mode, which otherwise lets only system admins start calls. Prod's value lives in its System Console, so check it before relying on it. The dev VM is also unlicensed (`sku_short_name: starter` in `GET /plugins/com.mattermost.calls/config`), so licensed features such as host controls and recordings are off; prod's licence may turn them on.
+- **Second participant: `dev/calls-bot.sh`.** It logs a user in through the mock IdP and runs `dev/calls-bot/` (a small Go client on `github.com/mattermost/rtcd/client`, the same client library Calls uses) inside the VM:
+  ```sh
+  dev/calls-bot.sh bob -dm alice                 # call alice (the app's user) in a DM, loop a speech sample
+  dev/calls-bot.sh ada -channel kitctf/pwn -send echo   # join/start ~pwn's call, send back what it hears
+  dev/calls-bot.sh bob -dm alice -send none -duration 2m
+  dev/calls-bot.sh stop                          # every bot leaves its call
+  ```
+  If no call is running in the channel, the bot starts one, which the app should show as a new call. Every 5 seconds it logs each incoming stream with `packets`, `avg_payload_bytes` and `level=nothing|quiet|loud`, so a test can check that the app sends audio. Expect about 250 packets per 5 seconds. The emulator's microphone averages about 35 bytes (`quiet`) and the bot's speech sample about 170 (`loud`). `-send echo` lets a human hear their own voice through the app. The bot must be a member of the channel: bob is only in `town-square` and `crypto`, alice and ada are in `pwn` (`dev/idp-users.json`).
+- **Verified end to end with the emulator.** The webapp in emulator Chrome (`http://localhost:8065`, with the three `adb reverse`s above) joined a DM call with the bot. Its WebRTC stats showed a connected candidate pair to `10.0.2.2:8443/udp` and the bot's speech arriving at about 50 packets a second, and the bot received the emulator microphone. The app should get the same result.
+- **The bot never shows as talking.** The server decides who is talking from the `ssrc-audio-level` RTP header extension, and the Go client doesn't negotiate it. Other clients still play the bot's audio, but "X is talking" indicators and the server's voice events stay off for it. To test those, talk from a second real client (emulator Chrome, or the app on a second emulator). The app should send that extension itself, or other participants won't see it talking either.
+- **References for the app.** The plugin's REST and websocket API is in [mattermost-plugin-calls](https://github.com/mattermost/mattermost-plugin-calls) (`server/api*.go`, `server/websocket.go`). The official mobile client's Calls code is in [mattermost-mobile](https://github.com/mattermost/mattermost-mobile) under `app/products/calls`. The Go client in `dev/calls-bot/` shows the join flow end to end. Use the ICE servers from `GET /plugins/com.mattermost.calls/config` instead of hard-coding them.
 
 ### Pitfalls
 

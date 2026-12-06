@@ -619,6 +619,8 @@ private fun DirectoryItem(channel: Channel, chat: ChatController?, modifier: Mod
             color = if (strong && !channel.muted) MaterialTheme.colorScheme.primary
             else MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (Calls.ongoing(channel.id) != null) Icon(AppIcons.Call, "A call is running", Modifier.size(18.dp),
+            tint = MaterialTheme.colorScheme.callAccent)
         UnreadBadge(channel.mentions, channel.unread, channel.muted)
     }
 }

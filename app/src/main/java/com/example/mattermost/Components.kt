@@ -101,6 +101,15 @@ internal object AppIcons {
     val MoveTo: Painter @Composable get() = painterResource(R.drawable.ic_drive_file_move)
     val DragHandle: Painter @Composable get() = painterResource(R.drawable.ic_drag_handle)
     val MarkAllRead: Painter @Composable get() = painterResource(R.drawable.ic_done_all)
+    val Call: Painter @Composable get() = painterResource(R.drawable.ic_call)
+    val CallEnd: Painter @Composable get() = painterResource(R.drawable.ic_call_end)
+    val Close: Painter @Composable get() = painterResource(R.drawable.ic_close)
+    val Mic: Painter @Composable get() = painterResource(R.drawable.ic_mic)
+    val MicOff: Painter @Composable get() = painterResource(R.drawable.ic_mic_off)
+    val Speaker: Painter @Composable get() = painterResource(R.drawable.ic_volume_up)
+    val Headset: Painter @Composable get() = painterResource(R.drawable.ic_headset)
+    val Hand: Painter @Composable get() = painterResource(R.drawable.ic_pan_tool)
+    val Collapse: Painter @Composable get() = painterResource(R.drawable.ic_expand_more)
 }
 
 @Composable
@@ -201,6 +210,23 @@ internal val ColorScheme.link: Color get() = if (isDark) Color(0xFFFF8A85) else 
 internal val ColorScheme.caughtUp: Color get() = if (isDark) Color(0xFF3E9E78) else Color(0xFF2E7D5B)
 
 internal val ColorScheme.onCaughtUp: Color get() = Color.White
+
+// Calls: a green that says "live" and "mic in use", as Android's own privacy chip does. The accent red is also
+// what Leave looks like, so it can't mean both. White on `callLive` and `onCallLiveContainer` on its container both
+// pass AA in the two schemes.
+internal val ColorScheme.callLive: Color get() = if (isDark) Color(0xFF1F5C44) else Color(0xFF2E7D5B)
+
+internal val ColorScheme.onCallLive: Color get() = Color.White
+
+internal val ColorScheme.callLiveContainer: Color get() = if (isDark) Color(0xFF173A2C) else Color(0xFFD7F0E3)
+
+internal val ColorScheme.onCallLiveContainer: Color get() = if (isDark) Color(0xFFBDEBD3) else Color(0xFF0F3A28)
+
+/** Hanging up: one red in both schemes, since the dark scheme's error is a pale pink that looks like a disabled button. */
+internal val ColorScheme.hangUp: Color get() = Color(0xFFC62828)
+
+/** The green as an icon, a dot or a ring on a plain surface, where `callLive` would be too dark on the dark scheme. */
+internal val ColorScheme.callAccent: Color get() = if (isDark) Color(0xFF4CC38A) else Color(0xFF2E7D5B)
 
 /** What leaving something unread looks like in Catch up: a calm blue, so it doesn't read as an error or as done. */
 internal val ColorScheme.keptUnread: Color get() = if (isDark) Color(0xFF4A7FC1) else Color(0xFF3566A8)

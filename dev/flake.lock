@@ -118,11 +118,11 @@
       },
       "locked": {
         "dir": "nixos",
-        "lastModified": 1796467386,
-        "narHash": "sha256-VX5xPewXZnzrsKeUxk6YZOX6ipI20JvvH2qpR/wzpeY=",
+        "lastModified": 1796586204,
+        "narHash": "sha256-fX+sp74j2ogbqtNGK6egIor4inucneJPMS9NHVbheEI=",
         "ref": "refs/heads/main",
-        "rev": "327c23881e53844bbd45f871cea163d7e3df9a8b",
-        "revCount": 340,
+        "rev": "e9582e7bcf1302a50f8348210b3247688507b78a",
+        "revCount": 344,
         "type": "git",
         "url": "ssh://git@github.com/kitctf/infra"
       },
@@ -156,16 +156,16 @@
     },
     "nixpkgs": {
       "locked": {
-        "lastModified": 1796436585,
-        "narHash": "sha256-hu+UxANBOrZoU+zJTt0pnTOqIk/SDOfWbV0OSYhzof0=",
+        "lastModified": 1796419746,
+        "narHash": "sha256-NFfE6RxRP4eW2BhIjqeEKJMyf62eLX+yzXVIHIMUr6M=",
         "owner": "nixos",
         "repo": "nixpkgs",
-        "rev": "a52f547a27b5cb38e293e00db94db6f838f0552a",
+        "rev": "55b2ef77363b6fc7b6cab1727dbd284ba80f0309",
         "type": "github"
       },
       "original": {
         "owner": "nixos",
-        "ref": "nixos-26.05-small",
+        "ref": "nixos-26.11-small",
         "repo": "nixpkgs",
         "type": "github"
       }

@@ -16,6 +16,19 @@ let
     openssl x509 -req -in leaf.csr -CA $out/ca.pem -CAkey ca.key -CAcreateserial -days 3650 -extfile ext -out $out/cert.pem
   '';
   socket = "/var/lib/mattermost/mattermost_local.socket";
+
+  # A second call participant for testing the app's Calls support; see calls-bot/main.go and calls-bot.sh.
+  callsBot = pkgs.buildGoModule {
+    pname = "calls-bot";
+    version = "0";
+    src = ./calls-bot;
+    vendorHash = "sha256-HpTVbi5EQg33ZQ2pew9vhabg4kdzofKaK4+69OeN/qM=";
+  };
+  # The speech sample Mattermost's own Calls load test uses.
+  speechSample = pkgs.fetchurl {
+    url = "https://raw.githubusercontent.com/mattermost/mattermost-plugin-calls/v1.12.3/lt/samples/speech_0.ogg";
+    hash = "sha256-73wYqRBDnmU/g3KsWJ/bTbpcgWc2weXTsvMuXGq/XJY=";
+  };
   mmctl = "${pkgs.mmctl}/bin/mmctl --local";
 in
 {
@@ -47,6 +60,10 @@ in
         { from = "host"; host.address = "127.0.0.1"; host.port = idpPort; guest.port = idpPort; } # mock IdP
         { from = "host"; host.address = "127.0.0.1"; host.port = gifPort; guest.port = gifPort; } # mock Giphy's GIFs
         { from = "host"; host.address = "127.0.0.1"; host.port = 2222; guest.port = 22; } # ssh
+        # Calls media (WebRTC). The plugin advertises 10.0.2.2:8443, which the emulator and the VM itself both
+        # reach as "the host's loopback", and that lands here.
+        { from = "host"; proto = "udp"; host.address = "127.0.0.1"; host.port = 8443; guest.port = 8443; }
+        { from = "host"; proto = "tcp"; host.address = "127.0.0.1"; host.port = 8443; guest.port = 8443; }
       ];
     };
 
@@ -60,7 +77,12 @@ in
     };
     security.pam.services.sshd.allowNullPassword = true;
     environment.variables.MMCTL_LOCAL_SOCKET_PATH = socket;
-    environment.systemPackages = [ pkgs.mmctl ];
+    environment.systemPackages = [
+      pkgs.mmctl
+      (pkgs.writeShellScriptBin "calls-bot" ''
+        exec ${callsBot}/bin/calls-bot -audio ${speechSample} "$@"
+      '')
+    ];
 
     # Prod gets the GitLab/Keycloak settings from this secret env file; point it at the mock IdP.
     # Variables from an EnvironmentFile override the module's `Environment=` ones.
@@ -82,6 +104,8 @@ in
       MM_GITLABSETTINGS_AUTHENDPOINT=http://localhost:${toString idpPort}/authorize
       MM_GITLABSETTINGS_TOKENENDPOINT=http://127.0.0.1:${toString idpPort}/token
       MM_GITLABSETTINGS_USERAPIENDPOINT=http://127.0.0.1:${toString idpPort}/userinfo
+      MM_CALLS_ICE_HOST_OVERRIDE=10.0.2.2
+      MM_CALLS_DEFAULT_ENABLED=true
     '');
 
     systemd.timers."reminder-weekly-reminder".enable = false;

@@ -321,6 +321,10 @@ internal class AppViewModel(
     }
 
     fun receiveIntent(intent: Intent) {
+        if (intent.action == CallService.ACTION_OPEN_CALL) {
+            Calls.expanded = true
+            return
+        }
         if (intent.action == Notifier.ACTION_OPEN) return openNotification(intent)
         if (intent.action != Intent.ACTION_VIEW) return receiveShare(intent)
         val url = intent.dataString ?: return
@@ -468,6 +472,8 @@ internal class AppViewModel(
                 index >= 0
             },
         ).also { controller ->
+            Calls.bind(context, api, active, user) { id -> (screen as? Screen.Channels)?.channels?.firstOrNull { it.id == id } }
+            Calls.refresh()
             controller.loadEmoji(context.assets)
             saved.get<String>(SAVED_PATH)?.let(controller::restorePath)
             viewModelScope.launch {
@@ -505,6 +511,7 @@ internal class AppViewModel(
         reversed = emptySet()
         io { Push.forget(getApplication()) }
         person?.let { who -> io { runCatching { AvatarStore(getApplication(), active.server, who).clear() } } }
+        Calls.unbind()
         chat?.close()
         chat = null
         saved.remove<String>(SAVED_PATH)

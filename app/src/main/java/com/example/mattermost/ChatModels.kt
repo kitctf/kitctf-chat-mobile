@@ -75,7 +75,12 @@ internal data class Post(
     val preview: LinkPreview? = null,
     // The message that a link in this one points to, as the server shows it in place of the link.
     val quote: PostQuote? = null,
+    // For the post the Calls plugin makes when a call starts, and updates when it ends.
+    val call: CallPost? = null,
 )
+
+/** What a call's post says: when it started and ended (0 while it runs) and who was in it. */
+internal data class CallPost(val startAt: Long, val endAt: Long, val participants: List<String>)
 
 /** Another message, quoted where a message links to it: who wrote it, where and when, and the start of its text. */
 internal data class PostQuote(
@@ -293,6 +298,8 @@ internal sealed interface LiveEvent {
     data class Ephemeral(val post: org.json.JSONObject) : LiveEvent
     /** A post was edited or deleted; [changed] says what to reload unless it is one only this user sees. */
     data class PostChanged(val post: org.json.JSONObject?, val deleted: Boolean, val changed: Changed) : LiveEvent
+    /** The Calls plugin's [event], without its prefix, in [channelId]. */
+    data class Call(val event: String, val channelId: String, val data: org.json.JSONObject) : LiveEvent
     /** An integration opened a form, which the app can't show. */
     data object DialogOpened : LiveEvent
 }

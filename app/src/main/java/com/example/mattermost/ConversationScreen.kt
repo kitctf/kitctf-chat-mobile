@@ -15,6 +15,9 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -162,6 +165,12 @@ internal fun SignedInScreen(workspace: Screen.Channels, model: AppViewModel) {
         chat.back()
     }
     val context = LocalContext.current
+    LaunchedEffect(Calls.notice) {
+        Calls.notice?.let {
+            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+            Calls.notice = null
+        }
+    }
     LaunchedEffect(chat.notice) {
         chat.notice?.let {
             Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
@@ -187,7 +196,7 @@ internal fun SignedInScreen(workspace: Screen.Channels, model: AppViewModel) {
         LocalCachedAvatars provides cachedAvatars,
         LocalUsername provides chat.username,
     ) {
-        SignedInContent(chat, workspace, model, stateHolder)
+        ProvideCallActions { SignedInContent(chat, workspace, model, stateHolder) }
         LeaveDialog(chat)
         PingDialog(chat)
     }
@@ -207,9 +216,16 @@ private fun SignedInContent(
     val catchUp = chat.catchUp
     // The viewer lies over the screen it was opened from, which shows through as a picture is dragged away. Out of
     // sight, that screen is left out of what accessibility services read.
-    Box(if (media != null) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {
-        ScreenBelowMedia(chat, workspace, model, stateHolder, target, info, catchUp, messageSearch)
+    // A strip across the top says that a call is going on; the screens below it must not pad for the status bar again.
+    Column(Modifier.fillMaxSize()) {
+        CallBar(chat)
+        val screen = Modifier.weight(1f).fillMaxWidth()
+        val below = if (callBarShowing) screen.consumeWindowInsets(WindowInsets.statusBars) else screen
+        Box(if (media != null) below.clearAndSetSemantics {} else below) {
+            ScreenBelowMedia(chat, workspace, model, stateHolder, target, info, catchUp, messageSearch)
+        }
     }
+    CallScreen(chat)
     if (media != null) MediaViewer(chat, media)
     chat.profile?.let { ProfileSheet(it, chat) }
 }
@@ -407,6 +423,7 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
                 Text("Waiting for connection…", style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            if (!isThread) CallStrip(target.channel)
             if (timeline.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             timeline.error?.let {
                 ErrorMessage(it, Modifier.padding(horizontal = 16.dp), retry = { chat.refresh(target) })
@@ -561,6 +578,11 @@ private fun ConversationTopBar(chat: ChatController, target: ChatTarget, timelin
         },
         actions = {
             DownloadsAction(chat)
+            val calls = LocalCallActions.current
+            // With a call running the strip under the bar is the way in; there is only ever one.
+            if (!isThread && Calls.canCall(channel) && Calls.ongoing(channel.id) == null && Calls.active == null) {
+                IconButton(onClick = { calls.start(channel) }) { Icon(AppIcons.Call, "Start a call") }
+            }
             val root = timeline.root
             if (isThread && target.teamId != null && root != null) FilterChip(
                 selected = root.following,
@@ -661,6 +683,10 @@ private fun MessageRow(
         if (highlighted) MaterialTheme.colorScheme.selectedTint else Color.Transparent,
         label = "highlight",
     )
+    post.call?.let { call ->
+        CallPostCard(post, call, target.channel)
+        return
+    }
     if (post.system) {
         val emojis = LocalEmojis.current
         val text = remember(post.message, emojis) { emojis.replaceCodes(plainText(post.message)) }

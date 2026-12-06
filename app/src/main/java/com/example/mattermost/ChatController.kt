@@ -2024,6 +2024,9 @@ internal class ChatController(
         if (!openLink(local)) browse = url
     }
 
+    /** The conversation in the directory with this id, if there is one. */
+    fun channelById(id: String): Channel? = knownChannels().firstOrNull { it.id == id }
+
     fun startLive() {
         if (closed || liveJob?.isActive == true) return
         liveJob = scope.launch {
@@ -2033,6 +2036,7 @@ internal class ChatController(
                     when (event) {
                         LiveEvent.Connected -> {
                             liveConnected = true
+                            Calls.refresh()
                             backoff = 1_000L
                             scheduleSync(directory = true, channel = true, threads = true, reconcile = true)
                         }
@@ -2047,6 +2051,7 @@ internal class ChatController(
                             reconcile = event.reconcile && event.channelId == target?.channel?.id,
                         )
                         is LiveEvent.Posted -> onPosted(event)
+                        is LiveEvent.Call -> Calls.onLive(event)
                         is LiveEvent.Ephemeral -> addEphemeral(event.post)
                         is LiveEvent.PostChanged -> onPostChanged(event)
                         is LiveEvent.DialogOpened -> notice = "This continues in Mattermost on the web or desktop."
