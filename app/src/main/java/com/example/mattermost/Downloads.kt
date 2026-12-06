@@ -1,5 +1,6 @@
 package com.example.mattermost
 
+import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -61,8 +62,14 @@ internal object Downloads {
      * document itself when the folder can't be worked out. False if nothing could open.
      */
     fun showFolder(context: Context, saved: Uri, type: String): Boolean {
+        val folder = folderOf(saved)
         val attempts = listOfNotNull(
-            folderOf(saved)?.let { Intent(Intent.ACTION_VIEW).setDataAndType(it, DocumentsContract.Document.MIME_TYPE_DIR) },
+            // The Downloads view lists the newest files first; a plain folder view sorts by name. Neither can be
+            // switched to a list from here: the Files app keeps that choice itself.
+            Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).takeIf {
+                folder != null && isDownloadsFolder(DocumentsContract.getDocumentId(folder))
+            },
+            folder?.let { Intent(Intent.ACTION_VIEW).setDataAndType(it, DocumentsContract.Document.MIME_TYPE_DIR) },
             Intent(Intent.ACTION_VIEW).setDataAndType(saved, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
         )
         return attempts.any { runCatching { context.startActivity(it) }.isSuccess }
@@ -83,6 +90,10 @@ internal object Downloads {
         }
         return DocumentsContract.buildDocumentUri(authority, folder)
     }
+
+    /** Whether the folder with document ID [id], as [folderOf] builds it, is the device's Downloads folder itself. */
+    internal fun isDownloadsFolder(id: String): Boolean =
+        id == "downloads" || id == "primary:Download" || id.startsWith("raw:/") && id.endsWith("/Download")
 
     /** "volume:a/b/c" to "volume:a/b", and "volume:c" to "volume:", the volume's top. */
     internal fun folderOfPath(id: String, separator: Char): String? {
