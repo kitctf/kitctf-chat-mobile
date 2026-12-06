@@ -302,15 +302,13 @@ private fun AttachmentFile(chat: ChatController, file: FileInfo) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var status by remember(file.id) { mutableStateOf<String?>(null) }
-    var busy by remember(file.id) { mutableStateOf(false) }
-    // How much of the file has arrived, in whole percent; null until the first bytes, or if its size isn't known.
-    var percent by remember(file.id) { mutableStateOf<Int?>(null) }
-    // The download under way, for the button that cancels it.
-    var handle by remember(file.id) { mutableStateOf<DownloadHandle?>(null) }
-    // A download that is still going when the file scrolls away would finish with nobody to open it.
-    DisposableEffect(file.id) { onDispose { handle?.cancel() } }
-    val progress = { received: Long ->
-        if (file.size > 0) percent = (received * 100 / file.size).toInt().coerceIn(0, 100)
+    // The download is the controller's, so that it carries on, and shows here again, after leaving the conversation.
+    val transfer = chat.transfers[file.id]
+    val busy = transfer != null
+    val percent = transfer?.percent
+    DisposableEffect(file.id) {
+        chat.watch(file.id)
+        onDispose { chat.unwatch(file.id) }
     }
     val type = Downloads.type(file)
     val saved = chat.savedFiles[file.id]
@@ -324,56 +322,32 @@ private fun AttachmentFile(chat: ChatController, file: FileInfo) {
         onPauseOrDispose { check?.cancel() }
     }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(type)) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        busy = true
-        status = null
-        percent = null
-        val job = DownloadHandle().also { handle = it }
-        scope.launch {
-            io { Downloads.save(chat, context, file, uri, job, progress) }
-                .onSuccess {
-                    // Lets the app still open the copy itself after a restart, if the Files app allows it.
-                    runCatching {
-                        context.contentResolver.takePersistableUriPermission(uri,
-                            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                    }
-                    chat.markSaved(file, uri)
-                }
-                .onFailure {
-                    if (!job.cancelled) {
-                        chat.reportMediaError(it)
-                        status = "Couldn’t save this file"
-                    }
-                }
-            busy = false
+        if (uri != null) {
+            status = null
+            chat.startTransfer(context, file, uri)
         }
     }
     val open = {
-        busy = true
         status = null
-        percent = null
-        val job = DownloadHandle().also { handle = it }
-        scope.launch {
-            io { Downloads.fetch(chat, context, file, job, progress) }
-                .onSuccess { uri ->
-                    val view = Intent(Intent.ACTION_VIEW)
-                        .setDataAndType(uri, type)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    try {
-                        context.startActivity(view)
-                    } catch (_: ActivityNotFoundException) {
-                        status = "No app can open this file"
-                    }
+        chat.startTransfer(context, file)
+    }
+    // What became of a download that was started from here, or from here before the user left and came back.
+    val end = chat.finished[file.id]
+    LaunchedEffect(end) {
+        when (val result = chat.finished.remove(file.id)) {
+            is TransferEnd.Opened -> {
+                val view = Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(result.uri, type)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                try {
+                    context.startActivity(view)
+                } catch (_: ActivityNotFoundException) {
+                    status = "No app can open this file"
                 }
-                .onFailure {
-                    if (!job.cancelled) {
-                        chat.reportMediaError(it)
-                        status = "Couldn’t download this file"
-                    }
-                }
-            busy = false
+            }
+            is TransferEnd.Failed -> status = if (result.saving) "Couldn’t save this file" else "Couldn’t download this file"
+            null -> {}
         }
-        Unit
     }
     val size = Formatter.formatShortFileSize(context, file.size)
     FileRow(
@@ -386,7 +360,7 @@ private fun AttachmentFile(chat: ChatController, file: FileInfo) {
         Modifier.clickable(enabled = !busy, onClickLabel = "Open file", onClick = open),
     ) {
         Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-            if (busy) IconButton({ handle?.cancel() }) {
+            if (busy) IconButton({ chat.cancelTransfer(file.id) }) {
                 // The ring shows how far it is; the cross says that a tap stops it.
                 Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
                     val shown = percent

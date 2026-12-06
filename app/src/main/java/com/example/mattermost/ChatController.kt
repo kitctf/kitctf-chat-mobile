@@ -1,6 +1,8 @@
 package com.example.mattermost
 
 import android.content.ContentResolver
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.LruCache
@@ -21,6 +23,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** A download under way: [percent] of it has arrived, null until the first bytes or if its size isn't known. */
+internal class Transfer(val saveTo: Uri?, val handle: DownloadHandle) {
+    var percent: Int? by mutableStateOf(null)
+}
+
+/** How a download ended. */
+internal sealed interface TransferEnd {
+    class Opened(val uri: Uri) : TransferEnd
+    class Failed(val saving: Boolean) : TransferEnd
+}
 
 internal data class DirectSearch(
     val query: String = "",
@@ -116,6 +129,68 @@ internal class ChatController(
     fun forgetSaved(file: FileInfo) {
         savedFiles.remove(file.id)
         savedStore.remove(file.id)
+    }
+
+    /** The downloads under way, by file ID. They carry on when the user leaves the conversation. */
+    val transfers = mutableStateMapOf<String, Transfer>()
+    /** How a download ended, for the file's row to act on: open the file, or say why it didn't work. */
+    val finished = mutableStateMapOf<String, TransferEnd>()
+    // How many rows are showing each file: only one that is can open it when its download is done.
+    private val watching = mutableMapOf<String, Int>()
+
+    /** The row for [fileId] is on screen. */
+    fun watch(fileId: String) {
+        watching[fileId] = (watching[fileId] ?: 0) + 1
+    }
+
+    fun unwatch(fileId: String) {
+        val left = (watching[fileId] ?: 1) - 1
+        if (left <= 0) watching.remove(fileId) else watching[fileId] = left
+    }
+
+    /**
+     * Downloads [file] to open it, or into [saveTo], a document the user picked. It goes on in the background: what
+     * the row shows comes from [transfers], so it shows the progress again when the user comes back to it.
+     */
+    fun startTransfer(context: Context, file: FileInfo, saveTo: Uri? = null) {
+        if (closed || file.id in transfers) return
+        val app = context.applicationContext
+        val transfer = Transfer(saveTo, DownloadHandle())
+        transfers[file.id] = transfer
+        finished.remove(file.id)
+        scope.launch {
+            val progress = { received: Long ->
+                if (file.size > 0) transfer.percent = (received * 100 / file.size).toInt().coerceIn(0, 100)
+            }
+            val result = io {
+                if (saveTo != null) {
+                    Downloads.save(this@ChatController, app, file, saveTo, transfer.handle, progress)
+                    saveTo
+                } else Downloads.fetch(this@ChatController, app, file, transfer.handle, progress)
+            }
+            transfers.remove(file.id)
+            if (closed || transfer.handle.cancelled) return@launch
+            val visible = (watching[file.id] ?: 0) > 0
+            result.onSuccess { uri ->
+                if (saveTo != null) {
+                    // Lets the app still open the copy itself after a restart, if the Files app allows it.
+                    runCatching {
+                        app.contentResolver.takePersistableUriPermission(uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                    }
+                    markSaved(file, uri)
+                } else if (visible) finished[file.id] = TransferEnd.Opened(uri)
+                else notice = "${file.name} is downloaded. Tap it to open."
+            }.onFailure {
+                reportMediaError(it)
+                if (visible) finished[file.id] = TransferEnd.Failed(saveTo != null)
+                else notice = "Couldn’t download ${file.name}."
+            }
+        }
+    }
+
+    fun cancelTransfer(fileId: String) {
+        transfers[fileId]?.handle?.cancel()
     }
 
     fun markSaved(file: FileInfo, uri: Uri) {
@@ -1699,6 +1774,7 @@ internal class ChatController(
 
     fun close() {
         closed = true
+        transfers.values.forEach { it.handle.cancel() }
         stopLive()
         searchJob?.cancel()
         messageSearchJob?.cancel()
