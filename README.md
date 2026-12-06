@@ -7,7 +7,7 @@ A native Android client for KITCTF Mattermost, written in Kotlin with Jetpack Co
 - **Finding things:** search finds messages in your channels and DMs and opens each result at its post or thread reply. The ⋮ menu has Recent mentions and Browse channels for joining public channels, and the pencil button starts a direct message.
 - **Channels:** tap a channel's name for its purpose, header, pinned messages and members. Long-press a message to pin it, mark it unread or copy its link. The list follows your sidebar categories from the web app, with channels and DMs in separate tabs; tap a category to collapse it. Long-press a conversation to add it to your favourites, move it to another category or a new one, mute it, or leave it; a closed DM comes back when a new message arrives.
 - **Links and sharing:** links to messages, channels and DMs on the server open in the app, and Back returns to where you tapped them. On Android 12 and later, allow `chat.kitctf.de` links under ⋮ > Open chat links in this app. Share text and files from other apps to send them to a conversation.
-- **Notifications:** push notifications arrive through Firebase Cloud Messaging, like in the other Mattermost apps: the app registers its token on its session, the server hands each notification to its push proxy, and the proxy sends it to the device. Notifications are grouped by channel (or followed thread), show the avatar, and can be answered or marked read from the shade; they go away when the conversation is read here or elsewhere. Nothing is shown while the app is open. See [Push notifications](#push-notifications) for what the server needs.
+- **Notifications:** push notifications arrive through Firebase Cloud Messaging, like in the other Mattermost apps: the app registers its token on its session, the server hands each notification to its push proxy, and the proxy sends it to the device. Notifications are grouped by channel (or followed thread), show the avatar, and can be answered or marked read from the shade; they go away when the conversation is read here or elsewhere. Nothing is shown while the app is open. See [Push notifications](#push-notifications).
 - Unread channels and followed threads open at the first new message. Messages update live while the app is in the foreground, and the open conversation comes back after Android stops the app.
 
 The launcher artwork comes from the [KITCTF Chat Android icon patch](https://github.com/kitctf/kitctf-chat-mobile/blob/824aa490b3e1cda70dee09321e19093a8a66883b/0002-Change-icon.patch).
@@ -25,20 +25,13 @@ Set `ANDROID_HOME` to your Android SDK directory, or set `sdk.dir` in an untrack
 
 ## Push notifications
 
-The app receives notifications through Firebase Cloud Messaging, so a build needs a Firebase project, and the Mattermost server's push proxy must send with that project's credentials: [mattermost-push-proxy](https://github.com/mattermost/mattermost-push-proxy) configured with the project's service account, and the server's `EmailSettings.PushNotificationServer` pointing at it (the hosted proxy only sends to the official apps). Mattermost's own Firebase project does not accept this app (`FIS_AUTH_ERROR`).
+The app receives notifications through Firebase Cloud Messaging. Like the KITCTF build of the official app, it uses Mattermost's own Firebase project (the public values from the official app's `google-services.json`, set in `app/build.gradle.kts`), so the Mattermost push proxy that the server is configured with, which sends with that project's credentials, can reach it. The server needs nothing else for this app. Mattermost has rotated that key before; if a fresh install gets no token (`API key expired` in the log), copy the current key from the official repository.
 
-Register an Android app with the package `com.example.mattermost` in the Firebase project and pass the values from its `google-services.json` as Gradle properties, for example in `~/.gradle/gradle.properties`:
+To use your own Firebase project, register an Android app with the package `com.example.mattermost` and set `firebase.apiKey`, `firebase.appId`, `firebase.projectId` and `firebase.senderId` (from its `google-services.json`) as Gradle properties, for example in `~/.gradle/gradle.properties`. Your own push proxy must then send with that project's service account.
 
-```properties
-firebase.apiKey=<current_key>
-firebase.appId=<mobilesdk_app_id>
-firebase.projectId=<project_id>
-firebase.senderId=<project_number>
-```
+Android 13 and later ask for the notification permission once after sign-in.
 
-Without them the app builds and works but receives no notifications, and its menu has no notification settings. Android 13 and later ask for the notification permission once after sign-in.
-
-To try notifications against the dev VM without Firebase, `dev/mock-push-proxy.py` plays the push proxy and passes what the server sends to a debug build with `adb`; its header explains the setup. The VM's server only sends a push to a user who isn't active, so set the user's status to offline first.
+To try notifications against the dev VM, `dev/mock-push-proxy.py` plays the push proxy and passes what the server sends to a debug build with `adb`; its header explains the setup. The VM's server only sends a push to a user who isn't active, so set the user's status to offline first.
 
 ## Local Mattermost server
 
