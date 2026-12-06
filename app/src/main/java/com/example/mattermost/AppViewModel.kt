@@ -67,7 +67,15 @@ internal class AppViewModel(
         viewModelScope.launch {
             val saved = io { store.load() }.getOrNull()
             if (saved == null) {
-                screen = Screen.Connecting(BuildConfig.DEFAULT_SERVER)
+                // Coming from the app that this one replaces, the session it had carries over.
+                val inherited = inheritSession()
+                if (inherited != null) {
+                    session = inherited.first
+                    syncPush()
+                    loadWorkspace(inherited.first, inherited.second)
+                } else {
+                    screen = Screen.Connecting(BuildConfig.DEFAULT_SERVER)
+                }
             } else {
                 session = saved
                 syncPush()
@@ -100,6 +108,41 @@ internal class AppViewModel(
                 }
             }
         }
+    }
+
+    /**
+     * The session that the app this one replaced was signed in with, if it still works, saved as this app's own.
+     * Nothing is tried again once the old session is taken over or turns out to be dead; a failed connection is.
+     */
+    private suspend fun inheritSession(): Pair<Session, Person>? {
+        val context = getApplication<Application>()
+        if (LegacySession.settled(context)) return null
+        val found = io { LegacySession.read(context, BuildConfig.DEBUG, ServerAddress.parse(BuildConfig.DEFAULT_SERVER, BuildConfig.DEBUG).url) }
+            .getOrNull().orEmpty()
+        if (found.isEmpty()) {
+            LegacySession.settle(context)
+            return null
+        }
+        for (old in found) {
+            val address = runCatching { ServerAddress.parse(old.serverUrl, BuildConfig.DEBUG) }.getOrNull() ?: continue
+            val result = io {
+                val server = runCatching { api.connect(address) }.getOrDefault(Server(address, address.host))
+                val candidate = Session(server, old.token)
+                val user = api.me(candidate)
+                val ready = runCatching { api.withServerLimits(candidate) }.getOrDefault(candidate)
+                store.save(ready)
+                ready to user
+            }
+            result.onSuccess {
+                LegacySession.settle(context)
+                return it
+            }
+            // A token the server refuses is no use; a server that couldn't be reached may answer next time.
+            if ((result.exceptionOrNull() as? HttpError)?.status == 401) continue
+            return null
+        }
+        LegacySession.settle(context)
+        return null
     }
 
     fun editAddress(value: String) {
