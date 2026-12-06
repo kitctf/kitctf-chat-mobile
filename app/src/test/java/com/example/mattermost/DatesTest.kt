@@ -50,4 +50,22 @@ class DatesTest {
         assertEquals("Nov 28", activity(at(2026, 11, 28)))
         assertEquals("Dec 31, 2025", activity(at(2025, 12, 31)))
     }
+
+    @Test
+    fun comparesClocksWithYours() {
+        val winter = at(2026, 12, 5)
+        fun zone(id: String): TimeZone = TimeZone.getTimeZone(id)
+        assertEquals("Same time as you", offsetLabel(winter, berlin, berlin))
+        assertEquals("1 h behind you", offsetLabel(winter, zone("UTC"), berlin))
+        assertEquals("5 h ahead of you", offsetLabel(winter, zone("Asia/Dhaka"), berlin))
+        assertEquals("4 h 30 min ahead of you", offsetLabel(winter, zone("Asia/Kolkata"), berlin))
+        assertEquals("9 h behind you", offsetLabel(winter, zone("America/Los_Angeles"), berlin))
+    }
+
+    @Test
+    fun showsAnotherZonesClock() {
+        val noon = at(2026, 12, 5)
+        assertEquals("11:00", clockTime(noon, TimeZone.getTimeZone("UTC"), true, Locale.US))
+        assertEquals("4:30 PM", clockTime(noon, TimeZone.getTimeZone("Asia/Kolkata"), false, Locale.US))
+    }
 }

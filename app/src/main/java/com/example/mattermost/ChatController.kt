@@ -113,6 +113,10 @@ internal class ChatController(
     var info: ChannelInfo? by mutableStateOf(null)
         private set
     private var infoJob: Job? = null
+    /** Whose profile card is open, if any. */
+    var profile: ProfileCard? by mutableStateOf(null)
+        private set
+    private var profileJob: Job? = null
     // Something another app shared, while the user picks where it goes.
     var share: IncomingShare? by mutableStateOf(null)
         private set
@@ -1047,6 +1051,67 @@ internal class ChatController(
     fun closeInfo() {
         infoJob?.cancel()
         info = null
+    }
+
+    /** Opens [person]'s profile card; the details they keep on the server load while it shows what is known. */
+    fun openProfile(person: Person) {
+        if (closed) return
+        loadProfile(ProfileCard(person))
+    }
+
+    /** As [openProfile], for someone the app only knows by [userId], such as a message's author. */
+    fun openProfile(userId: String, name: String) {
+        val known = knownPeople[userId]
+        openProfile(known ?: Person(userId, "", name))
+    }
+
+    private fun loadProfile(card: ProfileCard) {
+        profile = card
+        profileJob?.cancel()
+        profileJob = scope.launch {
+            io { api.profile(session, card.person.id) }.onSuccess { loaded ->
+                if (profile?.person?.id == card.person.id) {
+                    knownPeople[loaded.person.id] = loaded.person
+                    profile = profile?.copy(person = loaded.person, profile = loaded, error = null)
+                }
+            }.onFailure {
+                if (!handleExpired(it) && profile?.person?.id == card.person.id) {
+                    profile = profile?.copy(error = "Couldn’t load this profile.")
+                }
+            }
+        }
+    }
+
+    fun retryProfile() {
+        profile?.let { loadProfile(it.copy(error = null)) }
+    }
+
+    fun closeProfile() {
+        profileJob?.cancel()
+        profile = null
+    }
+
+    /** Opens a direct message with whoever the profile card shows. */
+    fun messageFromProfile() {
+        val card = profile ?: return
+        if (closed || card.opening || card.person.id == me.id) return
+        profile = card.copy(opening = true, error = null)
+        scope.launch {
+            io { api.direct(session, me, card.person) }.onSuccess { channel ->
+                if (closed || profile?.person?.id != card.person.id) return@onSuccess
+                onDirectoryChanged()
+                closeProfile()
+                closeInfo()
+                val known = knownChannels().firstOrNull { it.id == channel.id } ?: channel
+                val target = ChatTarget(known, teamId = known.teamId.ifBlank { null } ?: inboxTeam)
+                heldUnread -= target.key
+                show(target, pathTo(target, stacked = true))
+            }.onFailure {
+                if (!handleExpired(it) && profile?.person?.id == card.person.id) {
+                    profile = profile?.copy(opening = false, error = "Couldn’t open this direct message. Try again.")
+                }
+            }
+        }
     }
 
     /** Shows a pinned message in its conversation. */

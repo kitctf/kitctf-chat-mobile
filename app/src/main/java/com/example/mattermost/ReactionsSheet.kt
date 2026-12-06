@@ -1,5 +1,6 @@
 package com.example.mattermost
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -105,7 +106,11 @@ internal fun ReactionsSheet(post: Post, emoji: String, chat: ChatController, onD
                             else -> "Unknown user"
                         }
                         Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                            Modifier.fillMaxWidth()
+                                .then(if (person == null) Modifier else Modifier.clickable(onClickLabel = "Show profile of ${person.name}") {
+                                    chat.openProfile(person)
+                                })
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {

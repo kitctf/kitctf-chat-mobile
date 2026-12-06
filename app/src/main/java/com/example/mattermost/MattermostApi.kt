@@ -22,7 +22,9 @@ import okio.BufferedSink
 import okio.source
 import java.io.IOException
 import java.net.URI
+import java.text.SimpleDateFormat
 import java.util.Locale
+import java.util.TimeZone
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -478,6 +480,44 @@ internal class MattermostApi {
 
     fun user(session: Session, username: String): Person =
         person(JSONObject(request(session, "/users/username/${Uri.encode(username)}")))
+
+    /** [id]'s profile card details. Their status is optional: the card is still useful without it. */
+    fun profile(session: Session, id: String): Profile {
+        val row = JSONObject(request(session, "/users/${Uri.encode(id)}"))
+        val status = runCatching { JSONObject(request(session, "/users/${Uri.encode(id)}/status")).optString("status") }
+            .getOrNull()?.takeIf { it.isNotBlank() }
+        val zone = row.optJSONObject("timezone")?.let { timezone ->
+            val automatic = timezone.optString("useAutomaticTimezone") == "true"
+            timezone.optString(if (automatic) "automaticTimezone" else "manualTimezone")
+        }?.takeIf { it in TimeZone.getAvailableIDs() }
+        val custom = runCatching {
+            val data = JSONObject(row.optJSONObject("props")?.optString("customStatus").orEmpty())
+            // Mattermost keeps the time it expires, if it does, as an ISO date in UTC.
+            val expires = data.optString("expires_at").take(19).takeIf { it.length == 19 }?.let {
+                runCatching {
+                    SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.ROOT).apply { timeZone = TimeZone.getTimeZone("UTC") }
+                        .parse(it)?.time
+                }.getOrNull()
+            }
+            val text = data.optString("text")
+            val emoji = data.optString("emoji")
+            if ((text.isBlank() && emoji.isBlank()) || (expires != null && expires < System.currentTimeMillis())) null
+            else CustomStatus(emoji, text)
+        }.getOrNull()
+        return Profile(
+            person = person(row),
+            fullName = listOf(row.optString("first_name"), row.optString("last_name"))
+                .filter { it.isNotBlank() }.joinToString(" "),
+            nickname = row.optString("nickname"),
+            position = row.optString("position"),
+            email = row.optString("email"),
+            timezone = zone,
+            status = status,
+            customStatus = custom,
+            bot = row.optBoolean("is_bot"),
+            deactivated = row.optLong("delete_at") > 0,
+        )
+    }
 
     /** Users for `@` autocomplete: channel members first, then team members outside the channel. */
     fun autocompleteUsers(

@@ -186,6 +186,7 @@ private fun SignedInContent(
         ScreenBelowMedia(chat, workspace, model, stateHolder, target, info, catchUp, messageSearch)
     }
     if (media != null) MediaViewer(chat, media)
+    chat.profile?.let { ProfileSheet(it, chat) }
 }
 
 @Composable
@@ -674,7 +675,10 @@ private fun MessageRow(
         ),
         horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
         if (!mine && !oneToOne) {
-            if (showAuthor) Avatar(post.author, post.authorId, 28.dp, picture = !post.webhook)
+            if (showAuthor) Avatar(
+                post.author, post.authorId, 28.dp, picture = !post.webhook,
+                modifier = if (post.webhook || post.system) Modifier else Modifier.opensProfile(chat, post.authorId, post.author),
+            )
             else Spacer(Modifier.width(28.dp))
             Spacer(Modifier.width(6.dp))
         }
@@ -710,6 +714,8 @@ private fun MessageRow(
                     ) {
                         if (showAuthor && !mine && !oneToOne) Text(
                             post.author,
+                            modifier = if (post.webhook || post.system) Modifier
+                            else Modifier.opensProfile(chat, post.authorId, post.author),
                             style = MaterialTheme.typography.labelMedium,
                             color = personColor(post.authorId),
                             maxLines = 1,

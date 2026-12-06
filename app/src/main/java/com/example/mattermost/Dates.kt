@@ -61,3 +61,19 @@ internal fun activityLabel(
         else -> format("MMM d, yyyy")
     }
 }
+
+/** The time at [time] in [zone], as the phone shows times: "16:39" or "4:39 PM". */
+internal fun clockTime(time: Long, zone: TimeZone, is24Hour: Boolean, locale: Locale = Locale.getDefault()): String =
+    SimpleDateFormat(if (is24Hour) "HH:mm" else "h:mm a", locale).apply { timeZone = zone }.format(Date(time))
+
+/** How far [zone]'s clocks are from [own]'s at [time]: "Same time as you", "2 h ahead of you", "5 h 30 min behind you". */
+internal fun offsetLabel(time: Long, zone: TimeZone, own: TimeZone = TimeZone.getDefault()): String {
+    val minutes = (zone.getOffset(time) - own.getOffset(time)) / 60_000
+    if (minutes == 0) return "Same time as you"
+    val size = kotlin.math.abs(minutes)
+    val amount = listOfNotNull(
+        (size / 60).takeIf { it > 0 }?.let { "$it h" },
+        (size % 60).takeIf { it > 0 }?.let { "$it min" },
+    ).joinToString(" ")
+    return "$amount ${if (minutes > 0) "ahead of" else "behind"} you"
+}

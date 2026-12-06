@@ -78,6 +78,7 @@ internal fun ChannelInfoScreen(chat: ChatController, info: ChannelInfo) {
                 item(key = "members-label") { SectionHeader("Members (${info.members.size})") }
                 items(info.members, key = { "member-${it.id}" }) { person ->
                     ListItem(
+                        modifier = Modifier.clickable(onClickLabel = "Show profile of ${person.name}") { chat.openProfile(person) },
                         leadingContent = { Avatar(person.name, person.id, 40.dp) },
                         headlineContent = { Text(person.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         supportingContent = { Text("@${person.username}") },

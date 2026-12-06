@@ -4,6 +4,33 @@ import android.net.Uri
 import java.util.UUID
 
 internal data class Person(val id: String, val username: String, val name: String)
+
+/** A status someone set for themselves, such as "In a meeting" with a calendar emoji. */
+internal data class CustomStatus(val emoji: String, val text: String)
+
+/** What the server tells about a person, for their profile card. Whatever they or the server keep private is blank. */
+internal data class Profile(
+    val person: Person,
+    val fullName: String,
+    val nickname: String,
+    val position: String,
+    val email: String,
+    /** The zone they are in, such as "Europe/Berlin"; null if they didn't say or it isn't one this phone knows. */
+    val timezone: String?,
+    /** online, away, dnd or offline; null if the server didn't say, as for bots. */
+    val status: String?,
+    val customStatus: CustomStatus?,
+    val bot: Boolean,
+    val deactivated: Boolean,
+)
+
+/** The profile card on screen: [person] as far as the app knows them, and [profile] once it is loaded. */
+internal data class ProfileCard(
+    val person: Person,
+    val profile: Profile? = null,
+    val error: String? = null,
+    val opening: Boolean = false,
+)
 /** Something the media viewer shows: an attachment or a picture from the web. */
 internal sealed interface Viewable {
     val id: String
