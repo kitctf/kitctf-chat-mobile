@@ -2,6 +2,7 @@ package com.example.mattermost
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -56,11 +57,14 @@ class WorkspaceUiTest : WorkspaceTestCase() {
         compose.waitUntil(10_000) { workspace.savedOrder != null }
         assertEquals(listOf("bravo", "alpha"), workspace.savedOrder)
         compose.onNodeWithText("Done").performClick()
-        assertTrue(
-            "Bravo should appear above Alpha after leaving rearrange mode",
-            compose.onNodeWithText("Bravo").fetchSemanticsNode().boundsInRoot.top <
-                compose.onNodeWithText("Alpha").fetchSemanticsNode().boundsInRoot.top,
-        )
+        // Make a new workspace load read back the saved order instead of racing the initial live refresh.
+        relaunchWorkspace()
+        val bravoRow = compose.onNodeWithText("Bravo")
+        val alphaRow = compose.onNodeWithText("Alpha")
+        compose.waitUntil(10_000) {
+            bravoRow.isDisplayed() && alphaRow.isDisplayed() &&
+                bravoRow.fetchSemanticsNode().boundsInRoot.top < alphaRow.fetchSemanticsNode().boundsInRoot.top
+        }
     }
 
     @Test

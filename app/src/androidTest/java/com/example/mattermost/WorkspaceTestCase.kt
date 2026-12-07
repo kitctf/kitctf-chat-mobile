@@ -32,6 +32,11 @@ abstract class WorkspaceTestCase {
         return fixture
     }
 
+    protected fun relaunchWorkspace() {
+        checkNotNull(activity).close()
+        activity = ActivityScenario.launch(MainActivity::class.java)
+    }
+
     @After
     fun closeWorkspace() {
         activity?.close()
