@@ -70,7 +70,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -313,9 +312,11 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
     val sheets = remember(target.key) { MessageSheets() }
 
     val latestTime = timeline.posts.firstOrNull()?.created ?: timeline.root?.created ?: 0L
+    val awaitingUnreadFocus = timeline.focusUnread && timeline.focusShown != timeline.focusRequest &&
+        timeline.posts.any { it.id == timeline.focus }
     LaunchedEffect(list, resumed, latestTime, timeline.loading, timeline.root?.following, chat.visiblyAdvanced,
-        windowed) {
-        if (resumed && !windowed && !timeline.loading && timeline.error == null && latestTime != 0L) {
+        windowed, awaitingUnreadFocus) {
+        if (resumed && !windowed && !awaitingUnreadFocus && !timeline.loading && timeline.error == null && latestTime != 0L) {
             // Watched here rather than a key of this effect: the list can leave the bottom and be back before anything
             // recomposes, as when it loads a thread and moves to the first unread reply, which would go unnoticed.
             snapshotFlow { atLatest }.collect { if (it) chat.markVisible(target, latestTime) }
@@ -432,20 +433,20 @@ internal fun MessageList(
             ?: if (timeline.root?.id == focus) posts.size + leading else return@LaunchedEffect
         // A list that is new has no height yet to place the message in.
         snapshotFlow { list.layoutInfo.viewportSize.height }.first { it > 0 }
-        chat.focusShown(target, timeline.focusRequest)
         // Lift the post from the bottom edge so that the context below it shows too. The first unread post goes
         // near the top, with the messages after it below.
         val lift = if (timeline.focusUnread) 0.75f else 1 / 3f
+        val offset = (-list.layoutInfo.viewportSize.height * lift).toInt()
         if (timeline.smoothFocus && list.layoutInfo.totalItemsCount > 0) {
             // Glide to it. From far away, first jump to just short of it, so that the glide is quick and short.
             val from = list.firstVisibleItemIndex
             val run = 18
             if (index > from + run) list.scrollToItem(index - run) else if (index < from - run) list.scrollToItem(index + run)
-            list.animateScrollToItem(index, scrollOffset = (-list.layoutInfo.viewportSize.height * lift).toInt())
+            list.animateScrollToItem(index, scrollOffset = offset)
         } else {
-            list.scrollToItem(index)
-            list.scrollBy(-list.layoutInfo.viewportSize.height * lift)
+            list.scrollToItem(index, scrollOffset = offset)
         }
+        chat.focusShown(target, timeline.focusRequest)
     }
     LaunchedEffect(timeline.focusShown) {
         if (timeline.focusShown != 0) {
