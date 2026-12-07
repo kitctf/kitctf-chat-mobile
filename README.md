@@ -44,6 +44,8 @@ For the patched SSO test, start the [local Mattermost server](#local-mattermost-
 
 The SSO test chooses `alice` in the mock IdP and verifies that the app opens her workspace after the HTML callback. Omit the `size` argument to run both suites when the VM is available. The HTML report is at `app/build/reports/androidTests/connected/uiTest/index.html`.
 
+Pass `-PgrantUiTestPermissions` when running the notification actions test on Android 13 or later. This grants runtime permissions when Gradle installs the isolated test APK. The test invokes the reply and mark-read actions from posted Android notifications using a local fixture.
+
 For the two-way Calls test, run `dev/calls-bot.sh ada -channel kitctf/pwn -send speech` in a separate terminal while the VM is up. Keep ports `8065` and `8090` reversed as for SSO. The emulator reaches the VM's WebRTC endpoint over UDP port `8443` through its host loopback address. Run:
 
 ```sh
