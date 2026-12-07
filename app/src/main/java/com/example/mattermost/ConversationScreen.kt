@@ -91,6 +91,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -314,6 +315,85 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
         }
     }
     val windowed = timeline.newer != null
+    val sheets = remember(target.key) { MessageSheets() }
+
+    val latestTime = timeline.posts.firstOrNull()?.created ?: timeline.root?.created ?: 0L
+    LaunchedEffect(resumed, atLatest, latestTime, timeline.loading, timeline.root?.following, chat.visiblyAdvanced,
+        windowed) {
+        if (resumed && atLatest && !windowed && !timeline.loading && timeline.error == null && latestTime != 0L) {
+            chat.markVisible(target, latestTime)
+        }
+    }
+
+    val slot = remember(target.key) { SuggestionSlot() }
+    Scaffold(
+        modifier = Modifier.imePadding(),
+        topBar = {
+            ConversationTopBar(chat, target, timeline)
+        },
+        bottomBar = { if (target.channel.archived) ArchivedNote() else Composer(chat, target, slot) },
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding)) {
+        Column(Modifier.fillMaxSize()) {
+            if (offline) Row(
+                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // A still icon rather than a spinner: this can show for a long time, and an endless animation
+                // redraws the screen every frame.
+                Icon(AppIcons.Offline, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Waiting for connection…", style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (!isThread) CallStrip(target.channel)
+            if (timeline.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            timeline.error?.let {
+                ErrorMessage(it, Modifier.padding(horizontal = 16.dp), retry = { chat.refresh(target) })
+            }
+            val root = timeline.root
+            if (posts.isEmpty() && root == null && !timeline.loading && timeline.error == null) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    EmptyState(AppIcons.Thread, "No messages yet", "Send the first one.")
+                }
+            } else {
+                Box(Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.chatBackground)) {
+                    MessageList(chat, target, list, sheets, Modifier.fillMaxSize())
+                    val scope = rememberCoroutineScope()
+                    JumpButton(
+                        visible = windowed || !atLatest,
+                        unseen = !windowed && latest != lastSeenLatest && latest != null,
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                    ) {
+                        if (windowed) chat.jumpToLatest(target) else scope.launch { list.animateScrollToItem(0) }
+                    }
+                }
+            }
+        }
+        SuggestionOverlay(slot, Modifier.align(Alignment.BottomCenter))
+        }
+    }
+    chat.deletion?.let { DeleteDialog(it, chat) }
+    MessageSheetsHost(sheets, chat, target)
+}
+
+/**
+ * The messages of [target], newest at the bottom. Older and newer ones load as they come into view, and the list
+ * scrolls to what the timeline asks to focus.
+ */
+@Composable
+private fun MessageList(
+    chat: ChatController,
+    target: ChatTarget,
+    list: LazyListState,
+    sheets: MessageSheets,
+    modifier: Modifier,
+) {
+    val timeline = chat.timeline(target)
+    val posts = chat.posts(target)
+    val isThread = target.root != null
+    val windowed = timeline.newer != null
     val leading = if (windowed) 1 else 0 // The "Load newer messages" item comes first in the reversed list.
     // A window around older messages, like the first unread one, loads newer ones as the list nears its newest
     // loaded message, until it reaches the latest, from where new messages come in live.
@@ -370,21 +450,13 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
             chat.clearFocus(target, timeline.focusShown)
         }
     }
-    // Message actions and the emoji picker live here rather than in the list items, which come and go as they scroll.
-    var actionsFor by remember(target.key) { mutableStateOf<Post?>(null) }
-    var reactingTo by remember(target.key) { mutableStateOf<Post?>(null) }
-    // A message and the emoji whose reactions show first.
-    var reactionsOf by remember(target.key) { mutableStateOf<Pair<Post, String>?>(null) }
     val haptics = LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
     val showActions = { post: Post ->
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         focusManager.clearFocus()
-        actionsFor = post
+        sheets.actionsFor = post
     }
-    // The current version of a post, whose reactions may have changed since the sheet opened.
-    fun current(post: Post): Post? = posts.firstOrNull { it.id == post.id } ?: timeline.root?.takeIf { it.id == post.id }
-        ?: post.takeIf { it.ephemeral }
 
     // Load older messages when the list nears its oldest loaded message.
     LaunchedEffect(list, timeline.older, timeline.loading, timeline.loadingOlder, timeline.olderError) {
@@ -396,152 +468,112 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
         chat.loadOlder(target)
     }
 
-    val latestTime = timeline.posts.firstOrNull()?.created ?: timeline.root?.created ?: 0L
-    LaunchedEffect(resumed, atLatest, latestTime, timeline.loading, timeline.root?.following, chat.visiblyAdvanced,
-        windowed) {
-        if (resumed && atLatest && !windowed && !timeline.loading && timeline.error == null && latestTime != 0L) {
-            chat.markVisible(target, latestTime)
+    val root = timeline.root
+    LazyColumn(
+        state = list,
+        reverseLayout = true,
+        modifier = modifier.touchStopsScroll(list),
+        contentPadding = PaddingValues(vertical = 8.dp),
+    ) {
+        if (windowed) item(key = NEWER_ITEM) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                if (timeline.loadingNewer) LinearProgressIndicator(Modifier.fillMaxWidth())
+                else TextButton(onClick = { chat.loadNewer(target) }) {
+                    Text(if (timeline.newerError) "Retry loading newer messages" else "Load newer messages")
+                }
+            }
+        }
+        itemsIndexed(posts, key = { _, post -> post.id }) { index, post ->
+            val older = posts.getOrNull(index + 1)
+            val newer = posts.getOrNull(index - 1)
+            // The first loaded reply follows the root, unless older replies are still unloaded.
+            val previousTime = older?.created ?: root?.created?.takeIf { timeline.older == null }
+            val newDay = previousTime == null || !sameDay(previousTime, post.created)
+            // Runs of messages by one person, which share a bubble outline. What hangs below a
+            // message, or the line above the first unread one, ends a run.
+            val endsRun = newer == null || startsRun(post, newer, !sameDay(post.created, newer.created)) ||
+                newer.id == timeline.unreadFrom || post.reactions.isNotEmpty() ||
+                !isThread && post.replies > 0 || post.ephemeral
+            // One child per item: a reversed LazyColumn would also reverse the item's own children.
+            Column {
+                if (newDay) DayDivider(post.created)
+                if (post.id == timeline.unreadFrom) NewMessagesDivider()
+                MessageRow(
+                    post = post,
+                    chat = chat,
+                    target = target,
+                    showAuthor = startsRun(older, post, newDay),
+                    firstInRun = startsRun(older, post, newDay) || post.id == timeline.unreadFrom ||
+                        older?.let { it.reactions.isNotEmpty() || !isThread && it.replies > 0 || it.ephemeral } == true,
+                    lastInRun = endsRun,
+                    openThread = if (!isThread && !post.system && !post.ephemeral) ({ chat.openThread(target, post) }) else null,
+                    onQuote = if (post.ephemeral || target.channel.archived) null else ({ chat.quote(target, post) }),
+                    highlighted = post.id == timeline.focus && !timeline.focusUnread,
+                    onLongPress = { showActions(post) },
+                    onAddReaction = { sheets.reactingTo = post },
+                    onShowReactions = { sheets.reactionsOf = post to it },
+                )
+            }
+        }
+        if (root != null) item(key = "root-${root.id}") {
+            Column {
+                DayDivider(root.created)
+                MessageRow(root, chat, target, showAuthor = true, highlighted = root.id == timeline.focus,
+                    onQuote = if (target.channel.archived) null else ({ chat.quote(target, root) }),
+                    onLongPress = { showActions(root) }, onAddReaction = { sheets.reactingTo = root },
+                    onShowReactions = { sheets.reactionsOf = root to it })
+                val replies = maxOf(root.replies, posts.count { !it.ephemeral && !it.system })
+                LabelledDivider(when (replies) {
+                    0 -> "No replies yet"
+                    1 -> "1 reply"
+                    else -> "$replies replies"
+                }, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        // Older messages load as this comes into view, see above.
+        if (timeline.older != null) item(key = "older") {
+            Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+                if (timeline.olderError) TextButton(onClick = { chat.loadOlder(target) }) {
+                    Text("Retry loading older messages")
+                } else CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp)
+            }
         }
     }
+}
 
-    val slot = remember(target.key) { SuggestionSlot() }
-    Scaffold(
-        modifier = Modifier.imePadding(),
-        topBar = {
-            ConversationTopBar(chat, target, timeline)
-        },
-        bottomBar = { if (target.channel.archived) ArchivedNote() else Composer(chat, target, slot) },
-    ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
-        Column(Modifier.fillMaxSize()) {
-            if (offline) Row(
-                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // A still icon rather than a spinner: this can show for a long time, and an endless animation
-                // redraws the screen every frame.
-                Icon(AppIcons.Offline, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("Waiting for connection…", style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (!isThread) CallStrip(target.channel)
-            if (timeline.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            timeline.error?.let {
-                ErrorMessage(it, Modifier.padding(horizontal = 16.dp), retry = { chat.refresh(target) })
-            }
-            val root = timeline.root
-            if (posts.isEmpty() && root == null && !timeline.loading && timeline.error == null) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    EmptyState(AppIcons.Thread, "No messages yet", "Send the first one.")
-                }
-            } else {
-                Box(Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.chatBackground)) {
-                    LazyColumn(
-                        state = list,
-                        reverseLayout = true,
-                        modifier = Modifier.fillMaxSize().touchStopsScroll(list),
-                        contentPadding = PaddingValues(vertical = 8.dp),
-                    ) {
-                        if (windowed) item(key = NEWER_ITEM) {
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                if (timeline.loadingNewer) LinearProgressIndicator(Modifier.fillMaxWidth())
-                                else TextButton(onClick = { chat.loadNewer(target) }) {
-                                    Text(if (timeline.newerError) "Retry loading newer messages" else "Load newer messages")
-                                }
-                            }
-                        }
-                        itemsIndexed(posts, key = { _, post -> post.id }) { index, post ->
-                            val older = posts.getOrNull(index + 1)
-                            val newer = posts.getOrNull(index - 1)
-                            // The first loaded reply follows the root, unless older replies are still unloaded.
-                            val previousTime = older?.created ?: root?.created?.takeIf { timeline.older == null }
-                            val newDay = previousTime == null || !sameDay(previousTime, post.created)
-                            // Runs of messages by one person, which share a bubble outline. What hangs below a
-                            // message, or the line above the first unread one, ends a run.
-                            val endsRun = newer == null || startsRun(post, newer, !sameDay(post.created, newer.created)) ||
-                                newer.id == timeline.unreadFrom || post.reactions.isNotEmpty() ||
-                                !isThread && post.replies > 0 || post.ephemeral
-                            // One child per item: a reversed LazyColumn would also reverse the item's own children.
-                            Column {
-                                if (newDay) DayDivider(post.created)
-                                if (post.id == timeline.unreadFrom) NewMessagesDivider()
-                                MessageRow(
-                                    post = post,
-                                    chat = chat,
-                                    target = target,
-                                    showAuthor = startsRun(older, post, newDay),
-                                    firstInRun = startsRun(older, post, newDay) || post.id == timeline.unreadFrom ||
-                                        older?.let { it.reactions.isNotEmpty() || !isThread && it.replies > 0 || it.ephemeral } == true,
-                                    lastInRun = endsRun,
-                                    openThread = if (!isThread && !post.system && !post.ephemeral) ({ chat.openThread(target, post) }) else null,
-                                    onQuote = if (post.ephemeral || target.channel.archived) null else ({ chat.quote(target, post) }),
-                                    highlighted = post.id == timeline.focus && !timeline.focusUnread,
-                                    onLongPress = { showActions(post) },
-                                    onAddReaction = { reactingTo = post },
-                                    onShowReactions = { reactionsOf = post to it },
-                                )
-                            }
-                        }
-                        if (root != null) item(key = "root-${root.id}") {
-                            Column {
-                                DayDivider(root.created)
-                                MessageRow(root, chat, target, showAuthor = true, highlighted = root.id == timeline.focus,
-                                    onQuote = if (target.channel.archived) null else ({ chat.quote(target, root) }),
-                                    onLongPress = { showActions(root) }, onAddReaction = { reactingTo = root },
-                                    onShowReactions = { reactionsOf = root to it })
-                                val replies = maxOf(root.replies, posts.count { !it.ephemeral && !it.system })
-                                LabelledDivider(when (replies) {
-                                    0 -> "No replies yet"
-                                    1 -> "1 reply"
-                                    else -> "$replies replies"
-                                }, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                        // Older messages load as this comes into view, see above.
-                        if (timeline.older != null) item(key = "older") {
-                            Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
-                                if (timeline.olderError) TextButton(onClick = { chat.loadOlder(target) }) {
-                                    Text("Retry loading older messages")
-                                } else CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp)
-                            }
-                        }
-                    }
-                    val scope = rememberCoroutineScope()
-                    JumpButton(
-                        visible = windowed || !atLatest,
-                        unseen = !windowed && latest != lastSeenLatest && latest != null,
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
-                    ) {
-                        if (windowed) chat.jumpToLatest(target) else scope.launch { list.animateScrollToItem(0) }
-                    }
-                }
-            }
-        }
-        SuggestionOverlay(slot, Modifier.align(Alignment.BottomCenter))
-        }
-    }
-    chat.deletion?.let { DeleteDialog(it, chat) }
-    actionsFor?.let { shown ->
+/** The message whose actions, emoji picker or reactions are showing. */
+private class MessageSheets {
+    var actionsFor by mutableStateOf<Post?>(null)
+    var reactingTo by mutableStateOf<Post?>(null)
+    // A message and the emoji whose reactions show first.
+    var reactionsOf by mutableStateOf<Pair<Post, String>?>(null)
+}
+
+/** The sheets that open from a message. They live outside the list, whose items come and go as they scroll. */
+@Composable
+private fun MessageSheetsHost(sheets: MessageSheets, chat: ChatController, target: ChatTarget) {
+    // The current version of a post, whose reactions may have changed since the sheet opened.
+    fun current(post: Post): Post? = chat.posts(target).firstOrNull { it.id == post.id }
+        ?: chat.timeline(target).root?.takeIf { it.id == post.id } ?: post.takeIf { it.ephemeral }
+    sheets.actionsFor?.let { shown ->
         val post = current(shown)
-        if (post == null) actionsFor = null
+        if (post == null) sheets.actionsFor = null
         else MessageActionSheet(
             post, chat, target,
-            onDismiss = { actionsFor = null },
-            onPickReaction = { reactingTo = post },
+            onDismiss = { sheets.actionsFor = null },
+            onPickReaction = { sheets.reactingTo = post },
         )
     }
-    reactingTo?.let { shown ->
-        EmojiPicker(chat.recentEmoji, onDismiss = { reactingTo = null }) { emoji ->
-            reactingTo = null
+    sheets.reactingTo?.let { shown ->
+        EmojiPicker(chat.recentEmoji, onDismiss = { sheets.reactingTo = null }) { emoji ->
+            sheets.reactingTo = null
             current(shown)?.let { chat.react(it, emoji) }
         }
     }
-    reactionsOf?.let { (shown, emoji) ->
+    sheets.reactionsOf?.let { (shown, emoji) ->
         val post = current(shown)?.takeIf { it.reactions.isNotEmpty() }
-        if (post == null) reactionsOf = null
-        else ReactionsSheet(post, emoji, chat) { reactionsOf = null }
+        if (post == null) sheets.reactionsOf = null
+        else ReactionsSheet(post, emoji, chat) { sheets.reactionsOf = null }
     }
 }
 
