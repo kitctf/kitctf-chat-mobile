@@ -865,6 +865,7 @@ internal class ChatController(
 
     /**
      * Opens what a notification is about: the thread it names, or else the channel, at its first unread message.
+     * A thread with nothing unread opens at the notification's reply.
      * [rootId] is empty for a message outside a followed thread.
      */
     fun openNotification(channelId: String, rootId: String, postId: String) {
@@ -872,11 +873,16 @@ internal class ChatController(
         scope.launch {
             io {
                 val channel = knownChannels().firstOrNull { it.id == channelId } ?: api.channel(session, channelId, me)
-                channel to rootId.takeIf { it.isNotBlank() }?.let { api.post(session, it) }
-            }.onSuccess { (channel, root) ->
+                val root = rootId.takeIf { it.isNotBlank() }?.let { api.post(session, it) }
+                val team = channel.teamId.ifBlank { inboxTeam }
+                // Failing leaves the notification's reply to go to.
+                val unreadSince = if (root == null || team == null) null
+                else runCatching { api.unreadThreadSince(session, team, root.id) }.getOrNull()
+                Triple(channel, root, unreadSince)
+            }.onSuccess { (channel, root, unreadSince) ->
                 if (closed) return@onSuccess
                 if (root == null) openNotifiedChannel(channel, postId)
-                else openThreadAt(channel, root, postId.ifBlank { root.id })
+                else openThreadAt(channel, root, postId.ifBlank { root.id }, unreadSince = unreadSince)
             }.onFailure {
                 if (!handleExpired(it)) notice = if (it is HttpError && it.status in listOf(403, 404)) {
                     "This conversation isn’t available to you."
@@ -1061,7 +1067,10 @@ internal class ChatController(
         }
     }
 
-    private fun openThreadAt(channel: Channel, root: Post, focus: String, stacked: Boolean = false) {
+    /** Opens the thread at [focus], or at its first reply by someone else after [unreadSince], if there is one. */
+    private fun openThreadAt(
+        channel: Channel, root: Post, focus: String, stacked: Boolean = false, unreadSince: Long? = null,
+    ) {
         val target = ChatTarget(channel, root, inboxTeam)
         val previous = timelines[target.key]
         timelines[target.key] = (previous ?: ChatTimeline(target)).copy(
@@ -1069,7 +1078,7 @@ internal class ChatController(
             focusRequest = (previous?.focusRequest ?: 0) + 1,
             focusUnread = false,
             smoothFocus = previous != null && !previous.loading && previous.posts.any { it.id == focus },
-            unreadSince = null,
+            unreadSince = unreadSince,
         )
         path = pathTo(target, stacked)
         refresh(target)

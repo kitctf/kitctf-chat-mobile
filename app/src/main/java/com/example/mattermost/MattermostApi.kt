@@ -630,6 +630,13 @@ internal class MattermostApi {
         request(session.server.address, path, session.token, body = ByteArray(0).toRequestBody(), method = "PUT")
     }
 
+    /** When the user last read the followed thread, if it has replies they haven't read since. */
+    fun unreadThreadSince(session: Session, teamId: String, rootId: String): Long? {
+        val path = "/users/me/teams/${Uri.encode(teamId)}/threads/${Uri.encode(rootId)}"
+        val thread = JSONObject(request(session, path))
+        return thread.optLong("last_viewed_at").takeIf { thread.optInt("unread_replies") > 0 }
+    }
+
     fun markThreadViewed(session: Session, teamId: String, rootId: String, timestamp: Long) {
         val path = "/users/me/teams/${Uri.encode(teamId)}/threads/${Uri.encode(rootId)}/read/$timestamp"
         request(session.server.address, path, session.token, body = ByteArray(0).toRequestBody(), method = "PUT")
