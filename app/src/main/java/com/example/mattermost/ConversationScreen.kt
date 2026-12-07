@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
@@ -29,12 +28,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -70,11 +66,8 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.ui.draw.clip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.gestures.scrollBy
@@ -1110,21 +1103,14 @@ private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionS
     // and when a saved draft is restored).
     var field by remember(target.key) { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
     val value = if (field.text == text) field else TextFieldValue(text, TextRange(text.length))
-    val focus = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
+    var input by remember { mutableStateOf<MessageEditText?>(null) }
     LaunchedEffect(editing?.post?.id) {
-        if (editing != null) {
-            focus.requestFocus()
-            keyboard?.show()
-        }
+        if (editing != null) input?.type()
     }
     // The message being answered, which the answer will quote; an edit has no use for one.
     val quoted = if (editing == null) chat.quoting(target) else null
     LaunchedEffect(quoted?.id) {
-        if (quoted != null) {
-            focus.requestFocus()
-            keyboard?.show()
-        }
+        if (quoted != null) input?.type()
     }
     val commandInput = if (locked || editing != null || !value.selection.collapsed) null
     else commandInput(value.text, value.selection.start)
@@ -1206,31 +1192,21 @@ private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionS
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Surface(Modifier.weight(1f), shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.bubble) {
                     Row(verticalAlignment = Alignment.Bottom) {
-                        TextField(
-                            value = value,
-                            onValueChange = {
-                                // Typing waits until the message is sent. The field stays editable, though: a
-                                // read-only one gives up the keyboard, which would close and open again.
-                                if (locked && it.text != text) return@TextField
-                                field = it
-                                if (it.text != text) setText(it.text)
-                            },
-                            modifier = Modifier.weight(1f).focusRequester(focus),
-                            placeholder = {
-                                Text(if (target.root == null) "Message ${target.channel.title}" else "Reply",
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            },
-                            maxLines = 6,
-                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                            colors = TextFieldDefaults.colors(
-                                focusedContainerColor = Color.Transparent,
-                                unfocusedContainerColor = Color.Transparent,
-                                disabledContainerColor = Color.Transparent,
-                                focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent,
-                                disabledIndicatorColor = Color.Transparent,
-                            ),
-                        )
+                        // A new field for another conversation, without the last one's text to undo.
+                        key(target.key) {
+                            MessageField(
+                                value = value,
+                                onValueChange = {
+                                    field = it
+                                    if (it.text != text) setText(it.text)
+                                },
+                                placeholder = if (target.root == null) "Message ${target.channel.title}" else "Reply",
+                                // Typing waits until the message is sent.
+                                locked = locked,
+                                onView = { input = it },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                         if (chat.attachmentsAllowed && editing == null) IconButton(
                             onClick = { attaching = true },
                             enabled = !draft.sending && draft.files.size < 5,

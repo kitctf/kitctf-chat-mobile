@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- For the message field, an Android view: its cursor, selection and popups in KITCTF's red (see Theme.kt). -->
+    <style name="MessageField.Light" parent="@android:style/Theme.Material.Light">
+        <item name="android:colorAccent">#BD1421</item>
+        <item name="android:textColorHighlight">#4DBD1421</item>
+    </style>
+    <style name="MessageField.Dark" parent="@android:style/Theme.Material">
+        <item name="android:colorAccent">#E53940</item>
+        <item name="android:textColorHighlight">#66E53940</item>
+    </style>
+</resources>
