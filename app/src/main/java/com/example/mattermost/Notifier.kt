@@ -34,8 +34,9 @@ internal object Notifier {
     private const val ID = 1
     private const val KEY = "conversation"
     private const val CHANNEL_ID = "channel_id"
+    private const val HANDLED = "mattermost_notified"
     private const val POSTS = "posts"
-    private const val KEPT_POSTS = 30
+    private const val KEPT_POSTS = 200
     const val ACTION_OPEN = "com.example.mattermost.OPEN_NOTIFICATION"
     const val ACTION_REPLY = "com.example.mattermost.REPLY"
     const val ACTION_READ = "com.example.mattermost.MARK_READ"
@@ -56,15 +57,30 @@ internal object Notifier {
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
+    /**
+     * Notes that the user was notified of the post [postId] or saw it arrive; false if that was noted already. The
+     * websocket and the push bring the same message at different times, and the later one must not bring back what
+     * was read or dismissed in between, even after Android has stopped the app.
+     */
+    @Synchronized
+    fun note(context: Context, postId: String): Boolean {
+        if (postId.isBlank()) return true
+        val store = context.getSharedPreferences(HANDLED, Context.MODE_PRIVATE)
+        val posts = store.getString(POSTS, null).orEmpty().split(' ')
+        if (postId in posts) return false
+        store.edit().putString(POSTS, (posts + postId).takeLast(KEPT_POSTS).joinToString(" ").trim()).apply()
+        return true
+    }
+
     /** Adds [push] to its conversation's notification, or posts a new one. */
+    @Synchronized
     fun show(context: Context, api: MattermostApi, session: Session, push: PushMessage) {
         if (!Push.allowed(context) || push.channelId.isBlank()) return
         createChannel(context)
         val manager = NotificationManagerCompat.from(context)
         val key = push.conversation
         val existing = conversations(context).firstOrNull { it.tag == key }?.notification
-        val seen = existing?.extras?.getStringArray(POSTS).orEmpty().toList()
-        if (push.postId.isNotBlank() && push.postId in seen) return
+        if (!note(context, push.postId)) return
 
         val style = existing?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it) }
             ?: NotificationCompat.MessagingStyle(Person.Builder().setKey("me").setName("Me").build())
@@ -85,9 +101,6 @@ internal object Notifier {
             .setContentTitle(title)
             .setStyle(style)
             .setLargeIcon(if (direct) avatar else null)
-            .addExtras(android.os.Bundle().apply {
-                putStringArray(POSTS, (seen + push.postId).filter { it.isNotBlank() }.takeLast(KEPT_POSTS).toTypedArray())
-            })
         if (push.canReply) builder.addAction(replyAction(context, push, key))
         if (!push.inThread) builder.addAction(readAction(context, push, key))
         manager.notify(key, ID, builder.build())
@@ -119,6 +132,7 @@ internal object Notifier {
     }
 
     fun cancelAll(context: Context) {
+        context.getSharedPreferences(HANDLED, Context.MODE_PRIVATE).edit().clear().apply()
         NotificationManagerCompat.from(context).cancelAll()
     }
 

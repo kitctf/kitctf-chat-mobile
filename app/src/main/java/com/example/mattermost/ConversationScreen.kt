@@ -274,6 +274,11 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
         onPauseOrDispose { resumed = false }
     }
 
+    LifecycleStartEffect(target) {
+        Foreground.conversation = target
+        onStopOrDispose { Foreground.conversation = null }
+    }
+
     LaunchedEffect(chat.liveConnected) {
         if (!chat.liveConnected) kotlinx.coroutines.delay(2_000)
         offline = !chat.liveConnected

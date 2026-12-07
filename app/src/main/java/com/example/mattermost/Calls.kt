@@ -149,11 +149,15 @@ internal object Calls {
         val channel = event.channelId.ifBlank { event.data.optString("channelID") }
         val known = directChannel(channel) ?: return
         // Only for conversations with people, and only when the server rings.
-        if (!known.isDirect || config?.optBoolean("EnableRinging") != true || active != null) return
+        if (!rings(known.type)) return
         incoming = IncomingCall(channel, event.data.optString("id"), event.data.optString("owner_id"))
         val context = context ?: return
         if (!Foreground.visible) CallNotifications.incoming(context, known)
     }
+
+    /** Whether a call that starts now in a conversation of [type] rings. */
+    fun rings(type: String): Boolean = (type == "D" || type == "G") && config?.optBoolean("EnableRinging") == true &&
+        active == null
 
     fun canCall(channel: Channel): Boolean = available && !channel.archived && channel.id !in roster.disabled &&
         (channel.type != "G" || config?.optBoolean("GroupCallsAllowed", true) != false)

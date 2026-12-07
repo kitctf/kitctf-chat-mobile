@@ -34,6 +34,20 @@ class PushMessageTest {
     }
 
     @Test
+    fun onlyWhatTheOpenConversationShowsIsInIt() {
+        val reply = PushMessage.parse(data)
+        assertTrue(reply.isIn("c1", "r1"))
+        // A followed thread's reply is not among the channel's messages.
+        assertFalse(reply.isIn("c1", null))
+        assertTrue(PushMessage.parse(data + ("is_crt_enabled" to "false")).isIn("c1", null))
+
+        val post = PushMessage.parse(data + ("root_id" to ""))
+        assertTrue(post.isIn("c1", null))
+        assertFalse(post.isIn("c2", null))
+        assertFalse(post.isIn("c1", "r1"))
+    }
+
+    @Test
     fun aDirectMessageIsTitledByItsSender() {
         val push = PushMessage.parse(data - "channel_name")
         assertEquals("alice", push.title)

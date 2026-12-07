@@ -11,6 +11,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 
 internal sealed interface Screen {
@@ -35,6 +37,9 @@ internal class AppViewModel(
     private val saved: SavedStateHandle,
 ) : AndroidViewModel(application) {
     private val api = MattermostApi()
+    // One message at a time, so that a notification lists them in the order they came.
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val notifying = Dispatchers.IO.limitedParallelism(1)
     private val store = SessionStore(application, BuildConfig.DEBUG)
     private var session: Session? = null
     private var person: Person? = null
@@ -456,6 +461,9 @@ internal class AppViewModel(
             knownChannels = { (screen as? Screen.Channels)?.channels.orEmpty() },
             onUnauthorized = { expire(active) },
             onRead = { conversation -> Notifier.cancel(context, conversation) },
+            onMessage = { post ->
+                viewModelScope.launch(notifying) { LiveNotifications.handle(context, api, active, user, post) }
+            },
             onDirectoryChanged = {
                 val state = screen as? Screen.Channels
                 if (session === active && state != null && !workspaceLoading && !expiring) {

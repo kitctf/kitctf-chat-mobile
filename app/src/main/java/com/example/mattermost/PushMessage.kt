@@ -32,6 +32,9 @@ internal data class PushMessage(
     val inThread: Boolean get() = conversation != channelId
     val canReply: Boolean get() = category == CAN_REPLY && postId.isNotBlank()
 
+    /** Whether the message shows up in the channel [channel], or with [root] in that thread of it. */
+    fun isIn(channel: String, root: String?): Boolean = if (root == null) conversation == channel else rootId == root
+
     /** The conversation's title: the channel, or the sender in a direct message, which the server gives no name. */
     val title: String get() = channelName.ifBlank { senderName }.trim()
 

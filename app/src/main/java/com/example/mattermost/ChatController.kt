@@ -95,6 +95,8 @@ internal class ChatController(
     private val updateChannel: (String, (Channel) -> Channel) -> Boolean,
     // The user has read a channel, or a followed thread named by its root post; its notification can go.
     private val onRead: (conversation: String) -> Unit = {},
+    // A message has just been posted, by anyone, anywhere.
+    private val onMessage: (LiveEvent.Posted) -> Unit = {},
 ) {
     private var pathState: List<ChatTarget> by mutableStateOf(emptyList())
     var path: List<ChatTarget>
@@ -2192,6 +2194,7 @@ internal class ChatController(
 
     /** Updates the directory for a new post without reloading it; replies show up through thread events. */
     private fun onPosted(event: LiveEvent.Posted) {
+        onMessage(event)
         val counts = event.rootId.isBlank() && event.senderId != me.id
         var reopen = false
         val known = updateChannel(event.channelId) { channel ->

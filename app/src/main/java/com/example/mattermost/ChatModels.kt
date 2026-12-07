@@ -303,6 +303,17 @@ internal sealed interface LiveEvent {
         val senderId: String,
         val created: Long,
         val mentions: Set<String>,
+        // The user, if this is a reply in a thread they follow.
+        val followers: Set<String> = emptySet(),
+        val id: String = "",
+        val message: String = "",
+        val system: Boolean = false,
+        // The message the Calls plugin posts for a call that starts.
+        val call: Boolean = false,
+        val webhook: Boolean = false,
+        val senderName: String = "",
+        val channelName: String = "",
+        val teamId: String = "",
     ) : LiveEvent
     data class Viewed(val channelId: String) : LiveEvent
     data class Ephemeral(val post: org.json.JSONObject) : LiveEvent

@@ -41,7 +41,8 @@ internal object PushHandler {
             return
         }
         when (push.type) {
-            PushMessage.MESSAGE -> if (!Foreground.visible) Notifier.show(context, api, session, push)
+            PushMessage.MESSAGE ->
+                if (Foreground.shows(push)) Notifier.note(context, push.postId) else Notifier.show(context, api, session, push)
             PushMessage.CLEAR -> Notifier.cancel(context, push.conversation)
             PushMessage.SESSION -> Notifier.showSession(context, push)
         }

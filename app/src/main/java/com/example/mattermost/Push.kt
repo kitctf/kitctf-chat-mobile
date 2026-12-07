@@ -17,9 +17,13 @@ import java.security.MessageDigest
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 
-/** Whether the app is on screen. The server's notifications are for when it isn't, so it then shows none. */
+/** Whether the app is on screen, and with which conversation. */
 internal object Foreground {
     @Volatile var visible = false
+    @Volatile var conversation: ChatTarget? = null
+
+    /** Whether [push]'s message is in the conversation on screen, so that a notification would only repeat it. */
+    fun shows(push: PushMessage): Boolean = conversation?.let { push.isIn(it.channel.id, it.root?.id) } == true
 }
 
 /**

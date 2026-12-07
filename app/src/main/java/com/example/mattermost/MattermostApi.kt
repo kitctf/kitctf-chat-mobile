@@ -975,16 +975,43 @@ internal class MattermostApi {
         data?.optString("post")?.let { runCatching { JSONObject(it) }.getOrNull() }
 
     private fun posted(data: JSONObject?): LiveEvent.Posted? {
-        val post = data?.optString("post")?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return null
-        val mentions = data.optString("mentions").takeIf { it.isNotBlank() }
+        val post = postIn(data) ?: return null
+        // The server names the user here, or nobody, as it sends each their own copy of the event.
+        fun users(field: String): Set<String> = data?.optString(field)?.takeIf { it.isNotBlank() }
             ?.let { runCatching { JSONArray(it) }.getOrNull() }
+            ?.let { list -> List(list.length()) { list.optString(it) }.toSet() }.orEmpty()
         return LiveEvent.Posted(
             channelId = post.optString("channel_id").takeIf { it.isNotBlank() } ?: return null,
-            channelType = data.optString("channel_type"),
+            channelType = data?.optString("channel_type").orEmpty(),
             rootId = post.optString("root_id"),
             senderId = post.optString("user_id"),
             created = post.optLong("create_at"),
-            mentions = mentions?.let { list -> List(list.length()) { list.optString(it) }.toSet() }.orEmpty(),
+            mentions = users("mentions"),
+            followers = users("followers"),
+            id = post.optString("id"),
+            message = post.optString("message"),
+            system = post.optString("type").startsWith("system_"),
+            call = post.optString("type") == "custom_calls",
+            webhook = post.optJSONObject("props")?.optString("from_webhook") == "true",
+            senderName = data?.optString("sender_name").orEmpty().removePrefix("@"),
+            channelName = data?.optString("channel_display_name").orEmpty().removePrefix("@"),
+            teamId = data?.optString("team_id").orEmpty(),
+        )
+    }
+
+    /** The settings that say what to notify the user of in [channelId], as they are now. */
+    fun notifySettings(session: Session, channelId: String): NotifySettings {
+        val user = JSONObject(request(session, "/users/me")).optJSONObject("notify_props")
+        val channel = JSONObject(request(session, "/channels/${Uri.encode(channelId)}/members/me"))
+            .optJSONObject("notify_props")
+        val status = JSONObject(request(session, "/users/me/status")).optString("status")
+        return NotifySettings(
+            push = user?.optString("push").orEmpty(),
+            threads = user?.optString("push_threads").orEmpty(),
+            channelPush = channel?.optString("push").orEmpty(),
+            channelThreads = channel?.optString("push_threads").orEmpty(),
+            muted = channel?.optString("mark_unread") == "mention",
+            busy = status == "dnd" || status == "ooo",
         )
     }
 
