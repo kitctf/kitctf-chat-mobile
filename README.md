@@ -26,6 +26,24 @@ Set `ANDROID_HOME` to your Android SDK directory, or set `sdk.dir` in an untrack
 
 `./gradlew assembleDev` builds the dev version: a release build (`app/build/outputs/apk/dev/`) that is another app too, `de.kitctf.chat.dev` ("KITCTF Chat (dev)"), and talks to `https://chat.kitctf.de`. It is signed with its own key, never the release key: set the Gradle properties `dev.keystore` (a path), `dev.storePassword`, `dev.keyAlias` and optionally `dev.keyPassword`, or leave them out to use Android's debug key. The `dev.yml` workflow builds it for every push to `master` and `workflow_dispatch`, and uses the `DEV_KEYSTORE` (base64) and `DEV_PASSWORD` secrets with alias `kitctf_chat_dev` when they exist. A new key: `keytool -genkeypair -keystore dev.keystore -alias kitctf_chat_dev -keyalg RSA -keysize 4096 -validity 36500`, then `base64 -w0 dev.keystore | gh secret set DEV_KEYSTORE`.
 
+## Automated tests
+
+Run the JVM tests with `./gradlew testDebugUnitTest`. With an Android emulator running, run the workspace UI tests with:
+
+```sh
+./gradlew :app:connectedUiTestAndroidTest -Pandroid.testInstrumentationRunnerArguments.size=medium
+```
+
+These tests install `de.kitctf.chat.uitest` alongside the normal app. Each workspace test starts its own local HTTP fixture with a seeded channel list and timeline. The send and reorder tests check both the visible result and the request the app sent. Use Compose semantics to find controls and `performTouchInput` for gestures such as long presses and drags.
+
+For the patched SSO test, start the [local Mattermost server](#local-mattermost-server) and reverse ports `8065` and `8090` to the emulator. Then run:
+
+```sh
+./gradlew :app:connectedUiTestAndroidTest -Pandroid.testInstrumentationRunnerArguments.size=large
+```
+
+The SSO test chooses `alice` in the mock IdP and verifies that the app opens her workspace after the HTML callback. Omit the `size` argument to run both suites when the VM is available. The HTML report is at `app/build/reports/androidTests/connected/uiTest/index.html`.
+
 ## Push notifications
 
 The app receives notifications through Firebase Cloud Messaging. Like the KITCTF build of the official app, it uses Mattermost's own Firebase project (the public values from the official app's `google-services.json`, set in `app/build.gradle.kts`), so the Mattermost push proxy that the server is configured with, which sends with that project's credentials, can reach it. The server needs nothing else for this app. Mattermost has rotated that key before; if a fresh install gets no token (`API key expired` in the log), copy the current key from the official repository.

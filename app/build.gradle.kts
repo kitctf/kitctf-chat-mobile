@@ -19,6 +19,7 @@ android {
         applicationId = "de.kitctf.chat"
         minSdk = 24
         targetSdk = 35
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Above any version code the official Mattermost app has had, including its per-ABI builds (up to 8,000,000
         // plus its own number), so that this app can replace KITCTF Chat in place.
         versionCode = 10_000_000 + (git("rev-list", "--count", "HEAD")?.toIntOrNull() ?: 1)
@@ -87,7 +88,16 @@ android {
             applicationIdSuffix = ".debug"
             buildConfigField("String", "DEFAULT_SERVER", "\"http://localhost:8065\"")
         }
+        create("uiTest") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".uitest"
+            // These tests use local services and do not register with Firebase.
+            buildConfigField("String", "FIREBASE_APP_ID", "\"\"")
+        }
     }
+    // Instrumentation owns this app's data and can reset its session on a shared emulator.
+    testBuildType = "uiTest"
+    sourceSets.getByName("uiTest").setRoot("src/debug")
 
     // Compressed native libraries make a much smaller download; Android unpacks the one it needs on install.
     packaging { jniLibs { useLegacyPackaging = true } }
@@ -127,4 +137,10 @@ dependencies {
     implementation("androidx.media3:media3-datasource-okhttp:1.6.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+    androidTestImplementation(platform("androidx.compose:compose-bom:2025.05.01"))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
+    androidTestImplementation("androidx.test.espresso:espresso-web:3.6.1")
+    androidTestImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }
