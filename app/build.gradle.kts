@@ -98,6 +98,9 @@ android {
     // Instrumentation owns this app's data and can reset its session on a shared emulator.
     testBuildType = "uiTest"
     sourceSets.getByName("uiTest").setRoot("src/debug")
+    installation {
+        if (providers.gradleProperty("grantUiTestPermissions").isPresent) installOptions.add("-g")
+    }
 
     // Compressed native libraries make a much smaller download; Android unpacks the one it needs on install.
     packaging { jniLibs { useLegacyPackaging = true } }

@@ -1,6 +1,7 @@
 package com.example.mattermost
 
 import android.content.Context
+import androidx.annotation.VisibleForTesting
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -21,6 +22,7 @@ import org.webrtc.MediaConstraints
 import org.webrtc.MediaStream
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
+import org.webrtc.RTCStatsCollectorCallback
 import org.webrtc.RtpReceiver
 import org.webrtc.RtpSender
 import org.webrtc.SdpObserver
@@ -427,6 +429,11 @@ internal class CallSession(
     }
 
     // ---- What the user does ----
+
+    @VisibleForTesting
+    fun collectMediaStats(callback: RTCStatsCollectorCallback) {
+        peer?.getStats(callback)
+    }
 
     /** Starts sending the microphone, or stops. The first time takes a new offer, which the lock orders. */
     fun setMuted(muted: Boolean) {

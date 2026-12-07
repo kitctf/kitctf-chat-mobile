@@ -44,6 +44,19 @@ For the patched SSO test, start the [local Mattermost server](#local-mattermost-
 
 The SSO test chooses `alice` in the mock IdP and verifies that the app opens her workspace after the HTML callback. Omit the `size` argument to run both suites when the VM is available. The HTML report is at `app/build/reports/androidTests/connected/uiTest/index.html`.
 
+For the two-way Calls test, run `dev/calls-bot.sh ada -channel kitctf/pwn -send speech` in a separate terminal while the VM is up. Keep ports `8065` and `8090` reversed as for SSO. The emulator reaches the VM's WebRTC endpoint over UDP port `8443` through its host loopback address. Run:
+
+```sh
+./gradlew :app:connectedUiTestAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.size=large \
+  -Pandroid.testInstrumentationRunnerArguments.callsBot=true \
+  -PgrantUiTestPermissions
+```
+
+The test joins Ada's call, verifies sent and received audio packets through WebRTC stats, raises and lowers a hand, returns to chat and hangs up there.
+
+To exercise the Giphy plugin against the VM's mock service, also reverse port `8091` and pass `-Pandroid.testInstrumentationRunnerArguments.giphyMock=true` when running the large tests. The test verifies that Cancel leaves the channel unchanged and Send publishes the GIF.
+
 See [Android feature coverage](TEST_COVERAGE.md) for the behaviors under test and the remaining regression cases.
 
 ## Push notifications
@@ -78,7 +91,7 @@ adb reverse tcp:8091 tcp:8091    # and the mock Giphy's GIFs
 - IdP users are listed in `dev/idp-users.json`. You can also type any username on the login page. On first login, users are added to team `kitctf` and the channels named in their `channels` list.
 - The VM state is stored in `dev/mattermost-dev.qcow2`. Delete it to start over.
 - `dev/sso-login.sh alice` runs the mobile SSO flow and prints a session token for `Authorization: Bearer`.
-- Prod's plugins run too. `/gif` works with a mock of the Giphy API (`dev/mock-giphy.py`), which hands out generated GIFs from http://localhost:8091. Calls doesn't start: the version prod pins needs Mattermost 12.
+- The VM also runs Calls and Giphy. The mock Giphy API (`dev/mock-giphy.py`) hands out generated GIFs from http://localhost:8091. See `AGENTS.md` for the tested Calls version and media routing.
 - `dev/vm-ssh.sh [cmd]` gives a root shell in the VM, for example `dev/vm-ssh.sh mmctl user list` or `dev/vm-ssh.sh journalctl -u mattermost`. All forwarded ports (8065, 8090, 8091, 2222) listen on 127.0.0.1 only.
 - To test against a local infra checkout: `nix run path:. --override-input infra 'git+file:///path/to/infra?dir=nixos'`.
 

@@ -1,13 +1,23 @@
 package com.example.mattermost
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.webkit.WebView
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.core.view.allViews
 import androidx.test.core.app.ActivityScenario
+import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.action.ViewActions.replaceText
+import androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom
 import androidx.test.espresso.web.sugar.Web.onWebView
 import androidx.test.espresso.web.webdriver.DriverAtoms.findElement
 import androidx.test.espresso.web.webdriver.DriverAtoms.webClick
@@ -17,10 +27,14 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.After
+import org.junit.Assume.assumeTrue
+import org.junit.Assert.assertNotNull
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.webrtc.RTCStatsReport
 
 @LargeTest
 class DevSsoUiTest {
@@ -55,6 +69,96 @@ class DevSsoUiTest {
 
     @Test
     fun signsInThroughPatchedMobileSso() {
+        signInAsAlice()
+    }
+
+    @Test
+    fun giphyCancelAndSendUpdateTheRealChannel() {
+        assumeTrue("Start the dev VM with mock Giphy", InstrumentationRegistry.getArguments().getString("giphyMock") == "true")
+        signInAsAlice()
+        val api = MattermostApi()
+        val session = checkNotNull(sessions.load())
+        val alice = api.me(session)
+        val channel = api.channelByName(session, "kitctf", "town-square", alice)
+        val before = api.posts(session, channel).posts.map { it.id }.toSet()
+        compose.onNodeWithText("Town Square").performClick()
+
+        fun newGif() = api.posts(session, channel).posts.firstOrNull {
+            it.id !in before && it.authorId == alice.id && it.message.contains("/gifs/")
+        }
+
+        fun previewGif() {
+            onView(isAssignableFrom(MessageEditText::class.java)).perform(replaceText("/gif cat"))
+            compose.onNodeWithContentDescription("Send").performClick()
+            waitForText("Shuffle")
+        }
+
+        previewGif()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.waitUntil(15_000) { !compose.onNodeWithText("Shuffle").isDisplayed() }
+        check(newGif() == null)
+
+        previewGif()
+        compose.onNodeWithText("Send").performClick()
+        compose.waitUntil(15_000) { !compose.onNodeWithText("Shuffle").isDisplayed() }
+        val gif = newGif()
+        assertNotNull("Send should turn the preview into a channel post", gif)
+        gif?.let { api.delete(session, it) }
+    }
+
+    @Test
+    fun joinsRunningCallAndUsesCallControls() {
+        assumeTrue("Start the dev Calls bot and set the callsBot runner argument",
+            InstrumentationRegistry.getArguments().getString("callsBot") == "true")
+        check(instrumentation.targetContext.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            "Grant the test APK microphone access with -PgrantUiTestPermissions."
+        }
+        signInAsAlice()
+        waitForText("pwn")
+        compose.onNodeWithText("pwn").performClick()
+        val join = SemanticsMatcher("Join the call") {
+            it.config.getOrNull(SemanticsActions.OnClick)?.label == "Join the call"
+        }
+        compose.waitUntil(15_000) { compose.onAllNodes(join).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(join).performClick()
+        try {
+            compose.waitUntil(30_000) { Calls.active?.phase == CallPhase.Connected }
+            waitForText("Ada Admin")
+            compose.onNodeWithContentDescription("Unmute").performClick()
+            waitForText("Mute")
+            waitForTwoWayAudio()
+            compose.onNodeWithContentDescription("Raise hand").performClick()
+            waitForText("Lower hand")
+            compose.onNodeWithContentDescription("Lower hand").performClick()
+            waitForText("Raise hand")
+
+            compose.onNodeWithContentDescription("Back to the chat").performClick()
+            compose.onNodeWithContentDescription("Leave the call").performClick()
+            compose.waitUntil(10_000) { Calls.active == null }
+        } finally {
+            compose.runOnIdle { if (Calls.active != null) Calls.leave() }
+        }
+    }
+
+    private fun waitForTwoWayAudio() {
+        val report = AtomicReference<RTCStatsReport>()
+        val collecting = AtomicBoolean(false)
+        compose.waitUntil(15_000) {
+            if (collecting.compareAndSet(false, true)) {
+                compose.runOnIdle {
+                    Calls.collectMediaStats {
+                        report.set(it)
+                        collecting.set(false)
+                    }
+                }
+            }
+            val audio = report.get()?.statsMap?.values.orEmpty().filter { it.members["kind"] == "audio" }
+            audio.any { it.type == "inbound-rtp" && (it.members["packetsReceived"] as? Number)?.toLong()?.let { n -> n >= 15 } == true } &&
+                audio.any { it.type == "outbound-rtp" && (it.members["packetsSent"] as? Number)?.toLong()?.let { n -> n >= 15 } == true }
+        }
+    }
+
+    private fun signInAsAlice() {
         waitForText("Connect")
         compose.onNodeWithText("Connect").performClick()
         waitForText("Continue with KITCTF SSO")

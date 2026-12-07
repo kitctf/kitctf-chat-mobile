@@ -1,6 +1,7 @@
 package com.example.mattermost
 
 import android.content.Context
+import androidx.annotation.VisibleForTesting
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -12,6 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import org.webrtc.RTCStatsCollectorCallback
 
 /** The call this device is in. Who else is in it is in the [CallRoster]. */
 internal data class ActiveCall(
@@ -212,6 +214,11 @@ internal object Calls {
         if (!muted && !micAllowed) return
         active = call.copy(muted = muted, micAllowed = micAllowed || call.micAllowed)
         running?.setMuted(muted)
+    }
+
+    @VisibleForTesting
+    fun collectMediaStats(callback: RTCStatsCollectorCallback) {
+        running?.collectMediaStats(callback)
     }
 
     fun setHandRaised(raised: Boolean) {
