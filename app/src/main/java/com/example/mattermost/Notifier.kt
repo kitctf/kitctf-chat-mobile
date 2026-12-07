@@ -91,7 +91,7 @@ internal object Notifier {
         if (push.canReply) builder.addAction(replyAction(context, push, key))
         if (!push.inThread) builder.addAction(readAction(context, push, key))
         manager.notify(key, ID, builder.build())
-        summarise(context, manager)
+        summarise(context, manager, posted = key)
     }
 
     /** A notification for the session that the server ended, which says why. */
@@ -127,8 +127,9 @@ internal object Notifier {
             .filter { it.id == ID && it.notification.extras.containsKey(KEY) }
 
     /** Groups the notifications under one summary, which is gone with the last of them. */
-    private fun summarise(context: Context, manager: NotificationManagerCompat, except: String? = null) {
-        val shown = conversations(context).filter { it.tag != except }
+    private fun summarise(context: Context, manager: NotificationManagerCompat, posted: String? = null, except: String? = null) {
+        // Android lists a notification a moment after it is posted or taken down.
+        val shown = (conversations(context).map { it.tag } + listOfNotNull(posted)).toSet().filter { it != except }
         if (shown.isEmpty()) {
             manager.cancel(SUMMARY, ID)
             return
