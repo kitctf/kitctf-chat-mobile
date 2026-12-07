@@ -120,6 +120,8 @@ internal fun MessageActionSheet(
     target: ChatTarget,
     onDismiss: () -> Unit,
     onPickReaction: () -> Unit,
+    // Off in Catch up, which has no composer to edit in and has its own choice about what stays unread.
+    inConversation: Boolean = true,
 ) {
     val context = LocalContext.current
     val emojis = LocalEmojis.current
@@ -179,7 +181,7 @@ internal fun MessageActionSheet(
             } else Box(Modifier.padding(top = 8.dp))
             HorizontalDivider(Modifier.padding(bottom = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
 
-            if (!post.ephemeral && chat.canMarkUnread(target, post)) Action(AppIcons.MarkUnread, "Mark as unread") {
+            if (inConversation && !post.ephemeral && chat.canMarkUnread(target, post)) Action(AppIcons.MarkUnread, "Mark as unread") {
                 act { chat.markUnread(target, post) }
             }
             if (!post.ephemeral) Action(AppIcons.Pin, if (post.pinned) "Unpin from channel" else "Pin to channel") {
@@ -187,7 +189,7 @@ internal fun MessageActionSheet(
             }
             if (post.message.isNotBlank()) Action(AppIcons.Copy, "Copy text") { act { copy("Message", post.message) } }
             if (!post.ephemeral) Action(AppIcons.Link, "Copy link") { act { copy("Message link", chat.permalink(post)) } }
-            if (!post.ephemeral && chat.owns(post)) {
+            if (inConversation && !post.ephemeral && chat.owns(post)) {
                 Action(rememberVectorPainter(Icons.Filled.Edit), "Edit") { act { chat.startEdit(target, post) } }
                 Action(rememberVectorPainter(Icons.Filled.Delete), "Delete", MaterialTheme.colorScheme.error) {
                     act { chat.startDelete(post) }

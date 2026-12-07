@@ -129,7 +129,8 @@ internal class ChatController(
         private set
     var catchUp: CatchUp? by mutableStateOf(null)
         private set
-    private val catchUpPages = mutableStateMapOf<String, CatchUpPage>()
+    // The items whose messages were asked for in this run of Catch up.
+    private val catchUpLoaded = mutableSetOf<String>()
     var followBusy: Boolean by mutableStateOf(false)
         private set
     var visiblyAdvanced: Int by mutableStateOf(0)
@@ -309,6 +310,10 @@ internal class ChatController(
 
     val target: ChatTarget? get() = path.lastOrNull()
 
+    /** What messages show on screen: the open conversations, or else the card Catch up is on. */
+    private val onScreen: List<ChatTarget>
+        get() = path.ifEmpty { listOfNotNull(catchUp?.current?.let(::catchUpTarget)) }
+
     /**
      * Whether anything else is unread, which Back leads toward: another conversation with new messages or a mention,
      * or, from a channel, a followed thread with unread replies. What's open doesn't count.
@@ -329,19 +334,23 @@ internal class ChatController(
             openUnread(target)
             return
         }
-        timelines[target.key]?.let { timelines[target.key] = it.copy(unreadFrom = null, focusUnread = false) }
+        timelines[target.key]?.let { timelines[target.key] = it.copy(unreadFrom = null, focus = null, focusUnread = false) }
         show(target, listOf(target))
     }
 
     /** Opens [target] at the user's last-read point, with a line above the first unread post. */
     private fun openUnread(target: ChatTarget) {
+        loadUnread(target)
+        path = listOf(target)
+    }
+
+    private fun loadUnread(target: ChatTarget) {
         val previous = timelines[target.key]
         timelines[target.key] = ChatTimeline(
             target,
             focusRequest = previous?.focusRequest ?: 0,
             jumpToLatest = previous?.jumpToLatest ?: 0,
         )
-        path = listOf(target)
         anchoring += target.key
         scope.launch {
             io { api.unread(session, target.channel, me) }.onSuccess { (page, lastViewed) ->
@@ -376,7 +385,7 @@ internal class ChatController(
         heldUnread -= target.key
         val since = followed?.takeIf { it.unreadReplies > 0 }?.lastViewedAt
         timelines[target.key] = (timelines[target.key] ?: ChatTimeline(target))
-            .copy(unreadFrom = null, unreadSince = since, focusUnread = false)
+            .copy(unreadFrom = null, unreadSince = since, focus = null, focusUnread = false)
         show(target, newPath)
     }
 
@@ -522,36 +531,40 @@ internal class ChatController(
         }
     }
 
-    fun catchUpPage(item: CatchUpItem): CatchUpPage = catchUpPages[item.key] ?: CatchUpPage()
+    /** Where the messages of a Catch up item are: its timeline is that of the conversation or thread. */
+    fun catchUpTarget(item: CatchUpItem): ChatTarget = ChatTarget(item.channel, item.thread?.root, catchUp?.teamId)
 
-    fun retryCatchUp(item: CatchUpItem) {
-        catchUpPages.remove(item.key)
-        loadCatchUp()
-    }
+    /** How many new messages the card of [item] has loaded. */
+    fun catchUpNew(item: CatchUpItem): Int =
+        timeline(catchUpTarget(item)).let { newMessages(it.posts, it.unreadFrom, me.id) }
 
-    /** Loads what's new in the item on screen and in the next one, so that it is there when it comes up. */
+    /** Loads the messages of the item on screen and of the next one, so that they are there when it comes up. */
     private fun loadCatchUp() {
         val state = catchUp ?: return
         for (item in state.items.drop(state.index).take(2)) {
-            if (item.key in catchUpPages) continue
-            catchUpPages[item.key] = CatchUpPage()
-            scope.launch {
-                io {
-                    val thread = item.thread
-                    if (thread == null) {
-                        val (page, lastViewed) = api.unread(session, item.channel, me)
-                        CatchUpPage(unreadPosts(page.posts, lastViewed, me.id), more = page.newer != null, loading = false)
-                    } else {
-                        val replies = api.thread(session, thread.root).posts.filter { it.id != thread.root.id }
-                        CatchUpPage(unreadPosts(replies, thread.lastViewedAt, me.id), loading = false)
-                    }
-                }.onSuccess {
-                    catchUpPages[item.key] = it
-                }.onFailure {
-                    if (!handleExpired(it)) catchUpPages[item.key] = CatchUpPage(loading = false, error = true)
-                }
-            }
+            if (catchUpLoaded.add(item.key)) loadCatchUp(item)
         }
+    }
+
+    /** Loads the messages around what is unread in [item]; also to try again after that failed. */
+    fun loadCatchUp(item: CatchUpItem) {
+        val target = catchUpTarget(item)
+        val thread = item.thread
+        if (thread == null) {
+            loadUnread(target)
+        } else {
+            timelines[target.key] = ChatTimeline(target, unreadSince = thread.lastViewedAt,
+                focusRequest = timelines[target.key]?.focusRequest ?: 0)
+            refresh(target)
+        }
+    }
+
+    /** Opens the thread of a message on a card, leaving the card to come back to. */
+    fun catchUpOpenThread(target: ChatTarget, post: Post) {
+        // Should the thread be a card of its own further on, it loads again when it comes up.
+        catchUpLoaded -= post.id
+        val thread = ChatTarget(target.channel, post, target.teamId)
+        showThread(thread, listOf(thread), inbox.threads.firstOrNull { it.root.id == post.id })
     }
 
     /** Marks the item on screen read and moves on to the next. */
@@ -609,7 +622,7 @@ internal class ChatController(
     fun closeCatchUp() {
         catchUpJob?.cancel()
         catchUp = null
-        catchUpPages.clear()
+        catchUpLoaded.clear()
     }
 
     /** Leaves Catch up for the followed threads, for those it didn't go through. */
@@ -1308,7 +1321,7 @@ internal class ChatController(
     }
 
     fun react(post: Post, emoji: String) {
-        val target = target ?: return
+        val target = onScreen.lastOrNull() ?: return
         val mine = Reaction(me.id, emoji)
         val remove = mine in post.reactions
         if (!remove) useEmoji(emoji)
@@ -1407,7 +1420,7 @@ internal class ChatController(
 
     /** Swaps the post [id] for [replacement] in every open conversation, or removes it if there is none. */
     private fun replacePost(id: String, replacement: Post?) {
-        for (active in path) {
+        for (active in onScreen) {
             update(active) {
                 it.copy(
                     posts = it.posts.mapNotNull { post -> if (post.id == id) replacement else post },
@@ -2145,7 +2158,8 @@ internal class ChatController(
         ephemeral.clear()
         drafts.clear()
         timelines.clear()
-        catchUpPages.clear()
+        catchUp = null
+        catchUpLoaded.clear()
         images.evictAll()
     }
 

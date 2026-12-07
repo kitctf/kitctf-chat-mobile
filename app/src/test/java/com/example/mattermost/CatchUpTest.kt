@@ -39,8 +39,9 @@ class CatchUpTest {
     }
 
     @Test
-    fun unreadPostsAreOthersAfterTheLastVisitInReadingOrder() {
+    fun newMessagesAreThoseOfOthersFromTheLineOn() {
         val posts = listOf(post("d", 40), post("c", 30, author = "me"), post("b", 20), post("a", 10))
-        assertEquals(listOf("b", "d"), unreadPosts(posts, lastViewed = 10, me = "me").map { it.id })
+        assertEquals(2, newMessages(posts, unreadFrom = "b", me = "me"))
+        assertEquals(0, newMessages(posts, unreadFrom = null, me = "me"))
     }
 }

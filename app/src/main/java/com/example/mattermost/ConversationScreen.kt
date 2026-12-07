@@ -252,7 +252,7 @@ private fun ScreenBelowMedia(
         chat.inboxOpen -> stateHolder.SaveableStateProvider("threads") {
             ThreadInboxScreen(chat, workspace.channels)
         }
-        catchUp != null -> CatchUpScreen(chat, catchUp)
+        catchUp != null -> stateHolder.SaveableStateProvider("catch-up") { CatchUpScreen(chat, catchUp) }
         messageSearch != null -> stateHolder.SaveableStateProvider("search") {
             MessageSearchScreen(chat, messageSearch, workspace.channels)
         }
@@ -359,7 +359,7 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
                 }
             } else {
                 Box(Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.chatBackground)) {
-                    MessageList(chat, target, list, sheets, Modifier.fillMaxSize())
+                    MessageList(chat, target, list, sheets, Modifier.fillMaxSize(), openThread = { chat.openThread(target, it) })
                     val scope = rememberCoroutineScope()
                     JumpButton(
                         visible = windowed || !atLatest,
@@ -379,16 +379,20 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
 }
 
 /**
- * The messages of [target], newest at the bottom. Older and newer ones load as they come into view, and the list
- * scrolls to what the timeline asks to focus.
+ * The messages of [target], newest at the bottom: what a conversation and a Catch up card show. Older and newer
+ * ones load as they come into view, and the list scrolls to what the timeline asks to focus.
  */
 @Composable
-private fun MessageList(
+internal fun MessageList(
     chat: ChatController,
     target: ChatTarget,
     list: LazyListState,
     sheets: MessageSheets,
     modifier: Modifier,
+    // Opens the thread of a message in a channel.
+    openThread: (Post) -> Unit,
+    // What a tap on a message does instead, where there is no composer, so swiping doesn't quote either.
+    onTap: ((Post) -> Unit)? = null,
 ) {
     val timeline = chat.timeline(target)
     val posts = chat.posts(target)
@@ -429,6 +433,8 @@ private fun MessageList(
         if (timeline.loading || timeline.focusShown == timeline.focusRequest) return@LaunchedEffect
         val index = posts.indexOfFirst { it.id == focus }.takeIf { it >= 0 }?.plus(leading)
             ?: if (timeline.root?.id == focus) posts.size + leading else return@LaunchedEffect
+        // A list that is new has no height yet to place the message in.
+        snapshotFlow { list.layoutInfo.viewportSize.height }.first { it > 0 }
         chat.focusShown(target, timeline.focusRequest)
         // Lift the post from the bottom edge so that the context below it shows too. The first unread post goes
         // near the top, with the messages after it below.
@@ -506,8 +512,11 @@ private fun MessageList(
                     firstInRun = startsRun(older, post, newDay) || post.id == timeline.unreadFrom ||
                         older?.let { it.reactions.isNotEmpty() || !isThread && it.replies > 0 || it.ephemeral } == true,
                     lastInRun = endsRun,
-                    openThread = if (!isThread && !post.system && !post.ephemeral) ({ chat.openThread(target, post) }) else null,
-                    onQuote = if (post.ephemeral || target.channel.archived) null else ({ chat.quote(target, post) }),
+                    openThread = if (!isThread && !post.system && !post.ephemeral) ({ openThread(post) }) else null,
+                    onTap = if (onTap != null) ({ onTap(post) })
+                    else if (!isThread && !post.system && !post.ephemeral) ({ openThread(post) }) else null,
+                    tapLabel = if (onTap != null) "Open" else "Open thread",
+                    onQuote = if (onTap != null || post.ephemeral || target.channel.archived) null else ({ chat.quote(target, post) }),
                     highlighted = post.id == timeline.focus && !timeline.focusUnread,
                     onLongPress = { showActions(post) },
                     onAddReaction = { sheets.reactingTo = post },
@@ -519,7 +528,8 @@ private fun MessageList(
             Column {
                 DayDivider(root.created)
                 MessageRow(root, chat, target, showAuthor = true, highlighted = root.id == timeline.focus,
-                    onQuote = if (target.channel.archived) null else ({ chat.quote(target, root) }),
+                    onTap = onTap?.let { tap -> { tap(root) } }, tapLabel = "Open",
+                    onQuote = if (onTap != null || target.channel.archived) null else ({ chat.quote(target, root) }),
                     onLongPress = { showActions(root) }, onAddReaction = { sheets.reactingTo = root },
                     onShowReactions = { sheets.reactionsOf = root to it })
                 val replies = maxOf(root.replies, posts.count { !it.ephemeral && !it.system })
@@ -542,7 +552,7 @@ private fun MessageList(
 }
 
 /** The message whose actions, emoji picker or reactions are showing. */
-private class MessageSheets {
+internal class MessageSheets {
     var actionsFor by mutableStateOf<Post?>(null)
     var reactingTo by mutableStateOf<Post?>(null)
     // A message and the emoji whose reactions show first.
@@ -551,7 +561,7 @@ private class MessageSheets {
 
 /** The sheets that open from a message. They live outside the list, whose items come and go as they scroll. */
 @Composable
-private fun MessageSheetsHost(sheets: MessageSheets, chat: ChatController, target: ChatTarget) {
+internal fun MessageSheetsHost(sheets: MessageSheets, chat: ChatController, target: ChatTarget, inConversation: Boolean = true) {
     // The current version of a post, whose reactions may have changed since the sheet opened.
     fun current(post: Post): Post? = chat.posts(target).firstOrNull { it.id == post.id }
         ?: chat.timeline(target).root?.takeIf { it.id == post.id } ?: post.takeIf { it.ephemeral }
@@ -562,6 +572,7 @@ private fun MessageSheetsHost(sheets: MessageSheets, chat: ChatController, targe
             post, chat, target,
             onDismiss = { sheets.actionsFor = null },
             onPickReaction = { sheets.reactingTo = post },
+            inConversation = inConversation,
         )
     }
     sheets.reactingTo?.let { shown ->
@@ -707,6 +718,9 @@ private fun MessageRow(
     lastInRun: Boolean = true,
     // Opens the message's thread, which a tap on its row does.
     openThread: (() -> Unit)? = null,
+    // What a tap on the row does, and what screen readers call it.
+    onTap: (() -> Unit)? = openThread,
+    tapLabel: String = "Open thread",
     // Starts an answer that quotes the message, which a swipe to the right does.
     onQuote: (() -> Unit)? = null,
     highlighted: Boolean = false,
@@ -749,11 +763,11 @@ private fun MessageRow(
             // A tap anywhere on the row opens the thread, as a swipe anywhere on it quotes. What can be tapped
             // inside, like links and pictures, takes its own.
             .then(
-                if (openThread == null) Modifier else Modifier.clickable(
+                if (onTap == null) Modifier else Modifier.clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClickLabel = "Open thread",
-                    onClick = openThread,
+                    onClickLabel = tapLabel,
+                    onClick = onTap,
                 ),
             ),
     ) {

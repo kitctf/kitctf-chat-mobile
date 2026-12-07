@@ -1,14 +1,13 @@
 package com.example.mattermost
 
 import androidx.compose.foundation.lazy.rememberLazyListState
-import android.text.format.DateUtils
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Spacer
@@ -16,15 +15,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -59,9 +55,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -72,7 +66,7 @@ import kotlin.math.abs
 import kotlin.math.sign
 
 /**
- * Catch up, like Slack's: the unread conversations and threads one card at a time, with what's new in each. Swiping a card
+ * Catch up, like Slack's: the unread conversations and threads one card at a time, with its messages, scrolled to what's new. Swiping a card
  * right, or the button, marks it read; swiping it left keeps it unread. The card washes over in the colour of what
  * letting go does. Tapping a message, or Open, opens the conversation or thread, at that message for a tap.
  */
@@ -263,10 +257,10 @@ private fun SwipeLabel(swipe: CatchUpSwipe, right: Boolean, modifier: Modifier) 
 private fun CatchUpCard(chat: ChatController, item: CatchUpItem, swipe: CatchUpSwipe) {
     val channel = item.channel
     val thread = item.thread
-    val page = chat.catchUpPage(item)
-    val noun = if (thread == null) "message" else "reply"
-    val nouns = if (thread == null) "messages" else "replies"
-    ElevatedCard(Modifier.fillMaxSize().padding(16.dp)) { Box(Modifier.fillMaxSize()) {
+    val target = chat.catchUpTarget(item)
+    val timeline = chat.timeline(target)
+    val sheets = remember { MessageSheets() }
+    ElevatedCard(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 12.dp)) { Box(Modifier.fillMaxSize()) {
         Column {
         Row(
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
@@ -278,9 +272,12 @@ private fun CatchUpCard(chat: ChatController, item: CatchUpItem, swipe: CatchUpS
                 Text(if (thread == null) channel.name else "Thread in ${channel.title}",
                     style = MaterialTheme.typography.titleMedium, maxLines = 1,
                     overflow = TextOverflow.Ellipsis)
-                val count = if (page.loading || page.error) null else page.posts.size
+                val noun = if (thread == null) "message" else "reply"
+                val nouns = if (thread == null) "messages" else "replies"
+                val count = if (timeline.loading) 0 else chat.catchUpNew(item)
+                val more = timeline.newer != null
                 val summary = listOfNotNull(
-                    count?.let { if (it == 1 && !page.more) "1 new $noun" else "$it${if (page.more) "+" else ""} new $nouns" },
+                    count.takeIf { it > 0 }?.let { if (it == 1 && !more) "1 new $noun" else "$it${if (more) "+" else ""} new $nouns" },
                     item.mentions.takeIf { it > 0 && !channel.isDirect }?.let { if (it == 1) "1 mention" else "$it mentions" },
                 ).joinToString(" · ")
                 if (summary.isNotEmpty()) Text(summary, style = MaterialTheme.typography.bodySmall,
@@ -289,77 +286,20 @@ private fun CatchUpCard(chat: ChatController, item: CatchUpItem, swipe: CatchUpS
             TextButton(onClick = chat::catchUpOpen) { Text("Open") }
         }
         HorizontalDivider()
-        when {
-            page.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            page.error -> ErrorMessage("Couldn’t load the new $nouns.", Modifier.padding(16.dp)) {
-                chat.retryCatchUp(item)
+        Column(Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.chatBackground)) {
+            timeline.error?.let {
+                ErrorMessage(it, Modifier.padding(16.dp)) { chat.loadCatchUp(item) }
             }
-            page.posts.isEmpty() -> Text(
-                "No new $nouns to show. Open the ${if (thread == null) "conversation" else "thread"} to see what changed.",
-                Modifier.padding(16.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            // The list only comes once there is something to place it by.
+            if (timeline.loading) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            else MessageList(
+                chat, target, rememberLazyListState(), sheets, Modifier.fillMaxSize(),
+                openThread = { chat.catchUpOpenThread(target, it) },
+                onTap = chat::catchUpOpenAt,
             )
-            else -> {
-                val list = rememberLazyListState()
-                LazyColumn(Modifier.touchStopsScroll(list), list, contentPadding = PaddingValues(vertical = 8.dp)) {
-                    // A thread's replies make sense under the message they answer.
-                    val root = thread?.root
-                    if (root != null) {
-                        item(key = "day-${root.id}") { DayDivider(root.created) }
-                        item(key = root.id) { CatchUpPost(root.copy(replies = 0), onClick = { chat.catchUpOpenAt(root) }) }
-                        item(key = "new-replies") {
-                            LabelledDivider("New replies", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primary)
-                        }
-                    }
-                    page.posts.forEachIndexed { i, post ->
-                        val previous = if (i == 0) root else page.posts[i - 1]
-                        if (previous == null || !sameDay(previous.created, post.created)) {
-                            item(key = "day-${post.id}") { DayDivider(post.created) }
-                        }
-                        item(key = post.id) {
-                            CatchUpPost(if (root == null) post else post.copy(replies = 0), onClick = { chat.catchUpOpenAt(post) })
-                        }
-                    }
-                    if (page.more) item {
-                        TextButton(onClick = chat::catchUpOpen, modifier = Modifier.padding(horizontal = 8.dp)) {
-                            Text("Open to read the rest")
-                        }
-                    }
-                }
-            }
         }
         }
         SwipeCue(swipe, Modifier.matchParentSize())
     } }
-}
-
-@Composable
-private fun CatchUpPost(post: Post, onClick: () -> Unit) {
-    val context = LocalContext.current
-    val time = remember(post.created) { DateUtils.formatDateTime(context, post.created, DateUtils.FORMAT_SHOW_TIME) }
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Avatar(post.author, post.authorId, 32.dp, picture = !post.webhook && !post.system)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(post.author, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(time, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (post.system) {
-                val emojis = LocalEmojis.current
-                Text(remember(post.message, emojis) { emojis.replaceCodes(plainText(post.message)) },
-                    style = MaterialTheme.typography.bodyMedium, fontStyle = FontStyle.Italic,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            } else if (post.message.isNotBlank()) MarkdownMessage(post.message, selectable = false)
-            post.files.forEach { file ->
-                Text("📎 ${file.name}", style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (post.replies > 0) Text(if (post.replies == 1) "1 reply" else "${post.replies} replies",
-                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-        }
-    }
+    MessageSheetsHost(sheets, chat, target, inConversation = false)
 }

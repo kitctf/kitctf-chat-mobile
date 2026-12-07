@@ -264,14 +264,6 @@ internal data class CatchUp(
     val current: CatchUpItem? get() = items.getOrNull(index)
 }
 
-/** What's new in an item on the Catch up screen: its unread [posts], oldest first, and whether there are [more]. */
-internal data class CatchUpPage(
-    val posts: List<Post> = emptyList(),
-    val more: Boolean = false,
-    val loading: Boolean = true,
-    val error: Boolean = false,
-)
-
 /**
  * The unread conversations and threads: those with mentions first, then the rest, each by latest activity. A thread
  * whose conversation isn't among [channels] is left out.
@@ -285,12 +277,9 @@ internal fun catchUpQueue(channels: List<Channel>, threads: List<FollowedThread>
         .sortedWith(compareByDescending<CatchUpItem> { it.mentions > 0 }.thenByDescending { it.activity })
 }
 
-/**
- * The messages others sent after [lastViewed] among [posts], newest first as the server sends them, in reading
- * order.
- */
-internal fun unreadPosts(posts: List<Post>, lastViewed: Long, me: String): List<Post> =
-    posts.filter { it.created > lastViewed && it.authorId != me }.sortedBy { it.created }
+/** How many messages by others there are from [unreadFrom] on, among [posts], newest first. */
+internal fun newMessages(posts: List<Post>, unreadFrom: String?, me: String): Int =
+    posts.take(posts.indexOfFirst { it.id == unreadFrom } + 1).count { it.authorId != me }
 
 internal data class ThreadInbox(
     val threads: List<FollowedThread> = emptyList(),
