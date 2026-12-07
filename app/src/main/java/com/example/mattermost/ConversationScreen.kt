@@ -313,10 +313,12 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
     val sheets = remember(target.key) { MessageSheets() }
 
     val latestTime = timeline.posts.firstOrNull()?.created ?: timeline.root?.created ?: 0L
-    LaunchedEffect(resumed, atLatest, latestTime, timeline.loading, timeline.root?.following, chat.visiblyAdvanced,
+    LaunchedEffect(list, resumed, latestTime, timeline.loading, timeline.root?.following, chat.visiblyAdvanced,
         windowed) {
-        if (resumed && atLatest && !windowed && !timeline.loading && timeline.error == null && latestTime != 0L) {
-            chat.markVisible(target, latestTime)
+        if (resumed && !windowed && !timeline.loading && timeline.error == null && latestTime != 0L) {
+            // Watched here rather than a key of this effect: the list can leave the bottom and be back before anything
+            // recomposes, as when it loads a thread and moves to the first unread reply, which would go unnoticed.
+            snapshotFlow { atLatest }.collect { if (it) chat.markVisible(target, latestTime) }
         }
     }
 
