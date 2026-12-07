@@ -475,7 +475,9 @@ internal class AppViewModel(
             Calls.bind(context, api, active, user) { id -> (screen as? Screen.Channels)?.channels?.firstOrNull { it.id == id } }
             Calls.refresh()
             controller.loadEmoji(context.assets)
-            saved.get<String>(SAVED_PATH)?.let(controller::restorePath)
+            // A notification says where to go instead. Showing the last conversation first could also mark the new
+            // messages in it read before the notification gets to them.
+            if (pendingNotification == null) saved.get<String>(SAVED_PATH)?.let(controller::restorePath)
             viewModelScope.launch {
                 snapshotFlow { controller.savedPath() }.collect { saved[SAVED_PATH] = it }
             }

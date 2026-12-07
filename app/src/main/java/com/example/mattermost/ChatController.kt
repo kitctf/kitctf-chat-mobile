@@ -344,7 +344,8 @@ internal class ChatController(
         path = listOf(target)
     }
 
-    private fun loadUnread(target: ChatTarget) {
+    /** [notified] is the post of the notification that asks for this, if one does. */
+    private fun loadUnread(target: ChatTarget, notified: String? = null) {
         val previous = timelines[target.key]
         timelines[target.key] = ChatTimeline(
             target,
@@ -356,8 +357,13 @@ internal class ChatController(
             io { api.unread(session, target.channel, me) }.onSuccess { (page, lastViewed) ->
                 anchoring -= target.key
                 update(target) {
-                    withUnread(it.copy(posts = ordered(page.posts), older = page.older, newer = page.newer,
+                    val loaded = withUnread(it.copy(posts = ordered(page.posts), older = page.older, newer = page.newer,
                         loading = false, error = null), lastViewed)
+                    if (notified == null || loaded.unreadFrom != null) return@update loaded
+                    // Read already, elsewhere perhaps. Still go to what the notification is about, or the list
+                    // would stay wherever it was last left.
+                    val post = loaded.posts.firstOrNull { post -> post.id == notified } ?: loaded.posts.firstOrNull()
+                    loaded.copy(focus = post?.id, focusRequest = loaded.focusRequest + 1, focusUnread = false)
                 }
             }.onFailure { error ->
                 anchoring -= target.key
@@ -869,13 +875,25 @@ internal class ChatController(
                 channel to rootId.takeIf { it.isNotBlank() }?.let { api.post(session, it) }
             }.onSuccess { (channel, root) ->
                 if (closed) return@onSuccess
-                if (root == null) openChannel(channel) else openThreadAt(channel, root, postId.ifBlank { root.id })
+                if (root == null) openNotifiedChannel(channel, postId)
+                else openThreadAt(channel, root, postId.ifBlank { root.id })
             }.onFailure {
                 if (!handleExpired(it)) notice = if (it is HttpError && it.status in listOf(403, 404)) {
                     "This conversation isn’t available to you."
                 } else "Couldn’t open this conversation. Try again."
             }
         }
+    }
+
+    /**
+     * Opens [channel] at its first unread message, which the server is asked about: the channel list can be older than
+     * the notification, as when the app starts from its cache to open it.
+     */
+    private fun openNotifiedChannel(channel: Channel, postId: String) {
+        val target = ChatTarget(channel, teamId = inboxTeam)
+        heldUnread -= target.key
+        if (target.key !in anchoring) loadUnread(target, notified = postId)
+        path = listOf(target)
     }
 
     /** Opens a link that Android handed to the app. */
