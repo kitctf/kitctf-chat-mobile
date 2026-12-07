@@ -110,6 +110,8 @@ import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.foundation.layout.ime
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -451,10 +453,22 @@ internal fun MessageList(
     }
     val haptics = LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
+    val density = LocalDensity.current
+    val keyboard = WindowInsets.ime
+    val scope = rememberCoroutineScope()
+    // A sheet takes the keyboard with it, and closing the sheet doesn't bring it back. The sheet waits until the
+    // keyboard is gone: one that opens while it is still there moves once it has left.
+    val withoutKeyboard = { open: () -> Unit ->
+        focusManager.clearFocus()
+        scope.launch {
+            withTimeoutOrNull(1_000) { snapshotFlow { keyboard.getBottom(density) }.first { it == 0 } }
+            open()
+        }
+        Unit
+    }
     val showActions = { post: Post ->
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-        focusManager.clearFocus()
-        sheets.actionsFor = post
+        withoutKeyboard { sheets.actionsFor = post }
     }
 
     // Load older messages when the list nears its oldest loaded message.
@@ -512,8 +526,8 @@ internal fun MessageList(
                     onQuote = if (onTap != null || post.ephemeral || target.channel.archived) null else ({ chat.quote(target, post) }),
                     highlighted = post.id == timeline.focus && !timeline.focusUnread,
                     onLongPress = { showActions(post) },
-                    onAddReaction = { sheets.reactingTo = post },
-                    onShowReactions = { sheets.reactionsOf = post to it },
+                    onAddReaction = { withoutKeyboard { sheets.reactingTo = post } },
+                    onShowReactions = { withoutKeyboard { sheets.reactionsOf = post to it } },
                 )
             }
         }
@@ -523,8 +537,8 @@ internal fun MessageList(
                 MessageRow(root, chat, target, showAuthor = true, highlighted = root.id == timeline.focus,
                     onTap = onTap?.let { tap -> { tap(root) } }, tapLabel = "Open",
                     onQuote = if (onTap != null || target.channel.archived) null else ({ chat.quote(target, root) }),
-                    onLongPress = { showActions(root) }, onAddReaction = { sheets.reactingTo = root },
-                    onShowReactions = { sheets.reactionsOf = root to it })
+                    onLongPress = { showActions(root) }, onAddReaction = { withoutKeyboard { sheets.reactingTo = root } },
+                    onShowReactions = { withoutKeyboard { sheets.reactionsOf = root to it } })
                 val replies = maxOf(root.replies, posts.count { !it.ephemeral && !it.system })
                 LabelledDivider(when (replies) {
                     0 -> "No replies yet"
