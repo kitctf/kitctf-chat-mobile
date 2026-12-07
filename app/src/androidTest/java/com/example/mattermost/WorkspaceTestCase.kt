@@ -1,17 +1,22 @@
 package com.example.mattermost
 
 import android.content.Intent
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.test.StandardTestDispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Rule
 
+@OptIn(ExperimentalTestApi::class)
 abstract class WorkspaceTestCase {
-    @get:Rule val compose = createEmptyComposeRule()
+    // Effects wait their turn, as in the app. The rule's default runs them at once, even in the middle of a layout,
+    // where a LaunchedEffect that scrolls a list crashes with "performMeasureAndLayout called during measure layout".
+    @get:Rule val compose = createEmptyComposeRule(StandardTestDispatcher())
 
     protected val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val sessions = SessionStore(context, localHttp = true)
