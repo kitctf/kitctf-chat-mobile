@@ -71,6 +71,10 @@ android {
     }
 
     buildTypes {
+        release {
+            // Calls' WebRTC library is most of the APK: phones need only the ARM copies, not the emulator's x86.
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        }
         if (releaseKeystore != null) release { signingConfig = signingConfigs.getByName("release") }
         create("dev") {
             initWith(getByName("release"))
@@ -84,6 +88,9 @@ android {
             buildConfigField("String", "DEFAULT_SERVER", "\"http://localhost:8065\"")
         }
     }
+
+    // Compressed native libraries make a much smaller download; Android unpacks the one it needs on install.
+    packaging { jniLibs { useLegacyPackaging = true } }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
