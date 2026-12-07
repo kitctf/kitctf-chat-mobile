@@ -317,8 +317,12 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
     val leading = if (windowed) 1 else 0 // The "Load newer messages" item comes first in the reversed list.
     // A window around older messages, like the first unread one, loads newer ones as the list nears its newest
     // loaded message, until it reaches the latest, from where new messages come in live.
-    LaunchedEffect(list, timeline.newer, timeline.loading, timeline.loadingNewer, timeline.newerError) {
-        if (timeline.newer == null || timeline.loading || timeline.loadingNewer || timeline.newerError) return@LaunchedEffect
+    // Not before the list is at what it is to focus: a new list starts at its bottom, and a page arriving before
+    // it has scrolled would move it past the first unread message.
+    val placing = timeline.focus != null && timeline.focusShown != timeline.focusRequest &&
+        posts.any { it.id == timeline.focus }
+    LaunchedEffect(list, timeline.newer, timeline.loading, timeline.loadingNewer, timeline.newerError, placing) {
+        if (timeline.newer == null || timeline.loading || timeline.loadingNewer || timeline.newerError || placing) return@LaunchedEffect
         snapshotFlow { list.firstVisibleItemIndex <= 5 }.first { it }
         chat.loadNewer(target)
     }
