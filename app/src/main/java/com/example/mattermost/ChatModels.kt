@@ -238,20 +238,30 @@ internal data class FollowedThread(
     val unreadMentions: Int,
 )
 
+/** Something to catch up on: a conversation, or a followed [thread] in it that has unread replies. */
+internal data class CatchUpItem(val channel: Channel, val thread: FollowedThread? = null) {
+    val key: String get() = thread?.root?.id ?: channel.id
+    val mentions: Int get() = thread?.unreadMentions ?: channel.mentions
+    val activity: Long get() = thread?.lastReplyAt ?: channel.lastPost
+}
+
 /**
- * Going through the unread [channels] one at a time, like Slack's Catch up: the one at [index] is on screen, and
+ * Going through the unread [items] one at a time, like Slack's Catch up: the one at [index] is on screen, and
  * [read] of those before it were marked read.
  */
 internal data class CatchUp(
-    val channels: List<Channel>,
+    val items: List<CatchUpItem>,
     val teamId: String?,
     val index: Int = 0,
     val read: Int = 0,
+    /** Unread threads that aren't among [items]: those past the first page, or all if they couldn't be loaded. */
+    val otherThreads: Int = 0,
+    val loading: Boolean = false,
 ) {
-    val current: Channel? get() = channels.getOrNull(index)
+    val current: CatchUpItem? get() = items.getOrNull(index)
 }
 
-/** What's new in a conversation on the Catch up screen: its unread [posts], oldest first, and whether there are [more]. */
+/** What's new in an item on the Catch up screen: its unread [posts], oldest first, and whether there are [more]. */
 internal data class CatchUpPage(
     val posts: List<Post> = emptyList(),
     val more: Boolean = false,
@@ -259,10 +269,18 @@ internal data class CatchUpPage(
     val error: Boolean = false,
 )
 
-/** The conversations to catch up on: those with mentions first, then the rest, each by latest activity. */
-internal fun catchUpQueue(channels: List<Channel>): List<Channel> =
-    channels.filter { it.unread || it.mentions > 0 }
-        .sortedWith(compareByDescending<Channel> { it.mentions > 0 }.thenByDescending { it.lastPost })
+/**
+ * The unread conversations and threads: those with mentions first, then the rest, each by latest activity. A thread
+ * whose conversation isn't among [channels] is left out.
+ */
+internal fun catchUpQueue(channels: List<Channel>, threads: List<FollowedThread> = emptyList()): List<CatchUpItem> {
+    val byId = channels.associateBy { it.id }
+    val conversations = channels.filter { it.unread || it.mentions > 0 }.map { CatchUpItem(it) }
+    val replies = threads.filter { it.unreadReplies > 0 || it.unreadMentions > 0 }
+        .mapNotNull { thread -> byId[thread.channelId]?.let { CatchUpItem(it, thread) } }
+    return (conversations + replies)
+        .sortedWith(compareByDescending<CatchUpItem> { it.mentions > 0 }.thenByDescending { it.activity })
+}
 
 /**
  * The messages others sent after [lastViewed] among [posts], newest first as the server sends them, in reading

@@ -19,7 +19,23 @@ class CatchUpTest {
             channel("mentioned", 20, mentions = 2),
             channel("muted-mention", 5, unread = false, mentions = 1),
         ))
-        assertEquals(listOf("mentioned", "muted-mention", "new", "old"), queue.map { it.id })
+        assertEquals(listOf("mentioned", "muted-mention", "new", "old"), queue.map { it.key })
+    }
+
+    @Test
+    fun unreadThreadsQueueAmongTheConversations() {
+        fun thread(id: String, channelId: String, lastReplyAt: Long, replies: Int = 1, mentions: Int = 0) =
+            FollowedThread(channelId, post(id, 1), lastReplyAt, lastViewedAt = 0, unreadReplies = replies, unreadMentions = mentions)
+        val queue = catchUpQueue(
+            listOf(channel("read", 90, unread = false), channel("unread", 20)),
+            listOf(
+                thread("later", "read", 30),
+                thread("mentioned", "unread", 10, mentions = 1),
+                thread("seen", "read", 40, replies = 0),
+                thread("elsewhere", "gone", 50),
+            ),
+        )
+        assertEquals(listOf("mentioned", "later", "unread"), queue.map { it.key })
     }
 
     @Test

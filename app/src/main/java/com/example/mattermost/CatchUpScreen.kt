@@ -72,47 +72,49 @@ import kotlin.math.abs
 import kotlin.math.sign
 
 /**
- * Catch up, like Slack's: the unread conversations one card at a time, with what's new in each. Swiping a card
+ * Catch up, like Slack's: the unread conversations and threads one card at a time, with what's new in each. Swiping a card
  * right, or the button, marks it read; swiping it left keeps it unread. The card washes over in the colour of what
- * letting go does. Tapping a message, or Open, opens the conversation, at that message for a tap.
+ * letting go does. Tapping a message, or Open, opens the conversation or thread, at that message for a tap.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CatchUpScreen(chat: ChatController, state: CatchUp) {
-    val channel = state.current
-    val total = state.channels.size
+    val item = state.current
+    val total = state.items.size
     Scaffold(topBar = {
         TopAppBar(
             navigationIcon = { BackButton(chat::back) },
             title = {
                 Column {
                     Text("Catch up", maxLines = 1)
-                    if (channel != null) Text("${total - state.index} left", style = MaterialTheme.typography.labelMedium,
+                    if (item != null) Text("${total - state.index} left", style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
         )
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            if (channel == null) {
-                val threads = chat.inbox.unread
+            if (state.loading) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            } else if (item == null) {
+                val threads = state.otherThreads
                 EmptyState(
                     AppIcons.MarkAllRead,
                     "All caught up",
                     when {
-                        total == 0 -> "Nothing unread."
+                        total == 0 -> if (threads == 0) "Nothing unread." else ""
                         state.read == total -> "You read all $total."
                         else -> "You read ${state.read} of $total; the rest stay unread."
                     } + when (threads) {
                         0 -> ""
-                        1 -> " 1 thread has unread replies."
-                        else -> " $threads threads have unread replies."
+                        1 -> " 1 more thread has unread replies."
+                        else -> " $threads more threads have unread replies."
                     },
                     action = if (threads > 0 && state.teamId != null) "Open threads" to chat::catchUpThreads
                     else "Done" to chat::back,
                 )
             } else {
-                key(channel.id) {
+                key(item.key) {
                     val swipe = remember { CatchUpSwipe() }
                     val scope = rememberCoroutineScope()
                     val throwSpeed = with(LocalDensity.current) { 1_000.dp.toPx() }
@@ -128,7 +130,7 @@ internal fun CatchUpScreen(chat: ChatController, state: CatchUp) {
                         onRead = chat::catchUpRead,
                         onSkip = chat::catchUpSkip,
                         modifier = Modifier.weight(1f),
-                    ) { CatchUpCard(chat, channel, swipe) }
+                    ) { CatchUpCard(chat, item, swipe) }
                     Row(
                         Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -258,8 +260,12 @@ private fun SwipeLabel(swipe: CatchUpSwipe, right: Boolean, modifier: Modifier) 
 }
 
 @Composable
-private fun CatchUpCard(chat: ChatController, channel: Channel, swipe: CatchUpSwipe) {
-    val page = chat.catchUpPage(channel)
+private fun CatchUpCard(chat: ChatController, item: CatchUpItem, swipe: CatchUpSwipe) {
+    val channel = item.channel
+    val thread = item.thread
+    val page = chat.catchUpPage(item)
+    val noun = if (thread == null) "message" else "reply"
+    val nouns = if (thread == null) "messages" else "replies"
     ElevatedCard(Modifier.fillMaxSize().padding(16.dp)) { Box(Modifier.fillMaxSize()) {
         Column {
         Row(
@@ -269,12 +275,13 @@ private fun CatchUpCard(chat: ChatController, channel: Channel, swipe: CatchUpSw
         ) {
             ConversationIcon(channel, chat.peerId(channel), 40.dp)
             Column(Modifier.weight(1f)) {
-                Text(channel.name, style = MaterialTheme.typography.titleMedium, maxLines = 1,
+                Text(if (thread == null) channel.name else "Thread in ${channel.title}",
+                    style = MaterialTheme.typography.titleMedium, maxLines = 1,
                     overflow = TextOverflow.Ellipsis)
                 val count = if (page.loading || page.error) null else page.posts.size
                 val summary = listOfNotNull(
-                    count?.let { if (it == 1 && !page.more) "1 new message" else "$it${if (page.more) "+" else ""} new messages" },
-                    channel.mentions.takeIf { it > 0 && !channel.isDirect }?.let { if (it == 1) "1 mention" else "$it mentions" },
+                    count?.let { if (it == 1 && !page.more) "1 new $noun" else "$it${if (page.more) "+" else ""} new $nouns" },
+                    item.mentions.takeIf { it > 0 && !channel.isDirect }?.let { if (it == 1) "1 mention" else "$it mentions" },
                 ).joinToString(" · ")
                 if (summary.isNotEmpty()) Text(summary, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -284,22 +291,34 @@ private fun CatchUpCard(chat: ChatController, channel: Channel, swipe: CatchUpSw
         HorizontalDivider()
         when {
             page.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            page.error -> ErrorMessage("Couldn’t load the new messages.", Modifier.padding(16.dp)) {
-                chat.retryCatchUp(channel)
+            page.error -> ErrorMessage("Couldn’t load the new $nouns.", Modifier.padding(16.dp)) {
+                chat.retryCatchUp(item)
             }
             page.posts.isEmpty() -> Text(
-                "No new messages to show. Open the conversation to see what changed.",
+                "No new $nouns to show. Open the ${if (thread == null) "conversation" else "thread"} to see what changed.",
                 Modifier.padding(16.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             else -> {
                 val list = rememberLazyListState()
                 LazyColumn(Modifier.touchStopsScroll(list), list, contentPadding = PaddingValues(vertical = 8.dp)) {
+                    // A thread's replies make sense under the message they answer.
+                    val root = thread?.root
+                    if (root != null) {
+                        item(key = "day-${root.id}") { DayDivider(root.created) }
+                        item(key = root.id) { CatchUpPost(root.copy(replies = 0), onClick = { chat.catchUpOpenAt(root) }) }
+                        item(key = "new-replies") {
+                            LabelledDivider("New replies", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primary)
+                        }
+                    }
                     page.posts.forEachIndexed { i, post ->
-                        if (i == 0 || !sameDay(page.posts[i - 1].created, post.created)) {
+                        val previous = if (i == 0) root else page.posts[i - 1]
+                        if (previous == null || !sameDay(previous.created, post.created)) {
                             item(key = "day-${post.id}") { DayDivider(post.created) }
                         }
-                        item(key = post.id) { CatchUpPost(post, onClick = { chat.catchUpOpenAt(post) }) }
+                        item(key = post.id) {
+                            CatchUpPost(if (root == null) post else post.copy(replies = 0), onClick = { chat.catchUpOpenAt(post) })
+                        }
                     }
                     if (page.more) item {
                         TextButton(onClick = chat::catchUpOpen, modifier = Modifier.padding(horizontal = 8.dp)) {

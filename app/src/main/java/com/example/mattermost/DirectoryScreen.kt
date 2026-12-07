@@ -310,8 +310,9 @@ private fun DirectoryList(state: Screen.Channels, model: AppViewModel, chat: Cha
                         }
                     }
                     val unread = state.channels.count { it.unread || it.mentions > 0 }
-                    if (chat != null && chat.share == null && unread > 0) item(key = "catch-up") {
-                        CatchUpBanner(unread, Modifier.animateItem()) { chat.openCatchUp(state.channels, state.team?.id) }
+                    val threads = chat?.inbox?.unread ?: 0
+                    if (chat != null && chat.share == null && unread + threads > 0) item(key = "catch-up") {
+                        CatchUpBanner(unread, threads, Modifier.animateItem()) { chat.openCatchUp(state.channels, state.team?.id) }
                     }
                     state.error?.let {
                         item { ErrorMessage(it, Modifier.padding(16.dp), model::refresh) }
@@ -562,9 +563,9 @@ private fun DirectoryRow(
     }
 }
 
-/** Opens Catch up, which goes through the [unread] conversations one at a time. */
+/** Opens Catch up, which goes through the [unread] conversations and unread [threads] one at a time. */
 @Composable
-private fun CatchUpBanner(unread: Int, modifier: Modifier, onClick: () -> Unit) {
+private fun CatchUpBanner(unread: Int, threads: Int, modifier: Modifier, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
@@ -580,8 +581,11 @@ private fun CatchUpBanner(unread: Int, modifier: Modifier, onClick: () -> Unit) 
             Icon(AppIcons.MarkUnread, null)
             Column(Modifier.weight(1f)) {
                 Text("Catch up", style = MaterialTheme.typography.titleSmall)
-                Text(if (unread == 1) "1 unread conversation" else "$unread unread conversations",
-                    style = MaterialTheme.typography.bodySmall)
+                val summary = listOfNotNull(
+                    unread.takeIf { it > 0 }?.let { if (it == 1) "1 unread conversation" else "$it unread conversations" },
+                    threads.takeIf { it > 0 }?.let { if (it == 1) "1 unread thread" else "$it unread threads" },
+                ).joinToString(" · ")
+                Text(summary, style = MaterialTheme.typography.bodySmall)
             }
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
         }

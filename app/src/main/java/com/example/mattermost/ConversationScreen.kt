@@ -642,7 +642,7 @@ private fun NewMessagesDivider() {
 }
 
 @Composable
-private fun LabelledDivider(label: String, line: Color, text: Color) {
+internal fun LabelledDivider(label: String, line: Color, text: Color) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),

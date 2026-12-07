@@ -290,6 +290,7 @@ internal class ChatController(
     private var syncJob: Job? = null
     private var searchJob: Job? = null
     private var messageSearchJob: Job? = null
+    private var catchUpJob: Job? = null
     private var searchDebounce: Job? = null
     private var channelListJob: Job? = null
     private var mentionJob: Job? = null
@@ -431,11 +432,17 @@ internal class ChatController(
         reloadInbox()
     }
 
-    fun openInboxThread(channel: Channel, thread: FollowedThread) {
+    /** Opens a followed thread at its first unread reply, or at the message [at]. */
+    fun openInboxThread(channel: Channel, thread: FollowedThread, at: String? = null) {
         if (thread.unreadReplies > 0 || thread.unreadMentions > 0) {
             seen.remove(thread.root.id)
             flaggedUnread += thread.root.id
         } else seen[thread.root.id] = thread.lastViewedAt
+        if (at != null) {
+            heldUnread -= thread.root.id
+            openThreadAt(channel, thread.root, at)
+            return
+        }
         val target = ChatTarget(channel, thread.root, inboxTeam)
         showThread(target, listOf(target), thread)
     }
@@ -493,54 +500,86 @@ internal class ChatController(
         }
     }
 
-    /** Starts going through the unread ones among [channels]. */
+    /** Starts going through the unread ones among [channels] and the team's followed threads. */
     fun openCatchUp(channels: List<Channel>, teamId: String?) {
         if (closed) return
-        catchUpPages.clear()
-        catchUp = CatchUp(catchUpQueue(channels), teamId)
+        closeCatchUp()
+        val unreadThreads = inbox.unread
+        if (teamId == null || unreadThreads == 0) {
+            catchUp = CatchUp(catchUpQueue(channels), teamId)
+            loadCatchUp()
+            return
+        }
+        catchUp = CatchUp(emptyList(), teamId, loading = true)
+        catchUpJob = scope.launch {
+            val result = io { api.followedThreads(session, teamId, null, unreadOnly = true) }
+            if (result.exceptionOrNull()?.let { handleExpired(it) } == true) return@launch
+            val page = result.getOrNull()
+            val queue = catchUpQueue(channels, page?.threads.orEmpty())
+            val others = (page?.unread ?: unreadThreads) - queue.count { it.thread != null }
+            catchUp = CatchUp(queue, teamId, otherThreads = others.coerceAtLeast(0))
+            loadCatchUp()
+        }
+    }
+
+    fun catchUpPage(item: CatchUpItem): CatchUpPage = catchUpPages[item.key] ?: CatchUpPage()
+
+    fun retryCatchUp(item: CatchUpItem) {
+        catchUpPages.remove(item.key)
         loadCatchUp()
     }
 
-    fun catchUpPage(channel: Channel): CatchUpPage = catchUpPages[channel.id] ?: CatchUpPage()
-
-    fun retryCatchUp(channel: Channel) {
-        catchUpPages.remove(channel.id)
-        loadCatchUp()
-    }
-
-    /** Loads what's new in the conversation on screen and in the next one, so that it is there when it comes up. */
+    /** Loads what's new in the item on screen and in the next one, so that it is there when it comes up. */
     private fun loadCatchUp() {
         val state = catchUp ?: return
-        for (channel in state.channels.drop(state.index).take(2)) {
-            if (channel.id in catchUpPages) continue
-            catchUpPages[channel.id] = CatchUpPage()
+        for (item in state.items.drop(state.index).take(2)) {
+            if (item.key in catchUpPages) continue
+            catchUpPages[item.key] = CatchUpPage()
             scope.launch {
-                io { api.unread(session, channel, me) }.onSuccess { (page, lastViewed) ->
-                    catchUpPages[channel.id] = CatchUpPage(unreadPosts(page.posts, lastViewed, me.id),
-                        more = page.newer != null, loading = false)
+                io {
+                    val thread = item.thread
+                    if (thread == null) {
+                        val (page, lastViewed) = api.unread(session, item.channel, me)
+                        CatchUpPage(unreadPosts(page.posts, lastViewed, me.id), more = page.newer != null, loading = false)
+                    } else {
+                        val replies = api.thread(session, thread.root).posts.filter { it.id != thread.root.id }
+                        CatchUpPage(unreadPosts(replies, thread.lastViewedAt, me.id), loading = false)
+                    }
+                }.onSuccess {
+                    catchUpPages[item.key] = it
                 }.onFailure {
-                    if (!handleExpired(it)) catchUpPages[channel.id] = CatchUpPage(loading = false, error = true)
+                    if (!handleExpired(it)) catchUpPages[item.key] = CatchUpPage(loading = false, error = true)
                 }
             }
         }
     }
 
-    /** Marks the conversation on screen read and moves on to the next. */
+    /** Marks the item on screen read and moves on to the next. */
     fun catchUpRead() {
         val state = catchUp ?: return
-        val channel = state.current ?: return
+        val item = state.current ?: return
         catchUp = state.copy(index = state.index + 1, read = state.read + 1)
         loadCatchUp()
+        val channel = item.channel
+        val thread = item.thread
+        val team = state.teamId
         scope.launch {
-            io { api.markViewed(session, channel) }.onSuccess {
-                if (!updateChannel(channel.id) { it.copy(unread = false, mentions = 0) }) onDirectoryChanged()
+            io {
+                if (thread == null) api.markViewed(session, channel)
+                else api.markThreadViewed(session, team!!, thread.root.id,
+                    maxOf(thread.lastReplyAt, System.currentTimeMillis()))
+            }.onSuccess {
+                onRead(item.key)
+                if (thread != null) reloadInbox()
+                else if (!updateChannel(channel.id) { it.copy(unread = false, mentions = 0) }) onDirectoryChanged()
             }.onFailure {
-                if (!handleExpired(it)) notice = "Couldn’t mark ${channel.title} as read."
+                val name = if (thread == null) channel.title else "the thread in ${channel.title}"
+                if (!handleExpired(it)) notice = "Couldn’t mark $name as read."
             }
         }
     }
 
-    /** Leaves the conversation on screen unread and moves on to the next. */
+    /** Leaves the item on screen unread and moves on to the next. */
     fun catchUpSkip() {
         val state = catchUp ?: return
         if (state.current == null) return
@@ -548,7 +587,7 @@ internal class ChatController(
         loadCatchUp()
     }
 
-    /** Opens the conversation on screen, which reads it; coming back from it shows the next one. */
+    /** Opens the conversation or thread on screen, which reads it; coming back from it shows the next one. */
     fun catchUpOpen() = openCatchUpConversation(null)
 
     /** Like [catchUpOpen], but scrolls to [post], the message that was tapped. */
@@ -556,18 +595,24 @@ internal class ChatController(
 
     private fun openCatchUpConversation(post: Post?) {
         val state = catchUp ?: return
-        val channel = state.current ?: return
+        val item = state.current ?: return
         catchUp = state.copy(index = state.index + 1, read = state.read + 1)
         loadCatchUp()
-        if (post == null) openChannel(channel, state.teamId) else openChannelAt(channel, post.id)
+        val thread = item.thread
+        when {
+            thread != null -> openInboxThread(item.channel, thread, post?.id)
+            post == null -> openChannel(item.channel, state.teamId)
+            else -> openChannelAt(item.channel, post.id)
+        }
     }
 
     fun closeCatchUp() {
+        catchUpJob?.cancel()
         catchUp = null
         catchUpPages.clear()
     }
 
-    /** Leaves Catch up for the followed threads, which it doesn't go through. */
+    /** Leaves Catch up for the followed threads, for those it didn't go through. */
     fun catchUpThreads() {
         closeCatchUp()
         openInbox()
