@@ -11,7 +11,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** A local workspace with real HTTP requests and a fresh sidebar and timeline for each test. */
-internal class WorkspaceFixture : AutoCloseable {
+internal class WorkspaceFixture(
+    private val respond: (RecordedRequest) -> MockResponse? = { null },
+) : AutoCloseable {
     private val user = """{"id":"tester","username":"tester"}"""
     private val sidebarPath = "/users/tester/teams/team/channels/categories"
     private val welcome = post("welcome", "Welcome to Alpha")
@@ -21,6 +23,7 @@ internal class WorkspaceFixture : AutoCloseable {
     private val server = MockWebServer().apply {
         dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
+                respond(request)?.let { return it }
                 val path = request.requestUrl?.encodedPath?.removePrefix("/api/v4")
                 val json = when (path) {
                     "/config/client" -> "{}"

@@ -2,50 +2,29 @@ package com.example.mattermost
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
-import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.action.ViewActions.replaceText
 import androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom
 import androidx.test.filters.MediumTest
-import androidx.test.platform.app.InstrumentationRegistry
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
-import org.junit.Rule
 import org.junit.Test
 
 @MediumTest
-class WorkspaceUiTest {
-    @get:Rule val compose = createEmptyComposeRule()
-
-    private val context = InstrumentationRegistry.getInstrumentation().targetContext
-    private val sessions = SessionStore(context, localHttp = true)
-    private var workspace: WorkspaceFixture? = null
-    private var activity: ActivityScenario<MainActivity>? = null
+class WorkspaceUiTest : WorkspaceTestCase() {
+    private lateinit var workspace: WorkspaceFixture
 
     @Before
     fun openWorkspace() {
-        val fixture = WorkspaceFixture().also { workspace = it }
-        PushStore(context).askedPermission = true
-        sessions.save(fixture.session)
-        activity = ActivityScenario.launch(MainActivity::class.java)
+        workspace = launchWorkspace()
         waitForText("Bravo")
-    }
-
-    @After
-    fun closeWorkspace() {
-        activity?.close()
-        sessions.clear()
-        workspace?.close()
     }
 
     @Test
@@ -60,7 +39,7 @@ class WorkspaceUiTest {
 
         waitForText(message)
         compose.onNodeWithText(message).assertIsDisplayed()
-        assertEquals(message, checkNotNull(workspace).sentMessage)
+        assertEquals(message, workspace.sentMessage)
     }
 
     @Test
@@ -74,9 +53,8 @@ class WorkspaceUiTest {
         assertTrue("Alpha should start above Bravo", distance > 0)
         alpha.performTouchInput { swipe(center, center + Offset(0f, distance), durationMillis = 600) }
 
-        val fixture = checkNotNull(workspace)
-        compose.waitUntil(10_000) { fixture.savedOrder != null }
-        assertEquals(listOf("bravo", "alpha"), fixture.savedOrder)
+        compose.waitUntil(10_000) { workspace.savedOrder != null }
+        assertEquals(listOf("bravo", "alpha"), workspace.savedOrder)
         compose.onNodeWithText("Done").performClick()
         assertTrue(
             "Bravo should appear above Alpha after leaving rearrange mode",
@@ -102,9 +80,5 @@ class WorkspaceUiTest {
         compose.onNodeWithText("Unread").performClick()
         waitForText("No unread threads")
         compose.onNodeWithText("No unread threads").assertIsDisplayed()
-    }
-
-    private fun waitForText(text: String) = compose.waitUntil(10_000) {
-        compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
     }
 }

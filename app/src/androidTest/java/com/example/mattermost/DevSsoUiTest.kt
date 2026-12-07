@@ -1,22 +1,22 @@
 package com.example.mattermost
 
+import android.webkit.WebView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.core.view.allViews
 import androidx.test.core.app.ActivityScenario
-import androidx.test.espresso.web.assertion.WebViewAssertions.webMatches
 import androidx.test.espresso.web.sugar.Web.onWebView
 import androidx.test.espresso.web.webdriver.DriverAtoms.findElement
-import androidx.test.espresso.web.webdriver.DriverAtoms.getText
 import androidx.test.espresso.web.webdriver.DriverAtoms.webClick
 import androidx.test.espresso.web.webdriver.Locator
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import java.net.HttpURLConnection
 import java.net.URL
-import org.hamcrest.CoreMatchers.containsString
+import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -60,12 +60,19 @@ class DevSsoUiTest {
         waitForText("Continue with KITCTF SSO")
         compose.onNodeWithText("Continue with KITCTF SSO").performClick()
 
-        val alice = findElement(Locator.CSS_SELECTOR, "button[value=alice]")
+        val ready = AtomicBoolean()
         compose.waitUntil(15_000) {
-            runCatching { onWebView().withElement(alice).check(webMatches(getText(), containsString("alice"))) }
-                .isSuccess
+            checkNotNull(activity).onActivity { current ->
+                val webView = current.window.decorView.allViews.filterIsInstance<WebView>().firstOrNull()
+                if (webView?.title == "Mock KITCTF SSO") {
+                    webView.evaluateJavascript("document.querySelector('button[value=alice]') !== null") { result ->
+                        if (result == "true") ready.set(true)
+                    }
+                }
+            }
+            ready.get()
         }
-        onWebView().withElement(alice).perform(webClick())
+        onWebView().withElement(findElement(Locator.CSS_SELECTOR, "button[value=alice]")).perform(webClick())
 
         waitForText("@alice")
         compose.onNodeWithText("@alice").assertIsDisplayed()

@@ -1,0 +1,140 @@
+package com.example.mattermost
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.test.filters.MediumTest
+import java.io.ByteArrayOutputStream
+import okhttp3.mockwebserver.MockResponse
+import okio.Buffer
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Test
+
+@MediumTest
+class MediaUiTest : WorkspaceTestCase() {
+    private fun openMediaConversation() {
+        val image = Bitmap.createBitmap(32, 24, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
+        val bytes = ByteArrayOutputStream().also { image.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        image.recycle()
+        val files = JSONArray().apply {
+            repeat(7) { index -> put(JSONObject().put("id", "image$index").put("name", "image$index.png")
+                .put("mime_type", "image/png").put("size", bytes.size).put("has_preview_image", true)) }
+            put(JSONObject().put("id", "document").put("name", "notes.txt")
+                .put("mime_type", "text/plain").put("size", 20))
+        }
+        val post = JSONObject().put("id", "media-post").put("message", "Gallery caption")
+            .put("channel_id", "alpha").put("user_id", "tester").put("create_at", 1_760_000_000_000L)
+            .put("metadata", JSONObject().put("files", files))
+        val timeline = JSONObject().put("order", JSONArray().put("media-post"))
+            .put("posts", JSONObject().put("media-post", post)).toString()
+        launchWorkspace(respond = { request ->
+            when (request.requestUrl?.encodedPath) {
+                "/api/v4/channels/alpha/posts" -> MockResponse().setBody(timeline)
+                "/api/v4/files/document" -> MockResponse().setResponseCode(500)
+                else -> if (request.requestUrl?.encodedPath?.startsWith("/api/v4/files/image") == true) {
+                    MockResponse().setHeader("Content-Type", "image/png").setBody(Buffer().write(bytes))
+                } else null
+            }
+        })
+        waitForText("Alpha")
+        compose.onNodeWithText("Alpha").performClick()
+        waitForText("Gallery caption")
+    }
+
+    @Test
+    fun galleryShowsOverflowAndSwipesThroughAllPictures() {
+        openMediaConversation()
+        compose.onNodeWithContentDescription("image5.png, and 1 more").assertIsDisplayed().performClick()
+        compose.onNodeWithContentDescription("6 of 7").assertIsDisplayed()
+        compose.onRoot().performTouchInput { swipe(Offset(width * .8f, height * .5f), Offset(width * .2f, height * .5f), 400) }
+        compose.onNodeWithContentDescription("7 of 7").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Gallery caption").assertIsDisplayed()
+    }
+
+    @Test
+    fun viewerTogglesControlsAndVerticalDragDismisses() {
+        openMediaConversation()
+        compose.onNodeWithContentDescription("image0.png").performClick()
+        compose.onNodeWithContentDescription("1 of 7").assertIsDisplayed()
+        compose.onRoot().performTouchInput { click(Offset(width * .5f, height * .45f)) }
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasContentDescription("1 of 7")).fetchSemanticsNodes().isEmpty()
+        }
+        compose.onRoot().performTouchInput { click(Offset(width * .5f, height * .45f)) }
+        waitForText("1 / 7")
+        compose.onNodeWithContentDescription("1 of 7").assertIsDisplayed()
+        compose.onRoot().performTouchInput { swipe(Offset(width * .5f, height * .4f), Offset(width * .5f, height * .85f), 400) }
+        compose.onNodeWithText("Gallery caption").assertIsDisplayed()
+    }
+
+    @Test
+    fun doubleTapZoomPreventsPagingUntilZoomedOut() {
+        openMediaConversation()
+        compose.onNodeWithContentDescription("image0.png").performClick()
+        compose.onNodeWithContentDescription("1 of 7").assertIsDisplayed()
+        compose.onRoot().performTouchInput { doubleClick(Offset(width * .5f, height * .45f)) }
+        compose.onRoot().performTouchInput { swipe(Offset(width * .8f, height * .5f), Offset(width * .2f, height * .5f), 400) }
+        compose.onNodeWithContentDescription("1 of 7").assertIsDisplayed()
+        compose.onRoot().performTouchInput { doubleClick(Offset(width * .5f, height * .45f)) }
+        compose.onRoot().performTouchInput { swipe(Offset(width * .8f, height * .5f), Offset(width * .2f, height * .5f), 400) }
+        compose.onNodeWithContentDescription("2 of 7").assertIsDisplayed()
+    }
+
+    @Test
+    fun pinchZoomKeepsPagingLockedUntilZoomIsReset() {
+        openMediaConversation()
+        compose.onNodeWithContentDescription("image0.png").performClick()
+        compose.onNodeWithContentDescription("1 of 7").assertIsDisplayed()
+
+        compose.onRoot().performTouchInput {
+            down(0, Offset(width * .4f, height * .5f))
+            down(1, Offset(width * .6f, height * .5f))
+            moveTo(0, Offset(width * .2f, height * .5f))
+            moveTo(1, Offset(width * .8f, height * .5f))
+            up(0)
+            up(1)
+        }
+        compose.onRoot().performTouchInput {
+            swipe(Offset(width * .8f, height * .5f), Offset(width * .2f, height * .5f), 400)
+        }
+        compose.onNodeWithContentDescription("1 of 7").assertIsDisplayed()
+
+        compose.onRoot().performTouchInput { doubleClick(Offset(width * .5f, height * .45f)) }
+        compose.onRoot().performTouchInput {
+            swipe(Offset(width * .8f, height * .5f), Offset(width * .2f, height * .5f), 400)
+        }
+        compose.onNodeWithContentDescription("2 of 7").assertIsDisplayed()
+    }
+
+    @Test
+    fun attachmentSheetOffersSources() {
+        openMediaConversation()
+        compose.onNodeWithContentDescription("Attach files").performClick()
+        compose.onNodeWithText("Gallery").assertIsDisplayed()
+        compose.onNodeWithText("Camera").assertIsDisplayed()
+        compose.onNodeWithText("File").assertIsDisplayed()
+    }
+
+    @Test
+    fun failedFileDownloadShowsError() {
+        openMediaConversation()
+        compose.onNodeWithText("notes.txt").performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasText("Couldn’t download this file", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Couldn’t download this file", substring = true).assertIsDisplayed()
+    }
+}

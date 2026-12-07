@@ -44,6 +44,8 @@ For the patched SSO test, start the [local Mattermost server](#local-mattermost-
 
 The SSO test chooses `alice` in the mock IdP and verifies that the app opens her workspace after the HTML callback. Omit the `size` argument to run both suites when the VM is available. The HTML report is at `app/build/reports/androidTests/connected/uiTest/index.html`.
 
+See [Android feature coverage](TEST_COVERAGE.md) for the behaviors under test and the remaining regression cases.
+
 ## Push notifications
 
 The app receives notifications through Firebase Cloud Messaging. Like the KITCTF build of the official app, it uses Mattermost's own Firebase project (the public values from the official app's `google-services.json`, set in `app/build.gradle.kts`), so the Mattermost push proxy that the server is configured with, which sends with that project's credentials, can reach it. The server needs nothing else for this app. Mattermost has rotated that key before; if a fresh install gets no token (`API key expired` in the log), copy the current key from the official repository.
