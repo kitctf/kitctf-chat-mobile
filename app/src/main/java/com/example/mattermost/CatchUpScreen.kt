@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -52,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.layout.onSizeChanged
@@ -92,21 +94,26 @@ internal fun CatchUpScreen(chat: ChatController, state: CatchUp) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             } else if (item == null) {
                 val threads = state.otherThreads
-                EmptyState(
-                    AppIcons.MarkAllRead,
-                    "All caught up",
-                    when {
-                        total == 0 -> if (threads == 0) "Nothing unread." else ""
-                        state.read == total -> "You read all $total."
-                        else -> "You read ${state.read} of $total; the rest stay unread."
-                    } + when (threads) {
-                        0 -> ""
-                        1 -> " 1 more thread has unread replies."
-                        else -> " $threads more threads have unread replies."
-                    },
-                    action = if (threads > 0 && state.teamId != null) "Open threads" to chat::catchUpThreads
-                    else "Done" to chat::back,
-                )
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    EmptyState(
+                        AppIcons.MarkAllRead,
+                        "All caught up",
+                        when {
+                            total == 0 -> if (threads == 0) "Nothing unread." else ""
+                            state.read == total -> "You read all $total."
+                            else -> "You read ${state.read} of $total; the rest stay unread."
+                        } + when (threads) {
+                            0 -> ""
+                            1 -> " 1 more thread has unread replies."
+                            else -> " $threads more threads have unread replies."
+                        },
+                    )
+                }
+                // Done sits where "Mark as read" was, so leaving takes no moving of the thumb.
+                CatchUpButtons {
+                    if (threads > 0 && state.teamId != null) SecondaryButton(AppIcons.Thread, "Open threads", chat::catchUpThreads)
+                    PrimaryButton("Done", chat::back)
+                }
             } else {
                 key(item.key) {
                     val swipe = remember { CatchUpSwipe() }
@@ -125,35 +132,56 @@ internal fun CatchUpScreen(chat: ChatController, state: CatchUp) {
                         onSkip = chat::catchUpSkip,
                         modifier = Modifier.weight(1f),
                     ) { CatchUpCard(chat, item, swipe) }
-                    Row(
-                        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        OutlinedButton(
-                            onClick = { scope.launch { swipe.leave(false, 0f, chat::catchUpRead, chat::catchUpSkip) } },
-                            modifier = Modifier.weight(1f).height(48.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
-                        ) {
-                            Icon(AppIcons.MarkUnread, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Keep unread")
+                    CatchUpButtons {
+                        SecondaryButton(AppIcons.MarkUnread, "Keep unread") {
+                            scope.launch { swipe.leave(false, 0f, chat::catchUpRead, chat::catchUpSkip) }
                         }
-                        Button(
-                            onClick = { scope.launch { swipe.leave(true, 0f, chat::catchUpRead, chat::catchUpSkip) } },
-                            modifier = Modifier.weight(1f).height(48.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.caughtUp,
-                                contentColor = MaterialTheme.colorScheme.onCaughtUp,
-                            ),
-                        ) {
-                            Icon(Icons.Filled.Check, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Mark as read")
+                        PrimaryButton("Mark as read") {
+                            scope.launch { swipe.leave(true, 0f, chat::catchUpRead, chat::catchUpSkip) }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/** The buttons along the bottom, sharing the width. */
+@Composable
+private fun CatchUpButtons(content: @Composable RowScope.() -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        content = content,
+    )
+}
+
+@Composable
+private fun RowScope.SecondaryButton(icon: Painter, text: String, onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = Modifier.weight(1f).height(48.dp),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+    ) {
+        Icon(icon, null, Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(text)
+    }
+}
+
+@Composable
+private fun RowScope.PrimaryButton(text: String, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        modifier = Modifier.weight(1f).height(48.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.caughtUp,
+            contentColor = MaterialTheme.colorScheme.onCaughtUp,
+        ),
+    ) {
+        Icon(Icons.Filled.Check, null, Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(text)
     }
 }
 
