@@ -74,10 +74,15 @@ android {
         release {
             // Calls' WebRTC library is most of the APK: phones need only the ARM copies, not the emulator's x86.
             ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+            // Drops the unused parts of the libraries.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
         if (releaseKeystore != null) release { signingConfig = signingConfigs.getByName("release") }
         create("dev") {
             initWith(getByName("release"))
+            isShrinkResources = true // initWith leaves this one out.
             applicationIdSuffix = ".dev"
             versionNameSuffix = "-dev"
             signingConfig = signingConfigs.getByName("dev")
