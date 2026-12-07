@@ -340,13 +340,12 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
             atLatest && posts.firstOrNull()?.let(chat::owns) == true -> list.requestScrollToItem(0)
         }
     }
-    var shownFocus by rememberSaveable(target.key) { mutableIntStateOf(0) }
     LaunchedEffect(timeline.focusRequest, timeline.focus, timeline.loading, posts.size) {
         val focus = timeline.focus ?: return@LaunchedEffect
-        if (timeline.loading || shownFocus == timeline.focusRequest) return@LaunchedEffect
+        if (timeline.loading || timeline.focusShown == timeline.focusRequest) return@LaunchedEffect
         val index = posts.indexOfFirst { it.id == focus }.takeIf { it >= 0 }?.plus(leading)
             ?: if (timeline.root?.id == focus) posts.size + leading else return@LaunchedEffect
-        shownFocus = timeline.focusRequest
+        chat.focusShown(target, timeline.focusRequest)
         // Lift the post from the bottom edge so that the context below it shows too. The first unread post goes
         // near the top, with the messages after it below.
         val lift = if (timeline.focusUnread) 0.75f else 1 / 3f
@@ -361,10 +360,10 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
             list.scrollBy(-list.layoutInfo.viewportSize.height * lift)
         }
     }
-    LaunchedEffect(shownFocus) {
-        if (shownFocus != 0) {
+    LaunchedEffect(timeline.focusShown) {
+        if (timeline.focusShown != 0) {
             kotlinx.coroutines.delay(4_000)
-            chat.clearFocus(target, shownFocus)
+            chat.clearFocus(target, timeline.focusShown)
         }
     }
     // Message actions and the emoji picker live here rather than in the list items, which come and go as they scroll.

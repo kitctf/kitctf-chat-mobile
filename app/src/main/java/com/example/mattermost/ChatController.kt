@@ -1044,6 +1044,10 @@ internal class ChatController(
         refresh(target)
     }
 
+    fun focusShown(target: ChatTarget, request: Int) {
+        update(target) { it.copy(focusShown = request) }
+    }
+
     fun clearFocus(target: ChatTarget, request: Int) {
         update(target) { if (it.focusRequest == request) it.copy(focus = null) else it }
     }

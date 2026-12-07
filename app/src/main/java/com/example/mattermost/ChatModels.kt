@@ -180,6 +180,9 @@ internal data class ChatTimeline(
     val newerError: Boolean = false,
     val focus: String? = null,
     val focusRequest: Int = 0,
+    // The last [focusRequest] the list scrolled for. It lives here, not in the screen's saved state, which outlives
+    // the process while the requests start over: a notification tapped after that would count as already shown.
+    val focusShown: Int = 0,
     // The focused post is the first unread one: scroll to it without highlighting it.
     val focusUnread: Boolean = false,
     // The focused post is already loaded here, so the list glides to it instead of jumping.
