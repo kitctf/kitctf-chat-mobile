@@ -131,6 +131,17 @@ class AccountSettingsUiTest : WorkspaceTestCase() {
     }
 
     @Test
+    fun theAccountInSettingsOpensTheProfile() {
+        launchWorkspace(respond = ::account)
+        openSheet()
+        compose.onNodeWithText("Settings").performScrollTo().performClick()
+        compose.onNodeWithText("Signed in as @tester").performScrollTo().performClick()
+        waitForText("Nickname")
+        compose.onNodeWithContentDescription("Back").performClick()
+        waitForText("Signed in as @tester")
+    }
+
+    @Test
     fun savesTheNickname() {
         launchWorkspace(respond = ::account)
         openSheet()

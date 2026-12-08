@@ -61,6 +61,11 @@ internal fun SettingsScreen(model: AppViewModel, chat: ChatController?, username
         NotifyPreferencesScreen(chat) { choosingNotifications = false }
         return
     }
+    var editingProfile by rememberSaveable { mutableStateOf(false) }
+    if (editingProfile && chat != null) {
+        ProfileEditScreen(chat) { editingProfile = false }
+        return
+    }
     val server = BuildConfig.DEFAULT_SERVER.substringAfter("://")
     Scaffold(topBar = {
         TopAppBar(navigationIcon = { BackButton(onClose) }, title = { Text("Settings") })
@@ -102,6 +107,8 @@ internal fun SettingsScreen(model: AppViewModel, chat: ChatController?, username
                     supportingContent = { Text(server) },
                     leadingContent = { Avatar(username, username, 40.dp, picture = false) },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = if (chat == null) Modifier
+                    else Modifier.clickable(onClickLabel = "Edit profile") { editingProfile = true },
                 )
             }
             // Apart from the rest and in the colour of a warning, since it ends the session.
