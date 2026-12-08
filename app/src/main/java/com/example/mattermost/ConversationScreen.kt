@@ -623,6 +623,10 @@ internal fun MessageSheetsHost(sheets: MessageSheets, chat: ChatController, targ
 private fun ConversationTopBar(chat: ChatController, target: ChatTarget, timeline: ChatTimeline) {
     val isThread = target.root != null
     val channel = target.channel
+    LifecycleStartEffect(chat, channel.id, isThread) {
+        val watch = chat.watchStatuses(setOfNotNull(chat.peerId(channel).takeUnless { isThread }))
+        onStopOrDispose { watch.cancel() }
+    }
     TopAppBar(
         expandedHeight = 56.dp,
         navigationIcon = { BackButton(chat::back, unreadBehind = chat.unreadElsewhere) },
@@ -637,7 +641,7 @@ private fun ConversationTopBar(chat: ChatController, target: ChatTarget, timelin
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (!isThread) ConversationIcon(channel, chat.peerId(channel), 34.dp)
+                if (!isThread) ConversationIconWithStatus(chat, channel, 34.dp, 13.dp, MaterialTheme.colorScheme.surface)
                 Column {
                     Text(if (isThread) "Thread" else channel.name, style = MaterialTheme.typography.titleMedium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)

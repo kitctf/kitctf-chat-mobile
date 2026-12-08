@@ -1205,6 +1205,12 @@ internal class MattermostApi {
         }
     }
 
+    /** Whether the people with [ids] are online, away, dnd or offline, by id. */
+    fun statuses(session: Session, ids: Set<String>): Map<String, String> = ids.chunked(100).flatMap { batch ->
+        val body = JSONArray(batch).toString().toRequestBody(json)
+        JSONArray(request(session, "/users/status/ids", body)).objects { it.getString("user_id") to it.getString("status") }
+    }.toMap()
+
     /** The people with [ids], by id; those that no longer exist are left out. */
     fun users(session: Session, ids: Set<String>): Map<String, Person> =
         if (ids.isEmpty()) emptyMap() else ids.chunked(100).flatMap { batch ->

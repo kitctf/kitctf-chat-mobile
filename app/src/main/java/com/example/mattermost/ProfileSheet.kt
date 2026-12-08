@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -42,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import java.util.TimeZone
+import androidx.compose.ui.unit.Dp
 
 /** Makes a person's picture or name open their profile card; [onClickLabel] says what it does to screen readers. */
 internal fun Modifier.opensProfile(chat: ChatController, userId: String, name: String): Modifier =
@@ -71,7 +73,9 @@ internal fun ProfileSheet(card: ProfileCard, chat: ChatController) {
         ) {
             Box {
                 Avatar(title, person.id, 96.dp)
-                profile?.status?.let { StatusDot(it, Modifier.align(Alignment.BottomEnd)) }
+                profile?.status?.let {
+                    StatusDot(it, MaterialTheme.colorScheme.surfaceContainerLow, 26.dp, Modifier.align(Alignment.BottomEnd))
+                }
             }
             Spacer(Modifier.height(12.dp))
             Text(
@@ -177,10 +181,29 @@ private fun statusColor(status: String): Color = when (status) {
     else -> Color(0xFF8D9096)
 }
 
-/** The picture's corner badge. */
+/** A picture's corner badge, set off from the picture by a ring in the [background]'s colour. */
 @Composable
-private fun StatusDot(status: String, modifier: Modifier = Modifier) {
-    Box(modifier.size(26.dp).background(MaterialTheme.colorScheme.surfaceContainerLow, CircleShape).padding(4.dp)
+internal fun StatusDot(status: String, background: Color, size: Dp, modifier: Modifier = Modifier) {
+    Box(modifier.size(size).background(background, CircleShape).padding(size * 0.15f)
         .clip(CircleShape).background(statusColor(status))
         .semantics { contentDescription = statusName(status) })
+}
+
+/** [channel]'s picture, with a [dot] for how the other person is doing if it is a direct message. */
+@Composable
+internal fun ConversationIconWithStatus(
+    chat: ChatController?,
+    channel: Channel,
+    size: Dp,
+    dot: Dp,
+    background: Color,
+    overhang: Dp = 2.dp,
+) {
+    val peer = chat?.peerId(channel)
+    Box {
+        ConversationIcon(channel, peer, size)
+        peer?.let { chat.statusOf(it) }?.let {
+            StatusDot(it, background, dot, Modifier.align(Alignment.BottomEnd).offset(overhang, overhang))
+        }
+    }
 }

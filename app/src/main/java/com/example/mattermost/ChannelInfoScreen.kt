@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -46,6 +47,10 @@ internal fun ChannelInfoScreen(chat: ChatController, info: ChannelInfo) {
     if (choosingNotifications) {
         ChannelNotifyScreen(chat, channel) { choosingNotifications = false }
         return
+    }
+    LifecycleStartEffect(chat, channel.id) {
+        val watch = chat.watchStatuses(setOfNotNull(chat.peerId(channel)))
+        onStopOrDispose { watch.cancel() }
     }
     Scaffold(topBar = {
         TopAppBar(
@@ -61,7 +66,7 @@ internal fun ChannelInfoScreen(chat: ChatController, info: ChannelInfo) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    ConversationIcon(channel, chat.peerId(channel), 72.dp)
+                    ConversationIconWithStatus(chat, channel, 72.dp, 22.dp, MaterialTheme.colorScheme.background, 0.dp)
                     Text(channel.name, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.titleLarge,
                         textAlign = TextAlign.Center)
                     Text(

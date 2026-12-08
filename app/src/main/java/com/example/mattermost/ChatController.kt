@@ -1480,6 +1480,20 @@ internal class ChatController(
         }
     }
 
+    private var statuses by mutableStateOf(emptyMap<String, String>())
+
+    /** Whether [userId] is online, away, dnd or offline, if it has been asked for with [watchStatuses]. */
+    fun statusOf(userId: String): String? =
+        settings.account?.status?.takeIf { userId == me.id } ?: statuses[userId]
+
+    /** Keeps the statuses of [ids] current until cancelled. The server doesn't push other people's. */
+    fun watchStatuses(ids: Set<String>): Job = scope.launch {
+        while (ids.isNotEmpty()) {
+            io { api.statuses(session, ids) }.onSuccess { statuses = statuses + it }.onFailure { handleExpired(it) }
+            delay(60_000)
+        }
+    }
+
     fun openInfo(channel: Channel) {
         if (closed) return
         info = ChannelInfo(channel)

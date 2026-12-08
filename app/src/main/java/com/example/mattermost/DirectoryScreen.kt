@@ -104,6 +104,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LifecycleStartEffect
 
 /** The conversations, with the settings over them while those are open. */
 @Composable
@@ -178,6 +179,14 @@ private fun DirectoryList(
     val sections = remember(state.channels, state.categories, model.reversed) { sidebar(state.channels, state.categories, model.reversed) }
     val tabs = remember(sections) { listOf(inTab(sections, direct = false), inTab(sections, direct = true)) }
     val lists = listOf(rememberLazyListState(), rememberLazyListState())
+    // For the dots on the pictures in direct messages.
+    val peers = remember(chat, state.channels) {
+        state.channels.filter { it.type == "D" }.mapNotNull { chat?.peerId(it) }.toSet()
+    }
+    LifecycleStartEffect(chat, peers) {
+        val watch = chat?.watchStatuses(peers)
+        onStopOrDispose { watch?.cancel() }
+    }
     // Rearranging the sidebar: drag the handles to reorder, also into other categories.
     var reordering by rememberSaveable { mutableStateOf(false) }
     // The tabs are pages that can also be swiped between; the tab bar and the pager follow each other.
@@ -654,7 +663,7 @@ private fun DirectoryItem(channel: Channel, chat: ChatController?, modifier: Mod
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ConversationIcon(channel, chat?.peerId(channel), 36.dp)
+        ConversationIconWithStatus(chat, channel, 36.dp, 14.dp, MaterialTheme.colorScheme.background)
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Text(
