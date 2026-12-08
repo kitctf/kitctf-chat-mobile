@@ -328,6 +328,20 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
         }
     }
 
+    // Not while the list is still on its way to what it is to focus, which may be far from the thread's start.
+    val placingFocus = timeline.focus != null && timeline.focusShown != timeline.focusRequest &&
+        (timeline.root?.id == timeline.focus || timeline.posts.any { it.id == timeline.focus })
+    LaunchedEffect(list, resumed, timeline.loading, placingFocus) {
+        if (target.root != null && resumed && !placingFocus && !timeline.loading && timeline.error == null) {
+            // The root is the last item of the reversed list; the first few replies are close enough.
+            snapshotFlow {
+                val info = list.layoutInfo
+                info.visibleItemsInfo.any { it.index >= info.totalItemsCount - 4 }
+            }.first { it }
+            chat.markRootVisible(target)
+        }
+    }
+
     val slot = remember(target.key) { SuggestionSlot() }
     Scaffold(
         modifier = Modifier.imePadding(),

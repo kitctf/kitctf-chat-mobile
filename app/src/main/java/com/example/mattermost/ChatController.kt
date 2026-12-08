@@ -2262,6 +2262,33 @@ internal class ChatController(
         }
     }
 
+    /**
+     * The start of the thread [target] is on screen, so the user has seen the channel message it hangs off. Marks
+     * the channel read if nothing else there is unread: the server can't mark a single message.
+     */
+    fun markRootVisible(target: ChatTarget) {
+        val root = target.root ?: return
+        val channel = target.channel
+        if (closed || media != null || this.target?.key != target.key) return
+        if (channel.id in heldUnread || target.key in heldUnread) return
+        if (!reading.add(channel.id)) return
+        scope.launch {
+            io {
+                val (page, lastViewed) = api.unread(session, channel, me)
+                val unread = page.posts.filter { it.created > lastViewed && it.authorId != me.id && !it.system }
+                val only = page.newer == null && unread.singleOrNull()?.id == root.id
+                if (only) api.markViewed(session, channel)
+                only
+            }.onSuccess { read ->
+                if (read) {
+                    onRead(channel.id)
+                    if (!updateChannel(channel.id) { it.copy(unread = false, mentions = 0) }) onDirectoryChanged()
+                }
+            }.onFailure { handleExpired(it) }
+            reading.remove(channel.id)
+        }
+    }
+
     fun reportMediaError(error: Throwable) {
         handleExpired(error)
     }
