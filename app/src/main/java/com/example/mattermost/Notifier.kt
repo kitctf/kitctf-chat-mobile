@@ -105,7 +105,7 @@ internal object Notifier {
             .setStyle(style)
             .setLargeIcon(if (direct) avatar else null)
         if (push.canReply) builder.addAction(replyAction(context, push, key))
-        if (!push.inThread) builder.addAction(readAction(context, push, key))
+        builder.addAction(readAction(context, push, key))
         manager.notify(key, ID, builder.build())
         summarise(context, manager, posted = key)
     }

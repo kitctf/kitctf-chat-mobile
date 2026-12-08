@@ -6,7 +6,7 @@ import android.content.Intent
 import androidx.core.app.RemoteInput
 import kotlin.concurrent.thread
 
-/** The buttons of a notification: reply from it, and mark its channel read. */
+/** The buttons of a notification: reply from it, and mark its channel or thread read. */
 internal class NotificationReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val key = intent.getStringExtra(Notifier.EXTRA_KEY) ?: return
@@ -27,7 +27,14 @@ internal class NotificationReceiver : BroadcastReceiver() {
                         }
                     }
                     Notifier.ACTION_READ -> {
-                        if (session != null && runCatching { api.markViewed(session, channel) }.isSuccess) Notifier.cancel(context, key)
+                        // Only a followed thread's notification names a root.
+                        val root = intent.getStringExtra(Notifier.EXTRA_ROOT).orEmpty()
+                        val read = session != null && runCatching {
+                            if (root.isBlank()) api.markViewed(session, channel)
+                            else api.readThread(session, intent.getStringExtra(Notifier.EXTRA_TEAM).orEmpty(), root,
+                                intent.getStringExtra(Notifier.EXTRA_POST).orEmpty())
+                        }.isSuccess
+                        if (read) Notifier.cancel(context, key)
                     }
                 }
             } finally {

@@ -1083,6 +1083,18 @@ internal class MattermostApi {
             JSONObject().put("channel_id", channelId).put("collapsed_threads_supported", true).toString().toRequestBody(json), pushHttp)
     }
 
+    /**
+     * Marks a followed thread read up to its reply [postId]: later replies stay unread, and a thread read further
+     * elsewhere is left as it is. [teamId] is blank for a thread in a direct message, which any team reaches.
+     */
+    fun readThread(session: Session, teamId: String, rootId: String, postId: String) {
+        val team = teamId.ifBlank { teams(session).first().id }
+        val thread = "/users/me/teams/${Uri.encode(team)}/threads/${Uri.encode(rootId)}"
+        val upTo = JSONObject(request(session, "/posts/${Uri.encode(postId)}", client = pushHttp)).getLong("create_at")
+        if (JSONObject(request(session, thread, client = pushHttp)).optLong("last_viewed_at") >= upTo) return
+        request(session.server.address, "$thread/read/$upTo", session.token, ByteArray(0).toRequestBody(), pushHttp, "PUT")
+    }
+
     /** A profile picture for a notification, which can't wait for a slow server. */
     fun notificationImage(session: Session, userId: String): ByteArray? = runCatching {
         val request = Request.Builder().url("${session.server.address.url}/api/v4/users/${Uri.encode(userId)}/image")

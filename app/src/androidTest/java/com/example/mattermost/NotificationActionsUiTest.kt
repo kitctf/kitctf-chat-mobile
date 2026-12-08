@@ -26,6 +26,7 @@ class NotificationActionsUiTest : WorkspaceTestCase() {
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
         val reply = AtomicReference<String>()
         val read = AtomicReference<String>()
+        val readThread = AtomicReference<String>()
         val workspace = launchWorkspace(respond = { request ->
             when (request.requestUrl?.encodedPath) {
                 "/api/v4/posts" -> {
@@ -36,7 +37,12 @@ class NotificationActionsUiTest : WorkspaceTestCase() {
                     read.set(request.body.readUtf8())
                     MockResponse().setBody("{}")
                 }
-                else -> null
+                "/api/v4/posts/five" -> MockResponse().setBody("""{"id":"five","create_at":5000}""")
+                "/api/v4/users/me/teams/team/threads/root" -> MockResponse().setBody("""{"last_viewed_at":1000}""")
+                else -> request.requestUrl?.encodedPath?.takeIf { "/threads/root/read/" in it }?.let {
+                    readThread.set("${request.method} $it")
+                    MockResponse().setBody("{}")
+                }
             }
         })
         waitForText("Bravo")
@@ -77,6 +83,16 @@ class NotificationActionsUiTest : WorkspaceTestCase() {
             compose.waitUntil(5_000) { read.get() != null && manager.activeNotifications.none { it.tag == "alpha" } }
             assertEquals("alpha", JSONObject(read.get()).getString("channel_id"))
             assertEquals(listOf("First update"), messages(manager, "bravo"))
+
+            // A reply in a followed thread of a direct message, which has no team of its own.
+            Notifier.show(context, api, workspace.session, alpha.copy(postId = "four", rootId = "root", threads = true))
+            Notifier.show(context, api, workspace.session, alpha.copy(postId = "five", rootId = "root", threads = true))
+            compose.waitUntil(5_000) { messages(manager, "root").size == 2 }
+            manager.activeNotifications.single { it.tag == "root" }.notification
+                .actions.single { it.title == "Mark as read" }.actionIntent.send()
+            compose.waitUntil(5_000) { manager.activeNotifications.none { it.tag == "root" } }
+            // Up to the newest reply it listed, not up to now.
+            assertEquals("PUT /api/v4/users/me/teams/team/threads/root/read/5000", readThread.get())
         } finally {
             Notifier.cancelAll(context)
         }
