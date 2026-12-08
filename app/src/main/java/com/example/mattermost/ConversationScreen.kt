@@ -762,7 +762,18 @@ private fun MessageRow(
         label = "highlight",
     )
     post.call?.let { call ->
-        CallPostCard(post, call, target.channel)
+        // The card is a message like the others: it has a thread, reactions and actions.
+        val claim = remember { LongPressClaim() }
+        SwipeToQuote(onQuote, Modifier.fillMaxWidth().background(highlight).messageLongPress(onLongPress, claim)
+            .opensOnTap(onTap, tapLabel)) {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                CallPostCard(post, call, target.channel)
+                if (post.reactions.isNotEmpty()) CompositionLocalProvider(LocalLongPressClaim provides claim) {
+                    MessageReactions(post, chat, MaterialTheme.colorScheme.bubble, onAddReaction, onShowReactions)
+                }
+                if (openThread != null && post.replies > 0) ThreadLink(post.replies, openThread)
+            }
+        }
         return
     }
     if (post.system) {
@@ -788,17 +799,7 @@ private fun MessageRow(
     val claim = remember { LongPressClaim() }
     SwipeToQuote(
         onQuote,
-        Modifier.fillMaxWidth().background(highlight).messageLongPress(onLongPress, claim)
-            // A tap anywhere on the row opens the thread, as a swipe anywhere on it quotes. What can be tapped
-            // inside, like links and pictures, takes its own.
-            .then(
-                if (onTap == null) Modifier else Modifier.clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClickLabel = tapLabel,
-                    onClick = onTap,
-                ),
-            ),
+        Modifier.fillMaxWidth().background(highlight).messageLongPress(onLongPress, claim).opensOnTap(onTap, tapLabel),
     ) {
     Row(Modifier.fillMaxWidth()
         .padding(
@@ -909,6 +910,18 @@ private fun MessageRow(
     }
     }
 }
+
+/**
+ * A tap anywhere on a message's row opens the thread, as a swipe anywhere on it quotes. What can be tapped inside, like
+ * links and pictures, takes its own.
+ */
+@Composable
+private fun Modifier.opensOnTap(onTap: (() -> Unit)?, label: String): Modifier = if (onTap == null) this else clickable(
+    interactionSource = remember { MutableInteractionSource() },
+    indication = null,
+    onClickLabel = label,
+    onClick = onTap,
+)
 
 /**
  * Lets the message be pulled aside to the right, which quotes it in an answer, like chat apps. A reply icon shows

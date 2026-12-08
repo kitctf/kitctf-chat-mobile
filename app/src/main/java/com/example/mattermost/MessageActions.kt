@@ -190,7 +190,8 @@ internal fun MessageActionSheet(
             if (post.message.isNotBlank()) Action(AppIcons.Copy, "Copy text") { act { copy("Message", post.message) } }
             if (!post.ephemeral) Action(AppIcons.Link, "Copy link") { act { copy("Message link", chat.permalink(post)) } }
             if (inConversation && !post.ephemeral && chat.owns(post)) {
-                Action(rememberVectorPainter(Icons.Filled.Edit), "Edit") { act { chat.startEdit(target, post) } }
+                // A call's post is written by the Calls plugin, whoever it stands under.
+                if (post.call == null) Action(rememberVectorPainter(Icons.Filled.Edit), "Edit") { act { chat.startEdit(target, post) } }
                 Action(rememberVectorPainter(Icons.Filled.Delete), "Delete", MaterialTheme.colorScheme.error) {
                     act { chat.startDelete(post) }
                 }
