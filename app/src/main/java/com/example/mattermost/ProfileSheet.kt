@@ -99,16 +99,7 @@ internal fun ProfileSheet(card: ProfileCard, chat: ChatController) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.labelMedium,
                 )
-                profile.customStatus?.let { status ->
-                    Row(
-                        Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (status.emoji.isNotBlank()) EmojiGlyph(status.emoji, 20.dp)
-                        if (status.text.isNotBlank()) Text(status.text, style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
+                profile.customStatus?.let { CustomStatusLine(it, Modifier.padding(horizontal = 24.dp, vertical = 8.dp)) }
                 Details(profile, title)
             } else if (card.error == null) {
                 CircularProgressIndicator(Modifier.padding(vertical = 24.dp).size(28.dp), strokeWidth = 3.dp)
@@ -205,5 +196,13 @@ internal fun ConversationIconWithStatus(
         peer?.let { chat.statusOf(it) }?.let {
             StatusDot(it, background, dot, Modifier.align(Alignment.BottomEnd).offset(overhang, overhang))
         }
+    }
+}
+
+@Composable
+internal fun CustomStatusLine(status: CustomStatus, modifier: Modifier = Modifier) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (status.emoji.isNotBlank()) EmojiGlyph(status.emoji, 20.dp)
+        if (status.text.isNotBlank()) Text(status.text, style = MaterialTheme.typography.bodyMedium)
     }
 }

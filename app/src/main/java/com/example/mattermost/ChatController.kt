@@ -1503,6 +1503,13 @@ internal class ChatController(
     private fun loadInfo(channel: Channel) {
         infoJob?.cancel()
         infoJob = scope.launch {
+            // Alongside the rest, which is worth showing without it.
+            if (channel.type == "D") launch {
+                val peer = peerId(channel) ?: return@launch
+                io { api.profile(session, peer).customStatus }.onSuccess { status ->
+                    if (info?.channel?.id == channel.id) info = info?.copy(peerStatus = status)
+                }
+            }
             io { api.members(session, channel) to api.pinned(session, channel) }.onSuccess { (members, pinned) ->
                 if (info?.channel?.id == channel.id) info = info?.copy(members = members, pinned = pinned, loading = false)
             }.onFailure {

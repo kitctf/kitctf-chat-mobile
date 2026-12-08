@@ -199,6 +199,8 @@ internal data class ChannelInfo(
     val pinned: List<Post> = emptyList(),
     val loading: Boolean = true,
     val error: String? = null,
+    // What the other person in a direct message has set for themselves.
+    val peerStatus: CustomStatus? = null,
 )
 
 internal data class SearchResult(val channel: Channel, val post: Post)

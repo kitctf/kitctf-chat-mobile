@@ -69,6 +69,7 @@ internal fun ChannelInfoScreen(chat: ChatController, info: ChannelInfo) {
                     ConversationIconWithStatus(chat, channel, 72.dp, 22.dp, MaterialTheme.colorScheme.background, 0.dp)
                     Text(channel.name, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.titleLarge,
                         textAlign = TextAlign.Center)
+                    info.peerStatus?.let { CustomStatusLine(it) }
                     Text(
                         when {
                             channel.type == "D" -> "Direct message"
