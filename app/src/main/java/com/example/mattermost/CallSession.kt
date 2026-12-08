@@ -578,7 +578,12 @@ internal class CallSession(
                 .setUseHardwareAcousticEchoCanceler(true)
                 .setUseHardwareNoiseSuppressor(true)
                 .createAudioDeviceModule()
-            PeerConnectionFactory.builder().setAudioDeviceModule(audio).createPeerConnectionFactory().also { factory = it }
+            // The monitor makes WebRTC tie each socket to one network. With a VPN on, Android refuses that for
+            // Wi-Fi and mobile data, and the VPN may not reach the call, so nothing leaves the phone.
+            // Without it, sockets follow the phone's ordinary routes.
+            val options = PeerConnectionFactory.Options().apply { disableNetworkMonitor = true }
+            PeerConnectionFactory.builder().setOptions(options).setAudioDeviceModule(audio)
+                .createPeerConnectionFactory().also { factory = it }
         }
     }
 }
