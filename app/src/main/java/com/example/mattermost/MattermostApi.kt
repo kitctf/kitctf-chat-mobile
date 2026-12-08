@@ -22,7 +22,6 @@ import okio.BufferedSink
 import okio.source
 import java.io.IOException
 import java.net.URI
-import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
 import org.json.JSONArray
@@ -621,16 +620,10 @@ internal class MattermostApi {
         }?.takeIf { it in TimeZone.getAvailableIDs() }
         val custom = runCatching {
             val data = JSONObject(row.optJSONObject("props")?.optString("customStatus").orEmpty())
-            // Mattermost keeps the time it expires, if it does, as an ISO date in UTC.
-            val expires = data.optString("expires_at").take(19).takeIf { it.length == 19 }?.let {
-                runCatching {
-                    SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.ROOT).apply { timeZone = TimeZone.getTimeZone("UTC") }
-                        .parse(it)?.time
-                }.getOrNull()
-            }
+            val expires = parseIsoTime(data.optString("expires_at"))
             val text = data.optString("text")
             val emoji = data.optString("emoji")
-            if ((text.isBlank() && emoji.isBlank()) || (expires != null && expires < System.currentTimeMillis())) null
+            if ((text.isBlank() && emoji.isBlank()) || (expires != 0L && expires < System.currentTimeMillis())) null
             else CustomStatus(emoji, text)
         }.getOrNull()
         return Profile(
