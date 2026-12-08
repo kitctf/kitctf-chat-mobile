@@ -23,6 +23,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import android.content.res.Resources
+import android.graphics.drawable.Drawable
+import androidx.core.graphics.drawable.toDrawable
 
 /** A download under way: [percent] of it has arrived, null until the first bytes or if its size isn't known. */
 internal class Transfer(
@@ -273,7 +276,7 @@ internal class ChatController(
     // Something another app shared, while the user picks where it goes.
     var share: IncomingShare? by mutableStateOf(null)
         private set
-    var emojis: Emojis by mutableStateOf(Emojis(image = ::emojiBitmap))
+    var emojis: Emojis by mutableStateOf(Emojis(image = ::emojiPicture))
         private set
     // The user's recent emojis, most used first.
     var recentEmoji: List<String> by mutableStateOf(emptyList())
@@ -1339,18 +1342,29 @@ internal class ChatController(
             ?: throw java.io.IOException()
     }
 
-    private suspend fun emojiBitmap(emoji: CustomEmoji): Bitmap? {
+    // The files of animated emojis: each place showing one decodes its own animation from them.
+    private val animatedEmoji = object : LruCache<String, ByteArray>(4 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ByteArray): Int = value.size
+    }
+
+    private suspend fun emojiPicture(emoji: CustomEmoji): Drawable? {
         val key = "emoji:${emoji.id}"
-        images.get(key)?.let { return it }
+        images.get(key)?.let { return it.toDrawable(Resources.getSystem()) }
         return io {
-            val data = api.emojiImage(session, emoji)
+            val data = animatedEmoji.get(key) ?: api.emojiImage(session, emoji)
+            decodeAnimation(data)?.let { animation ->
+                animatedEmoji.put(key, data)
+                return@io animation
+            }
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
             var sample = 1
             while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 128) sample *= 2
-            BitmapFactory.decodeByteArray(data, 0, data.size, BitmapFactory.Options().apply { inSampleSize = sample })
+            val still = BitmapFactory.decodeByteArray(data, 0, data.size, BitmapFactory.Options().apply { inSampleSize = sample })
                 ?: throw java.io.IOException()
-        }.onSuccess { images.put(key, it) }.getOrNull()
+            images.put(key, still)
+            still.toDrawable(Resources.getSystem())
+        }.getOrNull()
     }
 
     /** Counts a use of [emoji] the way Mattermost does, so recent emojis match across devices. */
@@ -2253,6 +2267,7 @@ internal class ChatController(
         catchUp = null
         catchUpLoaded.clear()
         images.evictAll()
+        animatedEmoji.evictAll()
     }
 
     /** Updates the directory for a new post without reloading it; replies show up through thread events. */

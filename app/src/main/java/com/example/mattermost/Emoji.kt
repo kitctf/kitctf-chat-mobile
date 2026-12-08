@@ -16,7 +16,18 @@ import androidx.compose.ui.semantics.Role
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import android.content.res.AssetManager
-import android.graphics.Bitmap
+import android.graphics.drawable.Animatable
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.foundation.Canvas
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.semantics.role
+import kotlin.math.roundToInt
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
@@ -86,7 +97,8 @@ internal class EmojiTable(val entries: List<SystemEmoji>) {
 internal data class Emojis(
     val table: EmojiTable? = null,
     val custom: Map<String, CustomEmoji> = emptyMap(),
-    val image: suspend (CustomEmoji) -> Bitmap? = { null },
+    // A still picture, or an animation of its own for each place that shows it.
+    val image: suspend (CustomEmoji) -> Drawable? = { null },
 ) {
     fun glyph(name: String): String? = table?.glyphs?.get(name)
 }
@@ -127,11 +139,47 @@ private val categoryIcons = mapOf(
 @Composable
 internal fun CustomEmojiImage(emoji: CustomEmoji, size: Dp = 22.dp, modifier: Modifier = Modifier) {
     val load = LocalEmojis.current.image
-    var image by remember(emoji.id) { mutableStateOf<Bitmap?>(null) }
+    var image by remember(emoji.id) { mutableStateOf<Drawable?>(null) }
     LaunchedEffect(emoji.id) { image = load(emoji) }
-    val loaded = image
-    if (loaded != null) Image(loaded.asImageBitmap(), ":${emoji.name}:", modifier.size(size))
-    else Text(":${emoji.name}:", modifier)
+    val name = ":${emoji.name}:"
+    when (val loaded = image) {
+        null -> Text(name, modifier)
+        is BitmapDrawable -> Image(loaded.bitmap.asImageBitmap(), name, modifier.size(size))
+        else -> AnimatedPicture(loaded, name, modifier.size(size))
+    }
+}
+
+/** Plays an animated [drawable], scaled to fit. */
+@Composable
+private fun AnimatedPicture(drawable: Drawable, description: String, modifier: Modifier) {
+    var frame by remember(drawable) { mutableIntStateOf(0) }
+    DisposableEffect(drawable) {
+        val handler = Handler(Looper.getMainLooper())
+        drawable.callback = object : Drawable.Callback {
+            override fun invalidateDrawable(who: Drawable) { frame++ }
+            override fun scheduleDrawable(who: Drawable, what: Runnable, at: Long) { handler.postAtTime(what, who, at) }
+            override fun unscheduleDrawable(who: Drawable, what: Runnable) { handler.removeCallbacks(what, who) }
+        }
+        (drawable as? Animatable)?.start()
+        onDispose {
+            (drawable as? Animatable)?.stop()
+            drawable.callback = null
+        }
+    }
+    Canvas(modifier.semantics {
+        contentDescription = description
+        role = Role.Image
+    }) {
+        // Reading it draws again for each new frame.
+        @Suppress("UNUSED_EXPRESSION") frame
+        val scale = minOf(size.width / drawable.intrinsicWidth, size.height / drawable.intrinsicHeight)
+        val width = (drawable.intrinsicWidth * scale).roundToInt()
+        val height = (drawable.intrinsicHeight * scale).roundToInt()
+        val left = (size.width.roundToInt() - width) / 2
+        val top = (size.height.roundToInt() - height) / 2
+        drawable.setBounds(left, top, left + width, top + height)
+        drawIntoCanvas { drawable.draw(it.nativeCanvas) }
+    }
 }
 
 /** An emoji by name: its glyph, a custom emoji's image, or `:name:` when the server doesn't know it. */

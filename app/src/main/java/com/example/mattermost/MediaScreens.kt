@@ -726,7 +726,7 @@ private fun upright(bitmap: Bitmap, data: ByteArray): Bitmap {
 }
 
 /** An animation of the GIF or WebP in [data], or null if it is a still picture or the system can't animate it. */
-private fun decodeAnimation(data: ByteArray): Drawable? {
+internal fun decodeAnimation(data: ByteArray): Drawable? {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
     return runCatching {
         ImageDecoder.decodeDrawable(ImageDecoder.createSource(ByteBuffer.wrap(data))) { decoder, info, _ ->
