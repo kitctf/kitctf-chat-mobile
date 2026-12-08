@@ -44,6 +44,8 @@ internal class AppViewModel(
     private var session: Session? = null
     private var person: Person? = null
     private var workspaceLoading = false
+    // A team picked while the workspace was loading, which is switched to once that is done.
+    private var pickedTeam: Team? = null
     private var expiring = false
     private data class WorkspaceLoad(
         val person: Person,
@@ -321,7 +323,11 @@ internal class AppViewModel(
     fun selectTeam(team: Team) {
         val active = session ?: return
         val current = screen as? Screen.Channels ?: return
-        if (workspaceLoading || team == current.team) return
+        if (workspaceLoading) {
+            pickedTeam = team
+            return
+        }
+        if (team == current.team) return
         viewModelScope.launch { loadWorkspace(active, current = current, selected = team) }
     }
 
@@ -444,6 +450,10 @@ internal class AppViewModel(
             }
         } finally {
             workspaceLoading = false
+        }
+        pickedTeam?.let {
+            pickedTeam = null
+            selectTeam(it)
         }
     }
 

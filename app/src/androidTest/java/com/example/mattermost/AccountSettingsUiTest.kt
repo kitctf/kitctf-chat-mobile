@@ -46,6 +46,24 @@ class AccountSettingsUiTest : WorkspaceTestCase() {
         waitForText("Set a status")
     }
 
+    @Test
+    fun switchesTeamsFromTheSheet() {
+        launchWorkspace(respond = { request ->
+            fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
+            when (request.requestUrl?.encodedPath?.removePrefix("/api/v4")) {
+                "/users/me/teams" -> json("""[{"id":"team","name":"test-team","display_name":"Test Team"},
+                    {"id":"other","name":"other","display_name":"Zeta Team"}]""")
+                "/users/me/teams/other/channels" ->
+                    json("""[{"id":"zulu","name":"zulu","display_name":"Zulu","type":"O","team_id":"other"}]""")
+                "/users/me/teams/other/channels/members" -> json("[]")
+                else -> account(request)
+            }
+        })
+        openSheet()
+        compose.onNodeWithText("Zeta Team").performClick()
+        waitForText("Zulu")
+    }
+
     private fun body(path: String): JSONObject {
         compose.waitUntil(10_000) { sent.containsKey(path) }
         return JSONObject(sent.getValue(path))
