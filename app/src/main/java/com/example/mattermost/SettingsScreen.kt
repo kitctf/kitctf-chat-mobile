@@ -105,7 +105,7 @@ internal fun SettingsScreen(model: AppViewModel, chat: ChatController?, username
                 ListItem(
                     headlineContent = { Text("Signed in as @$username") },
                     supportingContent = { Text(server) },
-                    leadingContent = { Avatar(username, username, 40.dp, picture = false) },
+                    leadingContent = { Avatar(username, chat?.settings?.userId ?: username, 40.dp, picture = chat != null) },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = if (chat == null) Modifier
                     else Modifier.clickable(onClickLabel = "Edit profile") { editingProfile = true },
