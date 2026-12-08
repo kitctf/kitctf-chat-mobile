@@ -95,7 +95,6 @@ internal fun ProfileSheet(card: ProfileCard, chat: ChatController) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.labelMedium,
                 )
-                profile.status?.let { StatusLabel(it) }
                 profile.customStatus?.let { status ->
                     Row(
                         Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
@@ -178,21 +177,10 @@ private fun statusColor(status: String): Color = when (status) {
     else -> Color(0xFF8D9096)
 }
 
-/** The picture's corner badge. The label below says the same in words, so this one is skipped by screen readers. */
+/** The picture's corner badge. */
 @Composable
 private fun StatusDot(status: String, modifier: Modifier = Modifier) {
     Box(modifier.size(26.dp).background(MaterialTheme.colorScheme.surfaceContainerLow, CircleShape).padding(4.dp)
-        .clip(CircleShape).background(statusColor(status)))
-}
-
-@Composable
-private fun StatusLabel(status: String) {
-    Row(
-        Modifier.padding(top = 6.dp).semantics(mergeDescendants = true) { contentDescription = statusName(status) },
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(8.dp).clip(CircleShape).background(statusColor(status)))
-        Text(statusName(status), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-    }
+        .clip(CircleShape).background(statusColor(status))
+        .semantics { contentDescription = statusName(status) })
 }
