@@ -103,7 +103,8 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 /** The conversations, with the settings over them while those are open. */
 @Composable
 internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: ChatController?) {
-    // The screen over the list, if any, and the user's own sheet.
+    // The user's own sheet, and the screen opened from it, if any. The sheet counts as open under that screen, so that
+    // Back from there returns to it.
     var page by rememberSaveable { mutableStateOf<DirectoryPage?>(null) }
     var youOpen by rememberSaveable { mutableStateOf(false) }
     // The user's status, which other devices and the server change too.
@@ -133,11 +134,8 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
             null -> {}
         }
     }
-    if (youOpen) {
-        val go = { to: DirectoryPage ->
-            youOpen = false
-            page = to
-        }
+    if (youOpen && page == null) {
+        val go = { to: DirectoryPage -> page = to }
         YouSheet(
             chat, state,
             onDismiss = { youOpen = false },

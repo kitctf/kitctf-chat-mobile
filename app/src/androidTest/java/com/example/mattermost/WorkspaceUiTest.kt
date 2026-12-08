@@ -13,6 +13,7 @@ import androidx.compose.ui.test.swipe
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.action.ViewActions.replaceText
 import androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom
+import androidx.test.espresso.Espresso
 import androidx.test.filters.MediumTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -73,7 +74,10 @@ class WorkspaceUiTest : WorkspaceTestCase() {
         compose.onNodeWithText("@tester").performClick()
         compose.onNodeWithText("Settings").performScrollTo().performClick()
         compose.onNodeWithText("Signed in as @tester").assertIsDisplayed()
+        // Back to the sheet the settings were opened from, and from there to the channels.
         compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Sign out").performScrollTo().assertIsDisplayed()
+        Espresso.pressBack()
         compose.onNodeWithText("Alpha").assertIsDisplayed()
     }
 

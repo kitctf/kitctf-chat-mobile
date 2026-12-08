@@ -120,6 +120,17 @@ class AccountSettingsUiTest : WorkspaceTestCase() {
     }
 
     @Test
+    fun backFromAPageReturnsToTheSheet() {
+        launchWorkspace(respond = ::account)
+        openSheet()
+        for (row in listOf("Edit profile", "Notifications", "Settings")) {
+            compose.onNodeWithText(row).performScrollTo().performClick()
+            compose.onNodeWithContentDescription("Back").performClick()
+            waitForText("Set a status")
+        }
+    }
+
+    @Test
     fun savesTheNickname() {
         launchWorkspace(respond = ::account)
         openSheet()
