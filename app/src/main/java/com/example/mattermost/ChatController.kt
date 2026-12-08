@@ -95,6 +95,7 @@ internal class ChatController(
     private val updateChannel: (String, (Channel) -> Channel) -> Boolean,
     // The user has read a channel, or a followed thread named by its root post; its notification can go.
     private val onRead: (conversation: String) -> Unit = {},
+    private val onSeen: (conversation: String, postId: String) -> Unit = { _, _ -> },
     // A message has just been posted, by anyone, anywhere.
     private val onMessage: (LiveEvent.Posted) -> Unit = {},
 ) {
@@ -2263,14 +2264,16 @@ internal class ChatController(
     }
 
     /**
-     * The start of the thread [target] is on screen, so the user has seen the channel message it hangs off. Marks
-     * the channel read if nothing else there is unread: the server can't mark a single message.
+     * The start of the thread [target] is on screen, so the user has seen the channel message it hangs off. Takes
+     * down a notification that is only about that message, and marks the channel read if nothing else there is
+     * unread: the server can't mark a single message.
      */
     fun markRootVisible(target: ChatTarget) {
         val root = target.root ?: return
         val channel = target.channel
         if (closed || media != null || this.target?.key != target.key) return
         if (channel.id in heldUnread || target.key in heldUnread) return
+        onSeen(channel.id, root.id)
         if (!reading.add(channel.id)) return
         scope.launch {
             io {

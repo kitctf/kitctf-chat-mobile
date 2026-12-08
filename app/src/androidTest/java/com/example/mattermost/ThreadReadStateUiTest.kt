@@ -1,16 +1,21 @@
 package com.example.mattermost
 
+import android.Manifest
+import android.app.NotificationManager
+import android.content.pm.PackageManager
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.filters.MediumTest
+import androidx.test.filters.SdkSuppress
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 @MediumTest
@@ -116,5 +121,29 @@ class ThreadReadStateUiTest : WorkspaceTestCase() {
         compose.waitUntil(10_000) { "unread" in requests }
         Thread.sleep(1_000)
         assertFalse("POST /channels/members/me/view" in requests)
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 33)
+    fun seeingAThreadsStartDismissesANotificationOfOnlyItsMessage() {
+        assumeTrue("Grant the test APK notification access with -PgrantUiTestPermissions",
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        fun notified(tag: String) = manager.activeNotifications.any { it.tag == tag }
+        fun push(channel: String, id: String) = PushHandler.handle(context, mapOf("type" to "message",
+            "channel_id" to channel, "channel_name" to channel, "post_id" to id, "sender_id" to "other",
+            "sender_name" to "other", "message" to "other: $id"))
+        launchWorkspace(respond = channelWithUnread("later", "root"))
+        Notifier.cancelAll(context)
+        try {
+            push("alpha", "root")
+            push("bravo", "elsewhere")
+            compose.waitUntil(5_000) { notified("alpha") && notified("bravo") }
+            openThreadFromInbox()
+            compose.waitUntil(10_000) { !notified("alpha") }
+            assertTrue(notified("bravo"))
+        } finally {
+            Notifier.cancelAll(context)
+        }
     }
 }

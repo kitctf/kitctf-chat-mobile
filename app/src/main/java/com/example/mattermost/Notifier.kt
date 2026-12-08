@@ -34,6 +34,7 @@ internal object Notifier {
     private const val ID = 1
     private const val KEY = "conversation"
     private const val CHANNEL_ID = "channel_id"
+    private const val SHOWN_POSTS = "post_ids"
     private const val HANDLED = "mattermost_notified"
     private const val POSTS = "posts"
     private const val KEPT_POSTS = 200
@@ -97,7 +98,9 @@ internal object Notifier {
             .build()
         style.addMessage(push.text.ifBlank { "New message" }, System.currentTimeMillis(), sender)
 
+        val posts = existing?.extras?.getStringArrayList(SHOWN_POSTS).orEmpty() + push.postId
         val builder = base(context, push, key)
+            .addExtras(android.os.Bundle().apply { putStringArrayList(SHOWN_POSTS, ArrayList(posts)) })
             .setContentTitle(title)
             .setStyle(style)
             .setLargeIcon(if (direct) avatar else null)
@@ -129,6 +132,12 @@ internal object Notifier {
         manager.cancel(key, ID)
         // Android takes the notification down a moment later, so the list may still have it.
         summarise(context, manager, except = key)
+    }
+
+    /** Takes down the notification of the conversation [key] if the message [postId] is all it is about. */
+    fun cancelIfOnly(context: Context, key: String, postId: String) {
+        val shown = conversations(context).firstOrNull { it.tag == key }?.notification ?: return
+        if (shown.extras.getStringArrayList(SHOWN_POSTS) == listOf(postId)) cancel(context, key)
     }
 
     fun cancelAll(context: Context) {

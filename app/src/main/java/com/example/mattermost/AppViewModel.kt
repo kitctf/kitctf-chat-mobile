@@ -461,6 +461,7 @@ internal class AppViewModel(
             knownChannels = { (screen as? Screen.Channels)?.channels.orEmpty() },
             onUnauthorized = { expire(active) },
             onRead = { conversation -> Notifier.cancel(context, conversation) },
+            onSeen = { conversation, post -> Notifier.cancelIfOnly(context, conversation, post) },
             onMessage = { post ->
                 viewModelScope.launch(notifying) { LiveNotifications.handle(context, api, active, user, post) }
             },
