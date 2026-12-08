@@ -75,13 +75,15 @@ internal class CallSession(
     private var received = 0L
     private var reconnecting: Job? = null
     private var lostSince = 0L
-    private var ended = false
+    @Volatile private var ended = false
     private var left = false
     private var signalledOpen = false
 
     private var peer: PeerConnection? = null
     private var data: DataChannel? = null
     private var pingJob: Job? = null
+    /** Keeps the data channel from being disposed under a ping that is using it. */
+    private val channelLock = Any()
     private var negotiated = false
     private var source: org.webrtc.AudioSource? = null
     private var track: AudioTrack? = null
@@ -467,12 +469,16 @@ internal class CallSession(
 
     private fun startPings() {
         if (pingJob?.isActive == true) return
-        pingJob = scope.launch {
+        // Off the main thread: asking the data channel anything waits for WebRTC's network thread, which on some
+        // phones stalls for over a second at a time.
+        pingJob = scope.launch(Dispatchers.IO) {
             while (!ended) {
                 delay(1_000)
-                val channel = data ?: return@launch
-                if (channel.isOpen()) runCatching {
-                    channel.send(DataChannel.Buffer(ByteBuffer.wrap(Msgpack.encode(DC_PING)), true))
+                synchronized(channelLock) {
+                    val channel = data ?: return@launch
+                    if (channel.isOpen()) runCatching {
+                        channel.send(DataChannel.Buffer(ByteBuffer.wrap(Msgpack.encode(DC_PING)), true))
+                    }
                 }
             }
         }
@@ -545,15 +551,17 @@ internal class CallSession(
         socket?.close(1000, null)
         socket = null
         runCatching { sender?.setTrack(null, false) }
-        runCatching { data?.unregisterObserver() }
-        runCatching { data?.close() }
-        runCatching { data?.dispose() }
+        synchronized(channelLock) {
+            runCatching { data?.unregisterObserver() }
+            runCatching { data?.close() }
+            runCatching { data?.dispose() }
+            data = null
+        }
         runCatching { peer?.close() }
         runCatching { peer?.dispose() }
         runCatching { track?.dispose() }
         runCatching { source?.dispose() }
         peer = null
-        data = null
         track = null
         source = null
         sender = null
