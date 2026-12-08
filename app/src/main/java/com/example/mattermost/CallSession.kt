@@ -89,6 +89,9 @@ internal class CallSession(
     private var track: AudioTrack? = null
     private var sender: RtpSender? = null
     private var micOn = false
+    /** What the user last asked of the microphone. It can only be switched on once the connection is up. */
+    private var micWanted = false
+    private var channelOpen = false
     private var lockAnswer: CompletableDeferred<Boolean>? = null
     private val pendingCandidates = mutableListOf<IceCandidate>()
     private val receivers = mutableListOf<RtpReceiver>()
@@ -268,7 +271,12 @@ internal class CallSession(
                 channel.registerObserver(object : DataChannel.Observer {
                     override fun onBufferedAmountChange(previous: Long) {}
                     override fun onStateChange() {
-                        scope.launch { if (channel.isOpen()) startPings() }
+                        scope.launch {
+                            if (!channel.isOpen()) return@launch
+                            startPings()
+                            channelOpen = true
+                            if (micWanted && !micOn) setMuted(false)
+                        }
                     }
 
                     override fun onMessage(buffer: DataChannel.Buffer) {
@@ -493,6 +501,7 @@ internal class CallSession(
 
     /** Starts sending the microphone, or stops. The first time takes a new offer, which the lock orders. */
     fun setMuted(muted: Boolean) {
+        micWanted = !muted
         work.trySend {
             val connection = peer
             if (muted) {
@@ -500,7 +509,9 @@ internal class CallSession(
                 micOn = false
                 scope.launch { send("mute") }
             } else {
-                if (connection == null) return@trySend
+                // Asked too early: it is switched on when the connection is up. Waiting here would hold up
+                // the signalling that brings it up.
+                if (connection == null || !channelOpen) return@trySend
                 if (track == null) {
                     val audio = factory(context).createAudioSource(MediaConstraints())
                     source = audio
