@@ -243,6 +243,12 @@ internal class ChatController(
     var info: ChannelInfo? by mutableStateOf(null)
         private set
     private var infoJob: Job? = null
+    /** The user's status, profile and notification settings. */
+    val settings: AccountSettings by lazy {
+        AccountSettings(api, session, me, scope, ::handleExpired, ::showNotice,
+            channelMuted = { id, muted -> updateChannel(id) { it.copy(muted = muted, unread = it.unread && !muted) } },
+            directoryChanged = onDirectoryChanged)
+    }
     /** A message to a whole channel waiting for the user to confirm it. */
     internal class PingConfirm(val target: ChatTarget, val mentions: List<String>, val people: Int, val timezones: Int,
         val asMessage: Boolean)

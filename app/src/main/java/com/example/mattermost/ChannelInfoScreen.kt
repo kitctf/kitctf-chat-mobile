@@ -28,6 +28,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -38,6 +42,11 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun ChannelInfoScreen(chat: ChatController, info: ChannelInfo) {
     val channel = info.channel
+    var choosingNotifications by rememberSaveable(channel.id) { mutableStateOf(false) }
+    if (choosingNotifications) {
+        ChannelNotifyScreen(chat, channel) { choosingNotifications = false }
+        return
+    }
     Scaffold(topBar = {
         TopAppBar(
             navigationIcon = { BackButton(chat::back) },
@@ -68,6 +77,17 @@ internal fun ChannelInfoScreen(chat: ChatController, info: ChannelInfo) {
                     if (channel.purpose.isNotBlank()) Text(channel.purpose, Modifier.padding(top = 4.dp),
                         textAlign = TextAlign.Center)
                 }
+            }
+            item(key = "notifications") {
+                ListItem(
+                    modifier = Modifier.clickable { choosingNotifications = true },
+                    leadingContent = { Icon(AppIcons.Notifications, null) },
+                    headlineContent = { Text("Notifications") },
+                    supportingContent = {
+                        val muted = chat.settings.channel?.takeIf { it.first == channel.id }?.second?.muted ?: channel.muted
+                        Text(if (muted) "Muted" else "Mute, mentions and threads")
+                    },
+                )
             }
             info.error?.let { item { ErrorMessage(it, Modifier.padding(16.dp)) { chat.openInfo(channel) } } }
             if (channel.header.isNotBlank()) item(key = "header") {

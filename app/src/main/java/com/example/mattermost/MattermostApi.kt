@@ -345,13 +345,100 @@ internal class MattermostApi {
     }
 
     /** Mutes [channel], so that only mentions mark it unread, as the web app does, or unmutes it. */
-    fun setMuted(session: Session, me: Person, channel: Channel, muted: Boolean) {
-        val props = JSONObject().put("channel_id", channel.id).put("user_id", me.id)
-            .put("mark_unread", if (muted) "mention" else "all")
+    fun setMuted(session: Session, me: Person, channel: Channel, muted: Boolean) =
+        setChannelNotify(session, me, channel, mapOf("mark_unread" to if (muted) "mention" else "all"))
+
+    /** Changes [changes] of what the user set for [channel]; the rest stays. */
+    fun setChannelNotify(session: Session, me: Person, channel: Channel, changes: Map<String, String>) {
+        val props = JSONObject(changes).put("channel_id", channel.id).put("user_id", me.id)
         request(session.server.address,
             "/channels/${Uri.encode(channel.id)}/members/${Uri.encode(me.id)}/notify_props", session.token,
             props.toString().toRequestBody(json), method = "PUT")
     }
+
+    fun channelNotify(session: Session, channelId: String): Map<String, String> =
+        strings(JSONObject(request(session, "/channels/${Uri.encode(channelId)}/members/me"))
+            .optJSONObject("notify_props"))
+
+    fun notifyPreferences(session: Session): NotifyPreferences {
+        val user = JSONObject(request(session, "/users/me"))
+        val config = JSONObject(request(session, "/config/client?format=old"))
+        return NotifyPreferences(
+            userId = user.getString("id"),
+            username = user.getString("username"),
+            firstName = user.optString("first_name"),
+            props = strings(user.optJSONObject("notify_props")),
+            emailOffered = config.optString("SendEmailNotifications") == "true",
+        )
+    }
+
+    /** Saves all of [preferences]: what the map leaves out, the server forgets. */
+    fun saveNotifyPreferences(session: Session, preferences: NotifyPreferences) {
+        val patch = JSONObject().put("notify_props", JSONObject(preferences.props))
+        request(session.server.address, "/users/${Uri.encode(preferences.userId)}/patch", session.token,
+            patch.toString().toRequestBody(json), method = "PUT")
+    }
+
+    fun account(session: Session): Account {
+        val user = JSONObject(request(session, "/users/me"))
+        val status = JSONObject(request(session, "/users/me/status"))
+        val config = JSONObject(request(session, "/config/client?format=old"))
+        val recent = JSONArray(request(session, "/users/me/preferences")).objects { it }
+            .firstOrNull { it.optString("category") == "custom_status" && it.optString("name") == "recent_custom_statuses" }
+            ?.let { runCatching { JSONArray(it.optString("value")).objects(::ownStatus) }.getOrNull() }
+        return Account(
+            id = user.getString("id"),
+            username = user.getString("username"),
+            fullName = listOf(user.optString("first_name"), user.optString("last_name"))
+                .filter { it.isNotBlank() }.joinToString(" "),
+            email = user.optString("email"),
+            nickname = user.optString("nickname"),
+            position = user.optString("position"),
+            status = status.optString("status").ifBlank { "offline" },
+            dndUntil = status.optLong("dnd_end_time") * 1000,
+            custom = runCatching { JSONObject(user.optJSONObject("props")?.optString("customStatus").orEmpty()) }
+                .getOrNull()?.let(::ownStatus),
+            recent = recent.orEmpty().filterNotNull(),
+            nicknameShown = config.optString("TeammateNameDisplay") == "nickname_full_name",
+            customOffered = config.optString("EnableCustomUserStatuses") == "true",
+        )
+    }
+
+    private fun ownStatus(row: JSONObject): OwnStatus? {
+        val emoji = row.optString("emoji")
+        val text = row.optString("text")
+        if (emoji.isBlank() && text.isBlank()) return null
+        return OwnStatus(emoji, text, parseIsoTime(row.optString("expires_at")), row.optString("duration"))
+    }
+
+    /** Sets the user's status; Do not disturb lasts until [dndUntil], or until it is changed if that is 0. */
+    fun setStatus(session: Session, userId: String, status: String, dndUntil: Long) {
+        val body = JSONObject().put("user_id", userId).put("status", status)
+        if (dndUntil > 0) body.put("dnd_end_time", dndUntil / 1000)
+        request(session.server.address, "/users/${Uri.encode(userId)}/status", session.token,
+            body.toString().toRequestBody(json), method = "PUT")
+    }
+
+    fun setCustomStatus(session: Session, status: OwnStatus) {
+        val body = JSONObject().put("emoji", status.emoji).put("text", status.text).put("duration", status.duration)
+        if (status.expires > 0) body.put("expires_at", isoTime(status.expires))
+        request(session.server.address, "/users/me/status/custom", session.token,
+            body.toString().toRequestBody(json), method = "PUT")
+    }
+
+    fun clearCustomStatus(session: Session) {
+        request(session.server.address, "/users/me/status/custom", session.token, method = "DELETE")
+    }
+
+    fun saveProfile(session: Session, userId: String, nickname: String, position: String) {
+        val patch = JSONObject().put("nickname", nickname).put("position", position)
+        // The answer is the user as they are now, whose name the app shows from here on.
+        person(JSONObject(request(session.server.address, "/users/${Uri.encode(userId)}/patch", session.token,
+            patch.toString().toRequestBody(json), method = "PUT")))
+    }
+
+    private fun strings(props: JSONObject?): Map<String, String> =
+        props?.keys()?.asSequence()?.associateWith { props.optString(it) }.orEmpty()
 
     /** The peers of closed direct messages and the ids of closed group messages. */
     private fun closedConversations(session: Session): Set<String> =

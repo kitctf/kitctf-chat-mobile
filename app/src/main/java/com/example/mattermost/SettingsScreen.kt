@@ -32,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,7 +47,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 /** What belongs to the app and this sign-in rather than to a conversation. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SettingsScreen(model: AppViewModel, username: String, onClose: () -> Unit) {
+internal fun SettingsScreen(model: AppViewModel, chat: ChatController?, username: String, onClose: () -> Unit) {
     val context = LocalContext.current
     BackHandler(onBack = onClose)
     // Allowing links happens in Android's settings, so it is looked at again on coming back from there.
@@ -54,6 +55,11 @@ internal fun SettingsScreen(model: AppViewModel, username: String, onClose: () -
     LifecycleResumeEffect(Unit) {
         linksNeedApproval = chatLinksNeedApproval(context)
         onPauseOrDispose {}
+    }
+    var choosingNotifications by rememberSaveable { mutableStateOf(false) }
+    if (choosingNotifications && chat != null) {
+        NotifyPreferencesScreen(chat) { choosingNotifications = false }
+        return
     }
     val server = BuildConfig.DEFAULT_SERVER.substringAfter("://")
     Scaffold(topBar = {
@@ -69,17 +75,26 @@ internal fun SettingsScreen(model: AppViewModel, username: String, onClose: () -
                     "Allow $server links under Open by default",
                 ) { openLinkSettings(context) }
             }
-            if (Push.available || BuildConfig.DEBUG) SettingsGroup("Notifications") {
-                SettingRow(
-                    AppIcons.Notifications, "Notification settings",
-                    "Allow or silence this app's notifications",
-                ) { Push.openSettings(context) }
-                HorizontalDivider(Modifier.padding(start = 72.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                SettingRow(
-                    rememberVectorPainter(Icons.Filled.Refresh), "Re-register notifications",
-                    "Re-register with Firebase Cloud Messaging",
-                    onClick = model::registerNotifications,
-                )
+            SettingsGroup("Notifications") {
+                val registers = Push.available || BuildConfig.DEBUG
+                if (chat != null) {
+                    SettingRow(AppIcons.Mention, "Notify me about", "Messages, mentions and threads") {
+                        choosingNotifications = true
+                    }
+                    if (registers) HorizontalDivider(Modifier.padding(start = 72.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                }
+                if (registers) {
+                    SettingRow(
+                        AppIcons.Notifications, "Android notification settings",
+                        "Sounds, and whether this app may notify at all",
+                    ) { Push.openSettings(context) }
+                    HorizontalDivider(Modifier.padding(start = 72.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingRow(
+                        rememberVectorPainter(Icons.Filled.Refresh), "Re-register notifications",
+                        "Re-register with Firebase Cloud Messaging",
+                        onClick = model::registerNotifications,
+                    )
+                }
             }
             if (username.isNotBlank()) SettingsGroup("Account") {
                 ListItem(
@@ -114,7 +129,7 @@ internal fun SettingsScreen(model: AppViewModel, username: String, onClose: () -
 
 /** A heading over rows that sit together on one surface. */
 @Composable
-private fun SettingsGroup(title: String, content: @Composable () -> Unit) {
+internal fun SettingsGroup(title: String, content: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             title,

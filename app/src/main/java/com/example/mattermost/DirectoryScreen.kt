@@ -100,11 +100,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.lifecycle.compose.LifecycleResumeEffect
 
 /** The conversations, with the settings over them while those are open. */
 @Composable
 internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: ChatController?) {
-    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    // The screen over the list, if any, and the user's own sheet.
+    var page by rememberSaveable { mutableStateOf<DirectoryPage?>(null) }
+    var youOpen by rememberSaveable { mutableStateOf(false) }
+    // The user's status, which other devices and the server change too.
+    LifecycleResumeEffect(chat) {
+        chat?.settings?.load()
+        onPauseOrDispose {}
+    }
     model.pushStatus?.let { status ->
         AlertDialog(
             onDismissRequest = model::dismissPushStatus,
@@ -115,16 +125,39 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
     }
     // The list stays where it was, and is left out of what accessibility services read while the settings cover it.
     Box(Modifier.fillMaxSize()) {
-        Box(if (settingsOpen) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {
-            DirectoryList(state, model, chat, onOpenSettings = { settingsOpen = true })
+        Box(if (page != null) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {
+            DirectoryList(state, model, chat, onOpenSettings = { page = DirectoryPage.Settings }, onOpenYou = { youOpen = true })
         }
-        if (settingsOpen) SettingsScreen(model, state.username) { settingsOpen = false }
+        val close = { page = null }
+        when (page) {
+            DirectoryPage.Settings -> SettingsScreen(model, chat, state.username, close)
+            DirectoryPage.Status -> if (chat != null) CustomStatusScreen(chat, close)
+            DirectoryPage.Profile -> if (chat != null) ProfileEditScreen(chat, close)
+            DirectoryPage.Notifications -> if (chat != null) NotifyPreferencesScreen(chat, close)
+            null -> {}
+        }
+    }
+    if (youOpen && chat != null) {
+        val go = { to: DirectoryPage ->
+            youOpen = false
+            page = to
+        }
+        YouSheet(chat, state.username, onDismiss = { youOpen = false }, onSetStatus = { go(DirectoryPage.Status) },
+            onEditProfile = { go(DirectoryPage.Profile) }, onNotifications = { go(DirectoryPage.Notifications) })
     }
 }
 
+private enum class DirectoryPage { Settings, Status, Profile, Notifications }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DirectoryList(state: Screen.Channels, model: AppViewModel, chat: ChatController?, onOpenSettings: () -> Unit) {
+private fun DirectoryList(
+    state: Screen.Channels,
+    model: AppViewModel,
+    chat: ChatController?,
+    onOpenSettings: () -> Unit,
+    onOpenYou: () -> Unit,
+) {
     var menuOpen by remember { mutableStateOf(false) }
     var teamOpen by remember { mutableStateOf(false) }
     // Channels and direct messages in tabs of their own, in the categories of the user's sidebar. Without a team
@@ -193,11 +226,23 @@ private fun DirectoryList(state: Screen.Channels, model: AppViewModel, chat: Cha
                                     modifier = Modifier.weight(1f, fill = false))
                                 if (state.teams.size > 1) Icon(Icons.Filled.ArrowDropDown, null)
                             }
-                            if (state.username.isNotBlank()) Text(
-                                "@${state.username}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            if (state.username.isNotBlank()) Row {
+                                Text(
+                                    "@${state.username}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                ownStatusLine(chat?.settings?.account)?.let { (status, quiet) ->
+                                    Text(
+                                        " · $status",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (quiet) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
                         }
                         DropdownMenu(expanded = teamOpen, onDismissRequest = { teamOpen = false }) {
                             state.teams.forEach { team ->
@@ -241,6 +286,10 @@ private fun DirectoryList(state: Screen.Channels, model: AppViewModel, chat: Cha
                             MenuItem("Settings", rememberVectorPainter(Icons.Filled.Settings)) { pick(onOpenSettings) }
                         }
                     }
+                    if (chat != null) IconButton(
+                        onClick = onOpenYou,
+                        modifier = Modifier.semantics { contentDescription = "Your status and profile" },
+                    ) { Avatar(state.username, chat.settings.userId, 30.dp) }
                 },
             )
             if (tabbed) ConversationTabs(tabs, if (reordering) tab else pager.currentPage) { tab = it }
