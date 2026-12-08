@@ -16,6 +16,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -27,11 +29,17 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -63,20 +71,28 @@ internal fun ownStatusLine(account: Account?): Pair<String, Boolean>? {
     return account.status.takeIf { it == "away" || it == "offline" }?.let { it to false }
 }
 
-/** The user's own sheet: their status, and the way to their profile and notifications. */
+/**
+ * The user's own sheet: their team, status and profile, what notifies them, the app's settings and signing out.
+ * Without [chat], which has what the server says about the user, it only holds what works without it.
+ */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun YouSheet(
-    chat: ChatController,
-    username: String,
+    chat: ChatController?,
+    state: Screen.Channels,
     onDismiss: () -> Unit,
+    onTeam: (Team) -> Unit,
     onSetStatus: () -> Unit,
     onEditProfile: () -> Unit,
     onNotifications: () -> Unit,
+    onSettings: () -> Unit,
+    onSignOut: () -> Unit,
 ) {
-    val settings = chat.settings
-    LaunchedEffect(settings) { settings.load() }
-    val account = settings.account
+    val username = state.username
+    val settings = chat?.settings
+    LaunchedEffect(settings) { settings?.load() }
+    val account = settings?.account
+    var leaving by remember { mutableStateOf(false) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -86,14 +102,24 @@ internal fun YouSheet(
             val name = account?.nickname?.ifBlank { null } ?: account?.fullName?.ifBlank { null } ?: username
             Row(Modifier.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Avatar(name, settings.userId, 56.dp)
+                Avatar(name, settings?.userId ?: username, 56.dp, picture = settings != null)
                 Column {
                     Text(name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("@$username", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            if (account == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(24.dp))
-            else {
+            if (state.teams.size > 1) {
+                Text("Team", Modifier.padding(start = 24.dp, top = 16.dp), style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary)
+                for (team in state.teams) {
+                    val current = team.id == state.team?.id
+                    SheetRow(team.name, { RadioButton(selected = current, onClick = null) }, enabled = !state.busy) {
+                        if (current) onDismiss() else onTeam(team)
+                    }
+                }
+            }
+            if (settings != null && account == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(24.dp))
+            else if (settings != null && account != null) {
                 if (account.customOffered) CustomStatusRow(account, onSetStatus, settings::clearCustomStatus)
                 val dnd = account.doNotDisturb(System.currentTimeMillis())
                 Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
@@ -123,10 +149,21 @@ internal fun YouSheet(
                 }
             }
             HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-            SheetRow("Edit profile", { Icon(Icons.Filled.Edit, null) }, onEditProfile)
-            SheetRow("Notifications", { Icon(AppIcons.Notifications, null) }, onNotifications)
+            if (settings != null) {
+                SheetRow("Edit profile", { Icon(Icons.Filled.Edit, null) }, onClick = onEditProfile)
+                SheetRow("Notifications", { Icon(AppIcons.Notifications, null) }, onClick = onNotifications)
+            }
+            SheetRow("Settings", { Icon(Icons.Filled.Settings, null) }, onClick = onSettings)
+            SheetRow("Sign out", { Icon(AppIcons.Logout, null) }, enabled = !state.busy) { leaving = true }
         }
     }
+    // Asked first, as the row is easy to hit and signing in again means going through SSO.
+    if (leaving) AlertDialog(
+        onDismissRequest = { leaving = false },
+        title = { Text("Sign out?") },
+        confirmButton = { TextButton(onClick = onSignOut) { Text("Sign out") } },
+        dismissButton = { TextButton(onClick = { leaving = false }) { Text("Cancel") } },
+    )
 }
 
 @Composable
@@ -152,11 +189,11 @@ private fun CustomStatusRow(account: Account, set: () -> Unit, clear: () -> Unit
 }
 
 @Composable
-private fun SheetRow(title: String, icon: @Composable () -> Unit, onClick: () -> Unit) {
+private fun SheetRow(title: String, icon: @Composable () -> Unit, enabled: Boolean = true, onClick: () -> Unit) {
     ListItem(
         headlineContent = { Text(title) },
         leadingContent = icon,
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.clickable(onClick = onClick).padding(horizontal = 8.dp),
+        modifier = Modifier.clickable(enabled = enabled, onClick = onClick).padding(horizontal = 8.dp),
     )
 }

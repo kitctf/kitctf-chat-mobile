@@ -65,7 +65,7 @@ class NavigationCompletionUiTest : WorkspaceTestCase() {
             }
         }
         waitForText("Bravo")
-        compose.onNodeWithContentDescription("More options").performClick()
+        compose.onNodeWithContentDescription("New").performClick()
         compose.onNodeWithText("Browse channels").performClick()
         waitForText("pwn")
         compose.onNodeWithText("pwn").performClick()
@@ -94,7 +94,8 @@ class NavigationCompletionUiTest : WorkspaceTestCase() {
             }
         }
         waitForText("Bravo")
-        compose.onNodeWithContentDescription("New direct message").performClick()
+        compose.onNodeWithContentDescription("New").performClick()
+        compose.onNodeWithText("New direct message").performClick()
         waitForText("Find a person")
         compose.onNodeWithText("Find a person").performTextInput("bob")
         waitForText("Bob Builder")

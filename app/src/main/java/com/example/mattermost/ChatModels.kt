@@ -220,6 +220,8 @@ internal data class MessageSearch(
     val channelsError: Boolean = false,
     val joining: String? = null,
     val showAllChannels: Boolean = false,
+    // Opened from the threads, which Back returns to.
+    val fromThreads: Boolean = false,
 )
 
 // userId is empty for @here, @channel and @all.

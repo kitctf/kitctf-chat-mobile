@@ -29,8 +29,8 @@ class AccountAndShareUiTest : WorkspaceTestCase() {
             } else null
         })
         waitForText("Bravo")
-        compose.onNodeWithContentDescription("More options").performClick()
-        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("@tester").performClick()
+        compose.onNodeWithText("Settings").performScrollTo().performClick()
         compose.onNodeWithText("Re-register with Firebase Cloud Messaging").assertIsDisplayed()
         compose.onNodeWithText("Re-register notifications").performClick()
         waitForText("This build has no notification service to register with.")

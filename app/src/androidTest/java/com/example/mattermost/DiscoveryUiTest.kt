@@ -48,28 +48,32 @@ class DiscoveryUiTest : WorkspaceTestCase() {
     }
 
     @Test
-    fun recentMentionsOpensSearchSurface() {
+    fun recentMentionsOpensFromThreadsAndGoesBackToThem() {
         launchWorkspace(respond = ::searchResponse)
         waitForText("Bravo")
-        compose.onNodeWithContentDescription("More options").performClick()
-        compose.onNodeWithText("Recent mentions").performClick()
+        compose.onNodeWithContentDescription("Threads").performClick()
+        compose.onNodeWithContentDescription("Recent mentions").performClick()
         waitForText("No mentions yet")
         compose.onNodeWithText("No mentions yet").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").performClick()
+        waitForText("Threads")
+        compose.onNodeWithText("Threads").assertIsDisplayed()
     }
 
     @Test
     fun browseChannelsShowsPublicChannelsAndNewDmOpensPersonSearch() {
         launchWorkspace(respond = ::discoveryResponse)
         waitForText("Bravo")
-        compose.onNodeWithContentDescription("More options").performClick()
+        compose.onNodeWithContentDescription("New").performClick()
         compose.onNodeWithText("Browse channels").performClick()
         waitForText("Browse channels")
         waitForText("pwn")
         compose.onNodeWithText("pwn").assertIsDisplayed()
         compose.onNodeWithText("Cancel").performClick()
 
-        compose.onNodeWithContentDescription("New direct message").performClick()
-        waitForText("New direct message")
+        compose.onNodeWithContentDescription("New").performClick()
+        compose.onNodeWithText("New direct message").performClick()
+        waitForText("Find a person")
         compose.onNodeWithText("Find a person").assertIsDisplayed()
     }
 

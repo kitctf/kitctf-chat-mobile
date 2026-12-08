@@ -696,7 +696,11 @@ internal class ChatController(
             }
             inboxOpen -> inboxOpen = false
             catchUp != null -> closeCatchUp()
-            messageSearch != null -> closeMessageSearch()
+            messageSearch != null -> {
+                val threads = messageSearch?.fromThreads == true
+                closeMessageSearch()
+                if (threads) openInbox()
+            }
             share != null -> cancelShare()
         }
     }
@@ -759,8 +763,9 @@ internal class ChatController(
     /** Searches for messages that mention the user, like Mattermost's Recent mentions. */
     fun openRecentMentions() {
         if (inboxTeam == null || closed) return
+        val fromThreads = inboxOpen
         inboxOpen = false
-        messageSearch = MessageSearch(query = "@${me.username}")
+        messageSearch = MessageSearch(query = "@${me.username}", fromThreads = fromThreads)
         submitMessageSearch()
     }
 

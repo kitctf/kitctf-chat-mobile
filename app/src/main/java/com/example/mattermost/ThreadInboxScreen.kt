@@ -54,6 +54,7 @@ internal fun ThreadInboxScreen(chat: ChatController, channels: List<Channel>) {
             navigationIcon = { BackButton(chat::back) },
             title = { Text("Threads", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             actions = {
+                IconButton(onClick = chat::openRecentMentions) { Icon(AppIcons.Mention, "Recent mentions") }
                 IconButton(onClick = { confirming = true }, enabled = inbox.unread > 0) {
                     Icon(AppIcons.MarkAllRead, "Mark all as read")
                 }

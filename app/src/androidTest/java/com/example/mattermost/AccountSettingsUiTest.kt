@@ -4,6 +4,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.filters.MediumTest
@@ -40,7 +42,7 @@ class AccountSettingsUiTest : WorkspaceTestCase() {
 
     private fun openSheet() {
         waitForText("Bravo")
-        compose.onNodeWithContentDescription("Your status and profile").performClick()
+        compose.onNodeWithText("@tester").performClick()
         waitForText("Set a status")
     }
 
@@ -84,6 +86,19 @@ class AccountSettingsUiTest : WorkspaceTestCase() {
         assertEquals("Playing a CTF", custom.getString("text"))
         assertEquals("today", custom.getString("duration"))
         assertTrue(custom.getString("expires_at").endsWith("Z"))
+    }
+
+    @Test
+    fun signsOutFromTheSheetAfterAsking() {
+        launchWorkspace(respond = ::account)
+        openSheet()
+        compose.onNodeWithText("Sign out").performScrollTo().performClick()
+        waitForText("Sign out?")
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Sign out").performScrollTo().performClick()
+        // The dialog's button, above the sheet's row of the same name.
+        compose.onAllNodesWithText("Sign out").onLast().performClick()
+        waitForText("Continue with KITCTF SSO")
     }
 
     @Test

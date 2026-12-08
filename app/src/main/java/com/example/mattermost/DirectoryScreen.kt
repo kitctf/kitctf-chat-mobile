@@ -27,7 +27,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.BadgedBox
@@ -45,7 +44,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -100,8 +98,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.lifecycle.compose.LifecycleResumeEffect
 
 /** The conversations, with the settings over them while those are open. */
@@ -126,7 +122,7 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
     // The list stays where it was, and is left out of what accessibility services read while the settings cover it.
     Box(Modifier.fillMaxSize()) {
         Box(if (page != null) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {
-            DirectoryList(state, model, chat, onOpenSettings = { page = DirectoryPage.Settings }, onOpenYou = { youOpen = true })
+            DirectoryList(state, model, chat, onOpenYou = { youOpen = true })
         }
         val close = { page = null }
         when (page) {
@@ -137,13 +133,27 @@ internal fun DirectoryScreen(state: Screen.Channels, model: AppViewModel, chat: 
             null -> {}
         }
     }
-    if (youOpen && chat != null) {
+    if (youOpen) {
         val go = { to: DirectoryPage ->
             youOpen = false
             page = to
         }
-        YouSheet(chat, state.username, onDismiss = { youOpen = false }, onSetStatus = { go(DirectoryPage.Status) },
-            onEditProfile = { go(DirectoryPage.Profile) }, onNotifications = { go(DirectoryPage.Notifications) })
+        YouSheet(
+            chat, state,
+            onDismiss = { youOpen = false },
+            onTeam = { team ->
+                youOpen = false
+                model.selectTeam(team)
+            },
+            onSetStatus = { go(DirectoryPage.Status) },
+            onEditProfile = { go(DirectoryPage.Profile) },
+            onNotifications = { go(DirectoryPage.Notifications) },
+            onSettings = { go(DirectoryPage.Settings) },
+            onSignOut = {
+                youOpen = false
+                model.signOut()
+            },
+        )
     }
 }
 
@@ -155,11 +165,9 @@ private fun DirectoryList(
     state: Screen.Channels,
     model: AppViewModel,
     chat: ChatController?,
-    onOpenSettings: () -> Unit,
     onOpenYou: () -> Unit,
 ) {
-    var menuOpen by remember { mutableStateOf(false) }
-    var teamOpen by remember { mutableStateOf(false) }
+    var newOpen by remember { mutableStateOf(false) }
     // Channels and direct messages in tabs of their own, in the categories of the user's sidebar. Without a team
     // there are only direct messages.
     val tabbed = state.team != null
@@ -215,12 +223,15 @@ private fun DirectoryList(
             TopAppBar(
                 expandedHeight = 56.dp,
                 title = {
-                    if (reordering) Text("Rearrange", maxLines = 1) else Box {
-                        Column(Modifier.clip(MaterialTheme.shapes.small).then(
-                            if (state.teams.size > 1 && !state.busy) Modifier.clickable(onClickLabel = "Switch team") {
-                                teamOpen = true
-                            } else Modifier,
-                        )) {
+                    // The user and their team, which open the sheet with everything that is about them and the app.
+                    if (reordering) Text("Rearrange", maxLines = 1) else Row(
+                        Modifier.clip(MaterialTheme.shapes.small)
+                            .clickable(onClickLabel = "Open your status and settings", onClick = onOpenYou),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Avatar(state.username, chat?.settings?.userId ?: state.username, 36.dp,
+                            Modifier.padding(end = 12.dp), picture = chat != null)
+                        Column {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(state.team?.name ?: "Mattermost", maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false))
@@ -244,14 +255,6 @@ private fun DirectoryList(
                                 }
                             }
                         }
-                        DropdownMenu(expanded = teamOpen, onDismissRequest = { teamOpen = false }) {
-                            state.teams.forEach { team ->
-                                DropdownMenuItem(text = { Text(team.name) }, onClick = {
-                                    teamOpen = false
-                                    model.selectTeam(team)
-                                })
-                            }
-                        }
                     }
                 },
                 actions = {
@@ -270,26 +273,6 @@ private fun DirectoryList(
                             Icon(AppIcons.Thread, if (unread > 0) "Threads, $unread unread" else "Threads")
                         }
                     }
-                    Box {
-                        IconButton(onClick = { menuOpen = true }, enabled = !state.busy) {
-                            Icon(Icons.Filled.MoreVert, "More options")
-                        }
-                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                            val pick = { action: () -> Unit ->
-                                menuOpen = false
-                                action()
-                            }
-                            if (chat != null && state.team != null) {
-                                MenuItem("Recent mentions", AppIcons.Mention) { pick(chat::openRecentMentions) }
-                                MenuItem("Browse channels", AppIcons.Channel) { pick(chat::openChannelBrowse) }
-                            }
-                            MenuItem("Settings", rememberVectorPainter(Icons.Filled.Settings)) { pick(onOpenSettings) }
-                        }
-                    }
-                    if (chat != null) IconButton(
-                        onClick = onOpenYou,
-                        modifier = Modifier.semantics { contentDescription = "Your status and profile" },
-                    ) { Avatar(state.username, chat.settings.userId, 30.dp) }
                 },
             )
             if (tabbed) ConversationTabs(tabs, if (reordering) tab else pager.currentPage) { tab = it }
@@ -297,11 +280,25 @@ private fun DirectoryList(
             chat?.share?.let { share -> ShareBanner(share, chat) }
         } },
         floatingActionButton = {
-            if (chat != null && chat.share == null && !reordering) FloatingActionButton(
-                onClick = chat::startSearch,
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            ) { Icon(AppIcons.NewMessage, "New direct message") }
+            if (chat != null && chat.share == null && !reordering) Box {
+                // Without a team there are no channels to browse, so the button starts a direct message at once.
+                val browse = state.team != null
+                FloatingActionButton(
+                    onClick = { if (browse) newOpen = true else chat.startSearch() },
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ) { Icon(AppIcons.NewMessage, if (browse) "New" else "New direct message") }
+                DropdownMenu(expanded = newOpen, onDismissRequest = { newOpen = false }) {
+                    MenuItem("New direct message", AppIcons.NewMessage) {
+                        newOpen = false
+                        chat.startSearch()
+                    }
+                    MenuItem("Browse channels", AppIcons.Channel) {
+                        newOpen = false
+                        chat.openChannelBrowse()
+                    }
+                }
+            }
         },
     ) { padding ->
         PullToRefreshBox(
