@@ -1017,6 +1017,9 @@ internal class MattermostApi {
                         "post_deleted" -> trySend(LiveEvent.PostChanged(postIn(data), true,
                             LiveEvent.Changed(channel, true, reconcile = true)))
                         "open_dialog" -> trySend(LiveEvent.DialogOpened)
+                        "emoji_added" -> data?.optString("emoji")
+                            ?.let { runCatching { JSONObject(it) }.getOrNull() }
+                            ?.let { trySend(LiveEvent.EmojiAdded(CustomEmoji(it.optString("id"), it.optString("name")))) }
                         "reaction_added", "reaction_removed" -> trySend(LiveEvent.Changed(channel, false))
                         "ephemeral_message" -> data?.optString("post")
                             ?.let { runCatching { JSONObject(it) }.getOrNull() }

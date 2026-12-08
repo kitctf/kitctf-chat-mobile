@@ -1256,12 +1256,21 @@ internal class ChatController(
 
     fun isMe(userId: String): Boolean = userId == me.id
 
-    fun loadEmoji(assets: AssetManager) {
-        scope.launch {
-            io { EmojiTable.load(assets) }.onSuccess { emojis = emojis.copy(table = it) }
+    private var customEmojiJob: Job? = null
+
+    private fun loadCustomEmoji() {
+        if (customEmojiJob?.isActive == true) return
+        customEmojiJob = scope.launch {
             io { api.customEmoji(session) }
                 .onSuccess { list -> emojis = emojis.copy(custom = list.associateBy { it.name }) }
                 .onFailure { handleExpired(it) }
+        }
+    }
+
+    fun loadEmoji(assets: AssetManager) {
+        loadCustomEmoji()
+        scope.launch {
+            io { EmojiTable.load(assets) }.onSuccess { emojis = emojis.copy(table = it) }
             io { api.recentEmoji(session, me) }.onSuccess { usage ->
                 recentUsage = usage
                 recentEmoji = usage.asReversed().map { it.first }
@@ -2140,6 +2149,8 @@ internal class ChatController(
                         LiveEvent.Connected -> {
                             liveConnected = true
                             Calls.refresh()
+                            // Some may have been added while nothing was listening.
+                            loadCustomEmoji()
                             backoff = 1_000L
                             scheduleSync(directory = true, channel = true, threads = true, reconcile = true)
                         }
@@ -2155,6 +2166,7 @@ internal class ChatController(
                         )
                         is LiveEvent.Posted -> onPosted(event)
                         is LiveEvent.Call -> Calls.onLive(event)
+                        is LiveEvent.EmojiAdded -> emojis = emojis.copy(custom = emojis.custom + (event.emoji.name to event.emoji))
                         is LiveEvent.Ephemeral -> addEphemeral(event.post)
                         is LiveEvent.PostChanged -> onPostChanged(event)
                         is LiveEvent.DialogOpened -> notice = "This continues in Mattermost on the web or desktop."

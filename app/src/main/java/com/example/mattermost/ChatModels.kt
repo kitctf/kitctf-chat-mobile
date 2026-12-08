@@ -323,6 +323,7 @@ internal sealed interface LiveEvent {
     data class PostChanged(val post: org.json.JSONObject?, val deleted: Boolean, val changed: Changed) : LiveEvent
     /** The Calls plugin's [event], without its prefix, in [channelId]. */
     data class Call(val event: String, val channelId: String, val data: org.json.JSONObject) : LiveEvent
+    data class EmojiAdded(val emoji: CustomEmoji) : LiveEvent
     /** An integration opened a form, which the app can't show. */
     data object DialogOpened : LiveEvent
 }
