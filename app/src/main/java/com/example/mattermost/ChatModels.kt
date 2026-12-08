@@ -191,6 +191,8 @@ internal data class ChatTimeline(
     val unreadFrom: String? = null,
     // Set while loading a thread that has unread replies after this time, to scroll to the first of them.
     val unreadSince: Long? = null,
+    // Set until the load of a thread has asked the server where the user's reading of it left off.
+    val askUnread: Boolean = false,
 )
 
 internal data class ChannelInfo(

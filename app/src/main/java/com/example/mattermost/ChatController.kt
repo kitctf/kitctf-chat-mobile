@@ -395,12 +395,15 @@ internal class ChatController(
         showThread(thread, listOf(target, thread), inbox.threads.firstOrNull { it.root.id == post.id })
     }
 
-    /** Shows a thread, and scrolls to its first unread reply if [followed] has unread replies. */
+    /**
+     * Shows a thread, and scrolls to its first unread reply if it has any. The server says whether it does; [followed],
+     * from the thread list, stands in if asking fails. The list alone only holds the threads it has loaded.
+     */
     private fun showThread(target: ChatTarget, newPath: List<ChatTarget>, followed: FollowedThread?) {
         heldUnread -= target.key
         val since = followed?.takeIf { it.unreadReplies > 0 }?.lastViewedAt
         timelines[target.key] = (timelines[target.key] ?: ChatTimeline(target))
-            .copy(unreadFrom = null, unreadSince = since, focus = null, focusUnread = false)
+            .copy(unreadFrom = null, unreadSince = since, askUnread = true, focus = null, focusUnread = false)
         show(target, newPath)
     }
 
@@ -1858,6 +1861,8 @@ internal class ChatController(
         }
         if (!quiet) update(target) { it.copy(loading = true, error = null) }
         val oldSize = timeline(target).posts.size
+        val askUnread = timeline(target).askUnread
+        var asked: Result<Long?>? = null
         scope.launch {
             try {
                 io {
@@ -1874,8 +1879,19 @@ internal class ChatController(
                             }
                         }
                         page
-                    } else api.thread(session, root)
+                    } else {
+                        // Before the replies, so that nothing has marked them read yet. Fails if not followed.
+                        val team = target.teamId
+                        if (askUnread && team != null) asked = runCatching { api.unreadThreadSince(session, team, root.id) }
+                        api.thread(session, root)
+                    }
                 }.onSuccess { page ->
+                    val answer = asked?.takeIf { it.isSuccess }
+                    // Unread again, perhaps from another device: reading it here is to count once more.
+                    if (answer?.getOrNull() != null) {
+                        seen.remove(target.key)
+                        flaggedUnread += target.key
+                    }
                     update(target) { current ->
                         if (target.key in anchoring) return@update current
                         if (current.newer != null) return@update current.copy(loading = false)
@@ -1894,6 +1910,8 @@ internal class ChatController(
                             older = if (kept.isEmpty()) page.older else current.older,
                             loading = false,
                             error = null,
+                            askUnread = current.askUnread && !askUnread,
+                            unreadSince = if (answer != null) answer.getOrNull() else current.unreadSince,
                         )
                         next.unreadSince?.let { withUnread(next, it) } ?: next
                     }
