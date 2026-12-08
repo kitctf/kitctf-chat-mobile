@@ -46,11 +46,21 @@ jobs:
           name: KITCTF_Chat.apk
           path: KITCTF_Chat.apk
 
+      # What changed since the previous tag, as cliff.toml words it.
+      - name: Write the release notes
+        id: notes
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: orhun/git-cliff-action@a9a95522b26fe6403f7bb24031f21fb573d0f5ff # v4.9.1
+        with:
+          version: v2.14.2
+          args: --current --strip all
+
       - name: Create release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
+          body: ${{ steps.notes.outputs.content }}
           fail_on_unmatched_files: true
           files: KITCTF_Chat.apk

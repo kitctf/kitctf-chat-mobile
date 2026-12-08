@@ -8,6 +8,10 @@ The default `java` may be too new for Gradle; the failure is just the version st
 JAVA_HOME=/usr/lib/jvm/java-21-openjdk ANDROID_HOME=$HOME/Android/Sdk ./gradlew assembleDebug
 ```
 
+## Commits and releases
+
+Write commit subjects as [Conventional Commits](https://www.conventionalcommits.org). Pushing a `v*` tag releases, and the release notes, which Obtainium shows as the changelog, are the commits since the previous tag (`cliff.toml`). `feat:`, `fix:` and `perf:` are listed there, so word them for the app's users. `build:`, `chore:`, `ci:`, `docs:`, `refactor:`, `style:` and `test:` are left out.
+
 ## The server is patched
 
 KITCTF runs Mattermost 11.7.15 with its own patches, from the infra repo (`git@github.com:kitctf/infra`, `nixos/pkgs/mattermost/patches/`, Mattermost module in `nixos/modules/mattermost/`). Develop against the patched behaviour, not stock Mattermost docs:

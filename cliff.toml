@@ -1,0 +1,27 @@
+# The notes of a GitHub release, which Obtainium shows as the changelog: the commits since the previous tag, grouped by
+# their Conventional Commits type (https://git-cliff.org).
+
+[changelog]
+body = """
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group | striptags | trim }}
+{% for commit in commits %}
+- {{ commit.message | split(pat="\n") | first | upper_first }}\
+{% endfor %}
+{% endfor %}
+"""
+trim = true
+
+[git]
+conventional_commits = true
+filter_unconventional = false
+tag_pattern = "^v[0-9]"
+# The comments only set the order of the groups. What doesn't change the app for its users is left out; a commit without
+# a type still shows, so that nothing goes missing by accident.
+commit_parsers = [
+    { message = '^feat(\(.+\))?!?:', group = "<!-- 0 -->New" },
+    { message = '^fix(\(.+\))?!?:', group = "<!-- 1 -->Fixed" },
+    { message = '^perf(\(.+\))?!?:', group = "<!-- 2 -->Faster" },
+    { message = '^(build|chore|ci|docs|refactor|style|test)(\(.+\))?!?:', skip = true },
+    { message = ".*", group = "<!-- 3 -->Other changes" },
+]
