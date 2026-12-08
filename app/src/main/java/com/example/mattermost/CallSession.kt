@@ -4,10 +4,12 @@ import android.content.Context
 import androidx.annotation.VisibleForTesting
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -23,6 +25,7 @@ import org.webrtc.MediaStream
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
 import org.webrtc.RTCStatsCollectorCallback
+import org.webrtc.RTCStatsReport
 import org.webrtc.RtpReceiver
 import org.webrtc.RtpSender
 import org.webrtc.SdpObserver
@@ -30,6 +33,7 @@ import org.webrtc.SessionDescription
 import org.webrtc.audio.JavaAudioDeviceModule
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
+import java.util.Locale
 import java.util.zip.DeflaterOutputStream
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
@@ -42,8 +46,11 @@ internal interface CallListener {
     fun session(id: String)
     /** One of the Calls plugin's events about the call. */
     fun event(event: String, channelId: String, data: JSONObject)
-    /** The call is over for this device, and why if it isn't because the user left. */
-    fun ended(message: String?)
+    /**
+     * The call is over for this device, and why if it isn't because the user left. [details] says what was tried, if
+     * the audio never connected.
+     */
+    fun ended(message: String?, details: String? = null)
 }
 
 /**
@@ -83,6 +90,9 @@ internal class CallSession(
     private var lockAnswer: CompletableDeferred<Boolean>? = null
     private val pendingCandidates = mutableListOf<IceCandidate>()
     private val receivers = mutableListOf<RtpReceiver>()
+    // How connecting the audio went, for when it fails: what the server offered, what this device had, what happened.
+    private val trail = mutableListOf<String>()
+    private val began = System.currentTimeMillis()
     private var connected = false
     private var wsUp = false
 
@@ -209,7 +219,9 @@ internal class CallSession(
             }
             val connection = factory(context).createPeerConnection(configuration, object : PeerConnection.Observer {
                 override fun onSignalingChange(state: PeerConnection.SignalingState) {}
-                override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {}
+                override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
+                    scope.launch { note("ICE ${state.name.lowercase()}") }
+                }
                 override fun onIceConnectionReceivingChange(receiving: Boolean) {}
                 override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {}
                 override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>) {}
@@ -224,7 +236,10 @@ internal class CallSession(
                 override fun onIceCandidate(candidate: IceCandidate) {
                     val json = JSONObject().put("candidate", candidate.sdp).put("sdpMid", candidate.sdpMid)
                         .put("sdpMLineIndex", candidate.sdpMLineIndex)
-                    scope.launch { send("ice", mapOf("data" to json.toString())) }
+                    scope.launch {
+                        note("this device: ${describeCandidate(candidate.sdp)}")
+                        send("ice", mapOf("data" to json.toString()))
+                    }
                 }
 
                 override fun onRenegotiationNeeded() {
@@ -236,6 +251,16 @@ internal class CallSession(
                 }
             }) ?: throw IllegalStateException("no peer connection")
             peer = connection
+            scope.launch {
+                // What WebRTC gives up on drops out of its figures, so note them while it is still trying.
+                delay(STATS_AFTER)
+                if (!signalledOpen && !ended && !left) connection.getStats { report ->
+                    scope.launch { if (!signalledOpen && !ended) describeConnection(report).forEach(::note) }
+                }
+                // It doesn't always give up by itself, such as when nothing at all comes back from the server.
+                delay(CONNECT_LIMIT - STATS_AFTER)
+                if (!signalledOpen && !ended && !left) audioFailed()
+            }
             // The data channel starts the first offer, so that the call needs no microphone to connect.
             data = connection.createDataChannel("calls-dc", DataChannel.Init())?.also { channel ->
                 channel.registerObserver(object : DataChannel.Observer {
@@ -253,10 +278,16 @@ internal class CallSession(
         }
     }
 
-    private fun iceServers(): List<PeerConnection.IceServer> {
+    private fun note(line: String) {
+        trail += "%.1fs %s".format(Locale.ROOT, (System.currentTimeMillis() - began) / 1000.0, line)
+        android.util.Log.i("Calls", line)
+    }
+
+    private suspend fun iceServers(): List<PeerConnection.IceServer> {
         val servers = mutableListOf<PeerConnection.IceServer>()
         fun add(urls: List<String>, user: String? = null, password: String? = null) {
             if (urls.isEmpty()) return
+            note("ICE servers: ${urls.joinToString()}")
             val builder = PeerConnection.IceServer.builder(urls)
             if (user != null) builder.setUsername(user)
             if (password != null) builder.setPassword(password)
@@ -271,7 +302,8 @@ internal class CallSession(
         }
         add(config.optJSONArray("ICEServers").strings())
         if (config.optBoolean("NeedsTURNCredentials")) {
-            runCatching { JSONArray(api.calls(session, "/turn-credentials")) }.getOrNull()?.let { turn ->
+            withContext(Dispatchers.IO) { runCatching { JSONArray(api.calls(session, "/turn-credentials")) } }
+                .onFailure { note("no TURN credentials: ${it.message}") }.getOrNull()?.let { turn ->
                 for (index in 0 until turn.length()) {
                     val row = turn.optJSONObject(index) ?: continue
                     val urls = row.optJSONArray("urls").strings().ifEmpty { listOfNotNull(row.optString("urls").takeIf { it.isNotBlank() }) }
@@ -283,6 +315,7 @@ internal class CallSession(
     }
 
     private fun onConnection(state: PeerConnection.PeerConnectionState) {
+        note("connection ${state.name.lowercase()}")
         when (state) {
             PeerConnection.PeerConnectionState.CONNECTED -> {
                 connected = true
@@ -300,11 +333,25 @@ internal class CallSession(
             }
             PeerConnection.PeerConnectionState.FAILED -> {
                 connected = false
-                end(if (signalledOpen) "Lost connection to the call." else "Couldn’t connect the audio. Check your network.")
+                if (signalledOpen) end("Lost connection to the call.") else audioFailed()
             }
             else -> {}
         }
         if (state == PeerConnection.PeerConnectionState.CONNECTED) signalledOpen = true
+    }
+
+    /** Ends the call that never got its audio, saying how far each way to the server got. */
+    private fun audioFailed() {
+        val message = "Couldn’t connect the audio. Check your network."
+        val connection = peer ?: return end(message)
+        connection.getStats { report ->
+            scope.launch {
+                if (ended) return@launch
+                trail += describeConnection(report)
+                android.util.Log.w("Calls", trail.joinToString("\n"))
+                finish(message, trail.joinToString("\n"))
+            }
+        }
     }
 
     private fun updatePhase() {
@@ -337,6 +384,7 @@ internal class CallSession(
             when (message.optString("type")) {
                 "candidate" -> {
                     val row = message.optJSONObject("candidate") ?: return@trySend
+                    note("server: ${describeCandidate(row.optString("candidate"))}")
                     val candidate = IceCandidate(row.optString("sdpMid"), row.optInt("sdpMLineIndex"), row.optString("candidate"))
                     if (connection.remoteDescription != null) connection.addIceCandidate(candidate) else pendingCandidates += candidate
                 }
@@ -348,6 +396,8 @@ internal class CallSession(
                     sendDescription(answer)
                 }
                 "answer" -> {
+                    message.optString("sdp").lineSequence().filter { it.startsWith("a=candidate:") }
+                        .forEach { note("server: ${describeCandidate(it)}") }
                     try {
                         connection.setRemote(SessionDescription(SessionDescription.Type.ANSWER, message.optString("sdp")))
                         flushCandidates(connection)
@@ -486,7 +536,7 @@ internal class CallSession(
         end(message)
     }
 
-    private fun finish(message: String?) {
+    private fun finish(message: String?, details: String? = null) {
         ended = true
         reconnecting?.cancel()
         pingJob?.cancel()
@@ -508,11 +558,13 @@ internal class CallSession(
         source = null
         sender = null
         receivers.clear()
-        listener.ended(message)
+        listener.ended(message, details)
     }
 
     companion object {
         private const val RECONNECT_LIMIT = 30_000L
+        private const val CONNECT_LIMIT = 30_000L
+        private const val STATS_AFTER = 5_000L
         private const val LOCK_TIMEOUT = 5_000L
         private const val DC_PING = 1
         private const val DC_LOCK = 7
@@ -529,6 +581,26 @@ internal class CallSession(
             PeerConnectionFactory.builder().setAudioDeviceModule(audio).createPeerConnectionFactory().also { factory = it }
         }
     }
+}
+
+/** A candidate's way to a device, from its SDP line: its kind, protocol and address. */
+internal fun describeCandidate(sdp: String): String {
+    val parts = sdp.trim().split(" ")
+    return if (parts.size < 8) sdp else "${parts[7]} ${parts[2].lowercase()} ${parts[4]} port ${parts[5]}"
+}
+
+/** The pairs of addresses that were tried, and whether the server answered on them. */
+private fun describeConnection(report: RTCStatsReport): List<String> {
+    val stats = report.statsMap
+    fun candidate(id: Any?): String = stats[id]?.members?.let {
+        "${it["candidateType"]} ${it["protocol"]} ${it["address"] ?: it["ip"]}:${it["port"]}"
+    } ?: "?"
+    val pairs = stats.values.filter { it.type == "candidate-pair" }.map {
+        "tried ${candidate(it.members["localCandidateId"])} to ${candidate(it.members["remoteCandidateId"])}: " +
+            "${it.members["state"]}, ${it.members["requestsSent"] ?: 0} sent, ${it.members["responsesReceived"] ?: 0} answered"
+    }
+    val dtls = stats.values.filter { it.type == "transport" }.map { "DTLS ${it.members["dtlsState"]}" }
+    return pairs.ifEmpty { listOf("no pair of addresses to try") } + dtls
 }
 
 private suspend fun PeerConnection.offer(): SessionDescription = suspendCoroutine { next ->

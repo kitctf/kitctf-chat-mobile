@@ -1,5 +1,7 @@
 package com.example.mattermost
 
+import android.content.ClipboardManager
+import android.content.ClipData
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -754,6 +756,26 @@ internal fun CallPostCard(post: Post, call: CallPost, channel: Channel) {
             }
         }
     }
+}
+
+/** Says that a call's audio didn't connect, with the details to pass on to someone who can tell why. */
+@Composable
+internal fun CallFailureDialog(failure: CallFailure, close: () -> Unit) {
+    val context = LocalContext.current
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("Call failed") },
+        text = { Text(failure.message) },
+        confirmButton = {
+            TextButton(onClick = {
+                val report = "KITCTF Chat ${BuildConfig.VERSION_NAME}, Android ${Build.VERSION.RELEASE}\n${failure.details}"
+                context.getSystemService(ClipboardManager::class.java)
+                    .setPrimaryClip(ClipData.newPlainText("Call details", report))
+                close()
+            }) { Text("Copy details") }
+        },
+        dismissButton = { TextButton(onClick = close) { Text("Close") } },
+    )
 }
 
 private fun callLength(millis: Long): String? {

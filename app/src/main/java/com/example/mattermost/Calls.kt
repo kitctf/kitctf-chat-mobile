@@ -29,6 +29,9 @@ internal data class ActiveCall(
     val startedAt: Long = System.currentTimeMillis(),
 )
 
+/** Why a call's audio didn't connect: [message] for the user, [details] for whoever looks into it. */
+internal data class CallFailure(val message: String, val details: String)
+
 /** A call that someone started in a direct or group message and that the user hasn't joined or dismissed. */
 internal data class IncomingCall(val channelId: String, val callId: String, val starterId: String)
 
@@ -58,6 +61,9 @@ internal object Calls {
 
     /** Something the user should be told, once. */
     var notice: String? by mutableStateOf(null)
+
+    /** A call whose audio never connected, until the user has seen it. */
+    var failure: CallFailure? by mutableStateOf(null)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var context: Context? = null
@@ -204,8 +210,8 @@ internal object Calls {
                 roster = roster.apply(event, channelId, data)
             }
 
-            override fun ended(message: String?) {
-                finish(message)
+            override fun ended(message: String?, details: String?) {
+                finish(message, details)
             }
         })
         running = created
@@ -261,13 +267,13 @@ internal object Calls {
         }
     }
 
-    private fun finish(message: String?) {
+    private fun finish(message: String?, details: String? = null) {
         running = null
         audio?.stop()
         audio = null
         active = null
         expanded = false
-        if (message != null) notice = message
+        if (message != null && details != null) failure = CallFailure(message, details) else if (message != null) notice = message
         context?.let { CallService.stop(it) }
         // The roster follows the plugin's events; ask again in case the end of this call was missed.
         scope.launch {

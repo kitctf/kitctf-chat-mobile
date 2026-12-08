@@ -160,6 +160,7 @@ internal fun SignedInScreen(workspace: Screen.Channels, model: AppViewModel) {
         chat.back()
     }
     val context = LocalContext.current
+    Calls.failure?.let { CallFailureDialog(it) { Calls.failure = null } }
     LaunchedEffect(Calls.notice) {
         Calls.notice?.let {
             Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
