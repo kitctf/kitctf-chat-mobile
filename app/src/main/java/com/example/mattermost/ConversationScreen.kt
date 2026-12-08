@@ -81,6 +81,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -966,17 +967,20 @@ private fun SwipeToQuote(onQuote: (() -> Unit)?, modifier: Modifier, content: @C
             scope.launch { animate(from, 0f) { value, _ -> offset = value } }
         }
     }) {
-        Box(
-            Modifier.align(Alignment.CenterStart).padding(start = 16.dp).size(32.dp)
-                .graphicsLayer {
-                    val progress = (offset / commit).coerceIn(0f, 1f)
-                    alpha = progress
-                    scaleX = 0.6f + 0.4f * progress
-                    scaleY = scaleX
-                }
-                .background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) { Icon(AppIcons.Reply, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+        // Outside the row's measurement: a short message is lower than the icon and must not grow to hold it.
+        Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterStart) {
+            Box(
+                Modifier.padding(start = 16.dp).requiredSize(32.dp)
+                    .graphicsLayer {
+                        val progress = (offset / commit).coerceIn(0f, 1f)
+                        alpha = progress
+                        scaleX = 0.6f + 0.4f * progress
+                        scaleY = scaleX
+                    }
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) { Icon(AppIcons.Reply, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
         Box(Modifier.graphicsLayer { translationX = offset }) { content() }
     }
 }
