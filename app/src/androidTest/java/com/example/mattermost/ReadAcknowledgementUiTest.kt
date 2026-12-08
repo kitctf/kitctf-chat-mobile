@@ -1,13 +1,12 @@
 package com.example.mattermost
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.test.filters.MediumTest
 import java.util.concurrent.ConcurrentLinkedQueue
 import okhttp3.mockwebserver.MockResponse
@@ -78,11 +77,10 @@ class ReadAcknowledgementUiTest : WorkspaceTestCase() {
         assertFalse("Viewing the first unread reply must not acknowledge the thread: $requests",
             requests.any { it.startsWith("PUT $readPath") })
 
-        repeat(10) {
-            if (requests.none { it.startsWith("PUT $readPath") }) {
-                compose.onRoot().performTouchInput { swipeUp(startY = height * 0.75f, endY = height * 0.25f) }
-            }
-        }
+        // Not by swiping: a fling into the end of the list starts a bounce that never settles on the test's clock.
+        // The newest reply is the first item of the reversed list.
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
+        compose.waitUntil(10_000) { latest.isDisplayed() }
         latest.assertIsDisplayed()
         compose.waitUntil(10_000) { requests.any { it.startsWith("PUT $readPath") } }
         val timestamp = requests.first { it.startsWith("PUT $readPath") }.substringAfterLast('/').toLong()
