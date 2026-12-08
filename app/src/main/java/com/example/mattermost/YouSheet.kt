@@ -52,23 +52,20 @@ import androidx.compose.ui.unit.dp
 internal fun until(time: Long): String =
     "until " + untilLabel(time, System.currentTimeMillis(), DateFormat.is24HourFormat(LocalContext.current))
 
-/**
- * What the channel list says about the user next to their name, if anything is out of the ordinary, and whether it
- * keeps notifications from them, which is worth pointing out.
- */
+/** [quiet] is set if the status keeps notifications from the user, which is worth pointing out. */
+internal data class StatusLine(val text: String, val emoji: String? = null, val quiet: Boolean = false)
+
+/** What the channel list says about the user next to their name, if anything is out of the ordinary. */
 @Composable
-internal fun ownStatusLine(account: Account?): Pair<String, Boolean>? {
+internal fun ownStatusLine(account: Account?): StatusLine? {
     account ?: return null
     val now = System.currentTimeMillis()
     if (account.doNotDisturb(now)) {
         val end = if (account.dndUntil > 0) " " + until(account.dndUntil) else ""
-        return "do not disturb$end" to true
+        return StatusLine("do not disturb$end", quiet = true)
     }
-    account.customAt(now)?.let { status ->
-        val glyph = LocalEmojis.current.glyph(status.emoji)
-        return listOfNotNull(glyph, status.text.ifBlank { null }).joinToString(" ").ifBlank { ":${status.emoji}:" } to false
-    }
-    return account.status.takeIf { it == "away" || it == "offline" }?.let { it to false }
+    account.customAt(now)?.let { return StatusLine(it.text, it.emoji.ifBlank { null }) }
+    return account.status.takeIf { it == "away" || it == "offline" }?.let { StatusLine(it) }
 }
 
 /**

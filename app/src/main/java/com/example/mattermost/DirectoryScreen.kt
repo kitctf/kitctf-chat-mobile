@@ -98,6 +98,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.lifecycle.compose.LifecycleResumeEffect
 
 /** The conversations, with the settings over them while those are open. */
@@ -235,23 +240,7 @@ private fun DirectoryList(
                                     modifier = Modifier.weight(1f, fill = false))
                                 if (state.teams.size > 1) Icon(Icons.Filled.ArrowDropDown, null)
                             }
-                            if (state.username.isNotBlank()) Row {
-                                Text(
-                                    "@${state.username}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                ownStatusLine(chat?.settings?.account)?.let { (status, quiet) ->
-                                    Text(
-                                        " · $status",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (quiet) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
+                            if (state.username.isNotBlank()) AccountLine(state.username, chat?.settings?.account)
                         }
                     }
                 },
@@ -542,6 +531,26 @@ private fun ConversationTabs(tabs: List<List<SidebarSection>>, selected: Int, se
                 },
                 unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+/** The user's name under the team's, followed by their status if there is something to say about it. */
+@Composable
+private fun AccountLine(username: String, account: Account?) {
+    val status = ownStatusLine(account)
+    val plain = MaterialTheme.colorScheme.onSurfaceVariant
+    ProvideTextStyle(MaterialTheme.typography.bodySmall) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("@$username", color = plain)
+            if (status == null) return@Row
+            Text(" · ", color = plain)
+            status.emoji?.let {
+                EmojiGlyph(it, with(LocalDensity.current) { 14.sp.toDp() })
+                if (status.text.isNotBlank()) Spacer(Modifier.width(4.dp))
+            }
+            Text(status.text, color = if (status.quiet) MaterialTheme.colorScheme.primary else plain,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
