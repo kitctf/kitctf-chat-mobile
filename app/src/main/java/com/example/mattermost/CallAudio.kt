@@ -1,5 +1,6 @@
 package com.example.mattermost
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
@@ -7,6 +8,7 @@ import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
+import android.os.PowerManager
 
 /** Where a call's sound goes. */
 internal enum class RouteKind(val label: String) {
@@ -29,6 +31,13 @@ internal class CallAudio(context: Context, private val changed: (List<CallRoute>
     private var previousSpeaker = false
     private var focus: AudioFocusRequest? = null
     private var running = false
+    // At the ear the screen goes dark, so that a cheek can't press anything.
+    private val proximity = context.getSystemService(PowerManager::class.java)
+        .takeIf { it.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK) }
+        ?.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "chat:call")
+        ?.apply { setReferenceCounted(false) }
+    private val executor = context.mainExecutor
+    private var deviceListener: Any? = null
     private val devices = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) = publish()
         override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = publish()
@@ -48,6 +57,12 @@ internal class CallAudio(context: Context, private val changed: (List<CallRoute>
         manager.requestAudioFocus(request)
         manager.mode = AudioManager.MODE_IN_COMMUNICATION
         manager.registerAudioDeviceCallback(devices, null)
+        // The system takes a moment to move the sound, and can move it by itself.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val listener = AudioManager.OnCommunicationDeviceChangedListener { publish() }
+            manager.addOnCommunicationDeviceChangedListener(executor, listener)
+            deviceListener = listener
+        }
         // A headset when there is one, else the speaker: nobody holds a phone to their ear on a chat app's call.
         val routes = routes()
         select((routes.firstOrNull { it.kind == RouteKind.Headset } ?: routes.firstOrNull { it.kind == RouteKind.Bluetooth }
@@ -58,8 +73,12 @@ internal class CallAudio(context: Context, private val changed: (List<CallRoute>
         if (!running) return
         running = false
         manager.unregisterAudioDeviceCallback(devices)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) manager.clearCommunicationDevice()
-        else manager.isSpeakerphoneOn = previousSpeaker
+        atEar(false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            (deviceListener as? AudioManager.OnCommunicationDeviceChangedListener)?.let(manager::removeOnCommunicationDeviceChangedListener)
+            deviceListener = null
+            manager.clearCommunicationDevice()
+        } else manager.isSpeakerphoneOn = previousSpeaker
         manager.mode = previousMode
         focus?.let { manager.abandonAudioFocusRequest(it) }
         focus = null
@@ -117,6 +136,16 @@ internal class CallAudio(context: Context, private val changed: (List<CallRoute>
     private fun publish() {
         if (!running) return
         val routes = routes()
-        changed(routes, current(routes))
+        val current = current(routes)
+        atEar(current.kind == RouteKind.Earpiece)
+        changed(routes, current)
+    }
+
+    /** Lets the proximity sensor switch the screen off while the call plays through the earpiece. */
+    @SuppressLint("WakelockTimeout") // Held as long as the call is at the earpiece, and released with it.
+    private fun atEar(listening: Boolean) {
+        val lock = proximity ?: return
+        if (listening) lock.acquire()
+        else if (lock.isHeld) lock.release(PowerManager.RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY)
     }
 }
