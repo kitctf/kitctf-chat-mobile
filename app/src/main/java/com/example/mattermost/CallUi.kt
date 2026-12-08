@@ -90,6 +90,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -449,8 +451,8 @@ private fun CallScreenBody(call: ActiveCall) {
                 val actions = LocalCallActions.current
                 CallButton(
                     onClick = actions.toggleMute,
-                    label = if (call.muted) "Unmute" else "Mute",
-                    tone = if (call.muted) CallTone.Attention else CallTone.Plain,
+                    label = "Mute",
+                    on = call.muted,
                 ) {
                     AnimatedContent(
                         call.muted,
@@ -460,14 +462,16 @@ private fun CallScreenBody(call: ActiveCall) {
                 }
                 Box {
                     val route = call.route
+                    // With two outputs this is a speaker switch, as in a phone call. With more, it names
+                    // the one in use and opens the list.
+                    val switch = route != null && call.routes.size <= 2 && call.routes.any { it.kind == RouteKind.Speaker }
                     CallButton(
                         onClick = {
-                            // With only the phone's own two outputs, the button switches between them.
-                            val all = call.routes
-                            if (all.size <= 2 && route != null) all.firstOrNull { it != route }?.let(Calls::route) else routes = true
+                            if (switch) call.routes.firstOrNull { it != route }?.let(Calls::route) else routes = true
                         },
-                        label = route?.name ?: "Speaker",
-                    ) { Icon(if (route?.kind == RouteKind.Speaker || route == null) AppIcons.Speaker else AppIcons.Headset, null) }
+                        label = if (switch) "Speaker" else route?.name ?: "Speaker",
+                        on = if (switch) route?.kind == RouteKind.Speaker else null,
+                    ) { Icon(if (switch || route == null || route.kind == RouteKind.Speaker) AppIcons.Speaker else AppIcons.Headset, null) }
                     val context = LocalContext.current
                     var wanted by remember { mutableStateOf<CallRoute?>(null) }
                     // Android lets an app use a Bluetooth headset only once the user has allowed it.
@@ -521,21 +525,23 @@ private fun CallScreenBody(call: ActiveCall) {
 }
 
 /** What a call button says by its colour. */
-private enum class CallTone { Plain, Attention, Warm, Danger }
+private enum class CallTone { Plain, On, Warm, Danger }
 
 @Composable
 private fun CallButton(
     onClick: () -> Unit,
     label: String,
     tone: CallTone = CallTone.Plain,
+    /** For a switch, whether it is on. Its label stays the same either way. */
+    on: Boolean? = null,
     icon: @Composable () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        val colors = when (tone) {
+        val colors = when (if (on == true) CallTone.On else tone) {
             CallTone.Danger -> IconButtonDefaults.filledIconButtonColors(containerColor = scheme.hangUp, contentColor = Color.White)
-            // Muted is what needs a look: the accent's pink, and on the dark scheme a light disc, since its red is Leave's.
-            CallTone.Attention -> if (isSystemInDarkTheme()) IconButtonDefaults.filledIconButtonColors(containerColor = scheme.inverseSurface, contentColor = scheme.inverseOnSurface)
+            // A switch that is on stands out: the accent's pink, and on the dark scheme a light disc, since its red is Leave's.
+            CallTone.On -> if (isSystemInDarkTheme()) IconButtonDefaults.filledIconButtonColors(containerColor = scheme.inverseSurface, contentColor = scheme.inverseOnSurface)
             else IconButtonDefaults.filledIconButtonColors(containerColor = scheme.primaryContainer, contentColor = scheme.onPrimaryContainer)
             CallTone.Warm -> IconButtonDefaults.filledIconButtonColors(containerColor = scheme.tertiaryContainer, contentColor = scheme.onTertiaryContainer)
             CallTone.Plain -> IconButtonDefaults.filledIconButtonColors(containerColor = scheme.surfaceContainerHighest, contentColor = scheme.onSurface)
@@ -543,7 +549,10 @@ private fun CallButton(
         // Leave is wider, so that it can't be taken for one of the others.
         FilledIconButton(
             onClick = onClick,
-            Modifier.size(width = if (tone == CallTone.Danger) 88.dp else 64.dp, height = 64.dp).semantics { contentDescription = label },
+            Modifier.size(width = if (tone == CallTone.Danger) 88.dp else 64.dp, height = 64.dp).semantics {
+                contentDescription = label
+                if (on != null) toggleableState = ToggleableState(on)
+            },
             shape = RoundedCornerShape(50),
             colors = colors,
         ) { icon() }

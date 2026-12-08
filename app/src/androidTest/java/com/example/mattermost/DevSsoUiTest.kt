@@ -5,6 +5,8 @@ import android.content.pm.PackageManager
 import android.webkit.WebView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
@@ -124,8 +126,9 @@ class DevSsoUiTest {
         try {
             compose.waitUntil(30_000) { Calls.active?.phase == CallPhase.Connected }
             waitForText("Ada Admin")
-            compose.onNodeWithContentDescription("Unmute").performClick()
-            waitForText("Mute")
+            compose.onNodeWithContentDescription("Mute").assertIsOn().performClick()
+            compose.waitUntil(5_000) { Calls.active?.muted == false }
+            compose.onNodeWithContentDescription("Mute").assertIsOff()
             waitForTwoWayAudio()
             compose.onNodeWithContentDescription("Raise hand").performClick()
             waitForText("Lower hand")
