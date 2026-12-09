@@ -1,5 +1,6 @@
 package com.example.mattermost
 
+import android.text.InputType
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -14,11 +15,24 @@ import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.filters.MediumTest
 import okhttp3.mockwebserver.MockResponse
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @MediumTest
 class ComposerUiTest : WorkspaceTestCase() {
+    @Test
+    fun nativeComposerKeepsSpellcheckAndAutocorrectEnabled() {
+        launchWorkspace()
+        openAlpha()
+        onView(isAssignableFrom(MessageEditText::class.java)).check { view, _ ->
+            val inputType = (view as MessageEditText).inputType
+            assertTrue(inputType and InputType.TYPE_TEXT_FLAG_AUTO_CORRECT != 0)
+            assertFalse(inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
+        }
+    }
+
     @Test
     fun insertsServerMentionIntoNativeComposer() {
         launchWorkspace(respond = { request ->

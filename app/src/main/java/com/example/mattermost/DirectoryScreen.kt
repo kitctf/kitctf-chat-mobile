@@ -15,6 +15,7 @@ import android.text.format.DateFormat
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import sh.calvin.reorderable.rememberReorderableLazyListState
 import sh.calvin.reorderable.ReorderableItem
 import androidx.compose.animation.core.animateDpAsState
@@ -593,7 +594,7 @@ private fun DirectoryRow(
             .combinedClickable(
                 onClick = open,
                 onLongClick = if (organize || canLeave) ({ menu = true }) else null,
-            ))
+            ).testTag("channel-row-${channel.id}"))
         // The menu hangs from a point, which puts it under the finger, and slides over to fit at the screen's edges.
         Box(Modifier.offset { IntOffset(touch.x.roundToInt(), touch.y.roundToInt()) }) {
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {

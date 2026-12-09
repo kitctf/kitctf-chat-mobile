@@ -10,6 +10,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.test.filters.MediumTest
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.RecordedRequest
@@ -86,6 +87,18 @@ class DiscoveryUiTest : WorkspaceTestCase() {
         }
         waitForText("No direct messages yet")
         compose.onNodeWithText("No direct messages yet").assertIsDisplayed()
+    }
+
+    @Test
+    fun sidebarCanSwipeBackFromDirectMessagesToChannels() {
+        launchWorkspace()
+        waitForText("Alpha")
+        compose.onNodeWithText("Alpha").performTouchInput { swipeLeft() }
+        waitForText("No direct messages yet")
+
+        compose.onNodeWithText("No direct messages yet").performTouchInput { swipeRight() }
+        waitForText("Alpha")
+        compose.onNodeWithText("Alpha").assertIsDisplayed()
     }
 
     private fun searchResponse(request: RecordedRequest): MockResponse? {

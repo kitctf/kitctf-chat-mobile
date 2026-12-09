@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performImeAction
 import androidx.test.filters.MediumTest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -30,7 +31,7 @@ class AccountSettingsUiTest : WorkspaceTestCase() {
         fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
         return when (path) {
             "/users/me" -> json("""{"id":"tester","username":"tester","first_name":"Tess",
-                "notify_props":{"push":"mention","desktop":"all","channel":"true"}}""")
+                "notify_props":{"push":"mention","desktop":"all","channel":"true","mention_keys":"pwn"}}""")
             "/users/me/status" -> json("""{"status":"online"}""")
             "/config/client" -> json("""{"EnableCustomUserStatuses":"true","TeammateNameDisplay":"nickname_full_name"}""")
             "/users/tester/status", "/users/me/status/custom", "/channels/alpha/members/tester/notify_props" -> json("{}")
@@ -96,6 +97,11 @@ class AccountSettingsUiTest : WorkspaceTestCase() {
         assertEquals("dnd", status.getString("status"))
         assertTrue(status.getLong("dnd_end_time") > System.currentTimeMillis() / 1000 + 3000)
         waitForText("Turn off")
+        compose.onNodeWithText("Turn off").performClick()
+        compose.waitUntil(10_000) {
+            sent["/users/tester/status"]?.let { JSONObject(it).optString("status") == "online" } == true
+        }
+        assertEquals("online", body("/users/tester/status").getString("status"))
 
         compose.onNodeWithText("Set a status").performClick()
         waitForText("Playing a CTF")
@@ -165,6 +171,21 @@ class AccountSettingsUiTest : WorkspaceTestCase() {
     }
 
     @Test
+    fun addsAKeywordChipAndSavesItWithExistingKeywords() {
+        launchWorkspace(respond = ::account)
+        openSheet()
+        compose.onNodeWithText("Notifications").performScrollTo().performClick()
+        waitForText("Add word")
+        compose.onNodeWithText("Add word").performClick()
+        compose.onNodeWithText("Word that notifies me").performTextInput("heap")
+        compose.onNodeWithText("Word that notifies me").performImeAction()
+
+        waitForText("heap")
+        val props = body("/users/tester/patch").getJSONObject("notify_props")
+        assertEquals("pwn,heap", props.getString("mention_keys"))
+    }
+
+    @Test
     fun mutesAChannelFromItsInfo() {
         launchWorkspace(respond = ::account)
         waitForText("Bravo")
@@ -178,5 +199,21 @@ class AccountSettingsUiTest : WorkspaceTestCase() {
         assertEquals("mention", body("/channels/alpha/members/tester/notify_props").getString("mark_unread"))
         compose.onNodeWithContentDescription("Back").performClick()
         waitForText("Muted")
+    }
+
+    @Test
+    fun setsAPerChannelNotificationLevel() {
+        launchWorkspace(respond = ::account)
+        waitForText("Bravo")
+        compose.onNodeWithText("Alpha").performClick()
+        waitForText("Welcome to Alpha")
+        compose.onNodeWithText("Alpha").performClick()
+        waitForText("Mute, mentions and threads")
+        compose.onNodeWithText("Mute, mentions and threads").performClick()
+        waitForText("Send to my phone")
+        compose.onNodeWithText("Send to my phone").performClick()
+        compose.onNodeWithText("Nothing").performClick()
+
+        assertEquals("none", body("/channels/alpha/members/tester/notify_props").getString("push"))
     }
 }

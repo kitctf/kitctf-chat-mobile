@@ -75,4 +75,13 @@ class SidebarTest {
         val sections = sidebar(listOf(pwn, crypto, web, ada, bob, misc), categories, reversed = setOf("names", "latest", "mine"))
         assertEquals(listOf(listOf(web, pwn), listOf(ada, bob), listOf(misc, crypto)), sections.map { it.channels })
     }
+
+    @Test
+    fun reversesAlphabeticalAndRecentSortsIndependently() {
+        val sections = sidebar(listOf(pwn, crypto, web, ada, bob), listOf(
+            category("names", listOf("pwn", "web", "crypto")),
+            category("latest", listOf("ada", "bob"), sorting = "recent"),
+        ), reversed = setOf("names", "latest"))
+        assertEquals(listOf(listOf(web, pwn, crypto), listOf(ada, bob)), sections.map { it.channels })
+    }
 }

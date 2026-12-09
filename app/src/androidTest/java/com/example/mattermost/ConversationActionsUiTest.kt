@@ -1,8 +1,10 @@
 package com.example.mattermost
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -19,6 +21,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.RecordedRequest
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @MediumTest
@@ -83,6 +86,62 @@ class ConversationActionsUiTest : WorkspaceTestCase() {
         compose.onNodeWithText("Edited from the composer").assertIsDisplayed()
         compose.onNodeWithText("Editing message").assertDoesNotExist()
         assertEquals("Edited from the composer", edit.get())
+    }
+
+    @Test
+    fun marksAChannelUnreadFromTheSelectedMessage() {
+        val request = AtomicReference<RecordedRequest>()
+        openAlpha { recorded ->
+            if (recorded.requestUrl?.encodedPath == "/api/v4/users/tester/posts/welcome/set_unread") {
+                request.set(recorded)
+                MockResponse().setBody("{}")
+            } else null
+        }
+
+        compose.onNodeWithText("Welcome to Alpha").performTouchInput { longClick() }
+        waitForText("Mark as unread")
+        compose.onNodeWithText("Mark as unread").performClick()
+        compose.waitUntil(10_000) { request.get() != null }
+
+        val sent = request.get()
+        assertTrue("The server should mark the selected post unread", sent != null)
+        assertEquals("POST", sent!!.method)
+        assertEquals(true, JSONObject(sent.body.readUtf8()).getBoolean("collapsed_threads_supported"))
+    }
+
+    @Test
+    fun sendsASwipedQuoteAsALinkWithTheReply() {
+        val sent = AtomicReference<JSONObject?>()
+        openAlpha { request ->
+            if (request.requestUrl?.encodedPath == "/api/v4/posts") {
+                val body = JSONObject(request.body.readUtf8())
+                sent.set(body)
+                MockResponse().setBody(welcomePost(body.getString("message")).put("id", "quoted-reply").toString())
+            } else null
+        }
+
+        compose.onNodeWithText("Welcome to Alpha").performTouchInput {
+            swipe(Offset(width * 0.15f, center.y), Offset(width * 0.8f, center.y))
+        }
+        compose.onNodeWithText("Replying to tester").assertIsDisplayed()
+        onView(isAssignableFrom(MessageEditText::class.java)).perform(replaceText("A quoted answer"))
+        compose.onNodeWithContentDescription("Send").performClick()
+        compose.waitUntil(10_000) { sent.get() != null }
+
+        val body = checkNotNull(sent.get())
+        assertEquals("A quoted answer", body.getString("message").substringBefore("\n\n"))
+        assertTrue(body.getString("message").contains("/_redirect/pl/welcome"))
+    }
+
+    @Test
+    fun quoteIsAvailableAsAnAccessibilityAction() {
+        openAlpha { null }
+        val node = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions), useUnmergedTree = true)
+            .fetchSemanticsNode()
+        val action = node.config[SemanticsActions.CustomActions].firstOrNull { it.label == "Quote" }
+        assertTrue("Quote accessibility action should be present", action != null)
+        assertTrue(checkNotNull(action).action())
+        compose.onNodeWithText("Replying to tester").assertIsDisplayed()
     }
 
     private fun openAlpha(respond: (RecordedRequest) -> MockResponse?) {

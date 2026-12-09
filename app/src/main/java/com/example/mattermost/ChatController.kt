@@ -534,8 +534,7 @@ internal class ChatController(
     fun openCatchUp(channels: List<Channel>, teamId: String?) {
         if (closed) return
         closeCatchUp()
-        val unreadThreads = inbox.unread
-        if (teamId == null || unreadThreads == 0) {
+        if (teamId == null) {
             catchUp = CatchUp(catchUpQueue(channels), teamId)
             loadCatchUp()
             return
@@ -546,7 +545,7 @@ internal class ChatController(
             if (result.exceptionOrNull()?.let { handleExpired(it) } == true) return@launch
             val page = result.getOrNull()
             val queue = catchUpQueue(channels, page?.threads.orEmpty())
-            val others = (page?.unread ?: unreadThreads) - queue.count { it.thread != null }
+            val others = (page?.unread ?: inbox.unread) - queue.count { it.thread != null }
             catchUp = CatchUp(queue, teamId, otherThreads = others.coerceAtLeast(0))
             loadCatchUp()
         }

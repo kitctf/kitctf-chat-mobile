@@ -31,6 +31,7 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.testTag
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -844,6 +845,7 @@ private fun MessageRow(
                 }
             }) {
                 Surface(
+                    modifier = Modifier.testTag("message-bubble-${post.id}"),
                     shape = if (mine) RoundedCornerShape(round, top, bottom, round)
                     else RoundedCornerShape(top, round, round, bottom),
                     color = bubbleColor,

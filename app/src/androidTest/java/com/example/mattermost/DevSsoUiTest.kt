@@ -7,14 +7,18 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import androidx.core.view.allViews
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.onView
@@ -72,6 +76,34 @@ class DevSsoUiTest {
     @Test
     fun signsInThroughPatchedMobileSso() {
         signInAsAlice()
+    }
+
+    @Test
+    fun cancelFromTheIdpReturnsToSignInAndCanRetry() {
+        openSsoLogin()
+        compose.onNodeWithText("Cancel").performClick()
+        waitForText("Continue with KITCTF SSO")
+        startSsoFromSignInScreen()
+    }
+
+    @Test
+    fun canReturnToTheServerAddressBeforeSigningIn() {
+        waitForText("Connect")
+        compose.onNodeWithText("Connect").performClick()
+        waitForText("Continue with KITCTF SSO")
+        compose.onNodeWithText("Change server").performClick()
+        waitForText("Connect")
+        compose.onNode(hasSetTextAction()).performTextReplacement("http://localhost:8090")
+        compose.onNodeWithText("Connect").performClick()
+        waitForText("Couldn’t connect to Mattermost. Check the address and try again.")
+    }
+
+    @Test
+    fun rejectsAnInvalidServerAddress() {
+        waitForText("Connect")
+        compose.onNode(hasSetTextAction()).performTextReplacement("not a server")
+        compose.onNodeWithText("Connect").performClick()
+        waitForText("Enter a valid HTTPS server address.")
     }
 
     @Test
@@ -162,11 +194,7 @@ class DevSsoUiTest {
     }
 
     private fun signInAsAlice() {
-        waitForText("Connect")
-        compose.onNodeWithText("Connect").performClick()
-        waitForText("Continue with KITCTF SSO")
-        compose.onNodeWithText("Continue with KITCTF SSO").performClick()
-
+        openSsoLogin()
         val ready = AtomicBoolean()
         compose.waitUntil(15_000) {
             checkNotNull(activity).onActivity { current ->
@@ -185,6 +213,30 @@ class DevSsoUiTest {
         compose.onNodeWithText("@alice").assertIsDisplayed()
         waitForText("Town Square")
         compose.onNodeWithText("Town Square").assertIsDisplayed()
+        waitForText("pwn")
+        compose.onNodeWithText("pwn").assertIsDisplayed()
+        compose.onNodeWithText("web").assertIsDisplayed()
+        compose.onNodeWithText("secret").assertIsDisplayed()
+        compose.onAllNodesWithText("crypto").assertCountEquals(0)
+    }
+
+    private fun openSsoLogin() {
+        waitForText("Connect")
+        compose.onNodeWithText("Connect").performClick()
+        waitForText("Continue with KITCTF SSO")
+        startSsoFromSignInScreen()
+    }
+
+    private fun startSsoFromSignInScreen() {
+        compose.onNodeWithText("Continue with KITCTF SSO").performClick()
+        val ready = AtomicBoolean()
+        compose.waitUntil(15_000) {
+            checkNotNull(activity).onActivity { current ->
+                val webView = current.window.decorView.allViews.filterIsInstance<WebView>().firstOrNull()
+                if (webView?.title == "Mock KITCTF SSO") ready.set(true)
+            }
+            ready.get()
+        }
     }
 
     private fun waitForText(text: String) = compose.waitUntil(15_000) {
