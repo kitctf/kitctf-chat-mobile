@@ -124,6 +124,34 @@ class ThreadReadStateUiTest : WorkspaceTestCase() {
     }
 
     @Test
+    fun openingThreadWithDeletedUnreadRepliesStillAdvancesItsReadMarker() {
+        val respond: (RecordedRequest) -> MockResponse? = { request ->
+            val path = request.requestUrl?.encodedPath?.removePrefix("/api/v4")
+            if (path?.contains("/threads/root/read/") == true) requests.add("${request.method} $path")
+            when (path) {
+                "/posts/root/thread" -> json("""{"order":["root"],"posts":{"root":{
+                    "id":"root","channel_id":"alpha","user_id":"other",
+                    "message":"Message root","create_at":1000
+                }}}""")
+                "/users/tester/channels/alpha/posts/unread" -> json("""{"order":[],"posts":{}}""")
+                else -> inboxWorkspace(request)
+            }
+        }
+        launchWorkspace(respond = respond)
+        waitForText("Bravo")
+        compose.onNodeWithContentDescription("Threads", substring = true).performClick()
+        waitForText("Followed unread root")
+        compose.onNodeWithText("Followed unread root").performClick()
+        waitForText("Message root")
+        val read = "PUT /users/me/teams/team/threads/root/read/"
+        compose.waitUntil(10_000) { requests.any { it.startsWith(read) } }
+        // The inbox says the thread was last viewed at 1000 and has replies since. Those replies are gone, so only a
+        // marker after that clears the count: one at the root's own time, or the old one again, would leave it unread.
+        val stamp = requests.first { it.startsWith(read) }.removePrefix(read).toLong()
+        assertTrue("The read marker should move past the last viewed time of 1000, not be $stamp", stamp > 1000)
+    }
+
+    @Test
     @SdkSuppress(minSdkVersion = 33)
     fun seeingAThreadsStartDismissesANotificationOfOnlyItsMessage() {
         assumeTrue("Grant the test APK notification access with -PgrantUiTestPermissions",
