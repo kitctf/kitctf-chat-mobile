@@ -2,6 +2,10 @@ package com.example.mattermost
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Intent
+import android.provider.MediaStore
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
@@ -15,12 +19,17 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.test.filters.MediumTest
+import androidx.test.espresso.intent.Intents
+import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
+import androidx.test.espresso.intent.matcher.IntentMatchers.hasType
 import java.io.ByteArrayOutputStream
 import okhttp3.mockwebserver.MockResponse
 import okio.Buffer
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Test
+import org.hamcrest.CoreMatchers.allOf
+import org.hamcrest.CoreMatchers.anyOf
 
 @MediumTest
 class MediaUiTest : WorkspaceTestCase() {
@@ -126,6 +135,57 @@ class MediaUiTest : WorkspaceTestCase() {
         compose.onNodeWithText("Gallery").assertIsDisplayed()
         compose.onNodeWithText("Camera").assertIsDisplayed()
         compose.onNodeWithText("File").assertIsDisplayed()
+    }
+
+    @Test
+    fun fileActionOpensTheSystemDocumentPicker() {
+        Intents.init()
+        try {
+            Intents.intending(hasAction(Intent.ACTION_OPEN_DOCUMENT))
+                .respondWith(Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null))
+            openMediaConversation()
+            compose.onNodeWithContentDescription("Attach files").performClick()
+            compose.onNodeWithText("File").performClick()
+
+            Intents.intended(allOf(hasAction(Intent.ACTION_OPEN_DOCUMENT), hasType("*/*")))
+        } finally {
+            Intents.release()
+        }
+    }
+
+    @Test
+    fun cameraActionLaunchesTheSystemCamera() {
+        Intents.init()
+        try {
+            Intents.intending(hasAction(MediaStore.ACTION_IMAGE_CAPTURE))
+                .respondWith(Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null))
+            openMediaConversation()
+            compose.onNodeWithContentDescription("Attach files").performClick()
+            compose.onNodeWithText("Camera").performClick()
+
+            Intents.intended(hasAction(MediaStore.ACTION_IMAGE_CAPTURE))
+        } finally {
+            Intents.release()
+        }
+    }
+
+    @Test
+    fun galleryActionLaunchesTheSystemPhotoPicker() {
+        val picker = anyOf(
+            hasAction(MediaStore.ACTION_PICK_IMAGES),
+            hasAction(Intent.ACTION_GET_CONTENT),
+        )
+        Intents.init()
+        try {
+            Intents.intending(picker).respondWith(Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null))
+            openMediaConversation()
+            compose.onNodeWithContentDescription("Attach files").performClick()
+            compose.onNodeWithText("Gallery").performClick()
+
+            Intents.intended(picker)
+        } finally {
+            Intents.release()
+        }
     }
 
     @Test

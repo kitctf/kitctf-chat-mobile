@@ -1,13 +1,18 @@
 package com.example.mattermost
 
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.test.filters.MediumTest
 import java.util.concurrent.ConcurrentLinkedQueue
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.RecordedRequest
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @MediumTest
@@ -22,22 +27,80 @@ class CatchUpUiTest : WorkspaceTestCase() {
         compose.waitUntil(10_000) { paths.any { it.contains("threads?per_page=30&unread=true") } }
     }
 
+    @Test
+    fun followedThreadCardsShowUnreadRepliesAndSwipeToKeepOrMarkRead() {
+        launchWorkspace(respond = ::threadWorkspace)
+        waitForText("Catch up")
+        compose.onNodeWithText("Catch up").performClick()
+        waitForText("Unread reply one")
+        compose.onNodeWithText("Unread reply one").performTouchInput { swipeLeft() }
+
+        waitForText("Unread reply two")
+        compose.onNodeWithText("Unread reply two").assertIsDisplayed()
+        compose.onNodeWithText("Unread reply two").performTouchInput { swipeRight() }
+        waitForText("All caught up")
+        compose.onNodeWithText("You read 1 of 2; the rest stay unread.").assertIsDisplayed()
+
+        compose.waitUntil(10_000) { paths.any { it.contains("/threads/root-two/read/") } }
+        assertTrue("Swiping left should leave the first thread unread", paths.none {
+            it.contains("/threads/root-one/read/")
+        })
+    }
+
+    @Test
+    fun openButtonFromFollowedThreadCardOpensThatThread() {
+        launchWorkspace(respond = ::threadWorkspace)
+        waitForText("Catch up")
+        compose.onNodeWithText("Catch up").performClick()
+        waitForText("Unread reply one")
+        compose.onNodeWithText("Open").performClick()
+
+        waitForText("Thread")
+        compose.onNodeWithText("Followed thread one").assertIsDisplayed()
+        compose.onNodeWithText("Unread reply one").assertIsDisplayed()
+    }
+
+    @Test
+    fun tappingAReplyOnACatchUpCardOpensItsThread() {
+        launchWorkspace(respond = ::threadWorkspace)
+        waitForText("Catch up")
+        compose.onNodeWithText("Catch up").performClick()
+        waitForText("Unread reply one")
+        compose.onNodeWithText("Unread reply one").performClick()
+
+        waitForText("Thread")
+        compose.onNodeWithText("Followed thread one").assertIsDisplayed()
+        compose.onNodeWithText("Unread reply one").assertIsDisplayed()
+    }
+
     private fun threadWorkspace(request: RecordedRequest): MockResponse? {
         fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
         paths += request.requestUrl.toString()
-        return when (request.requestUrl?.encodedPath?.removePrefix("/api/v4")) {
+        val path = request.requestUrl?.encodedPath?.removePrefix("/api/v4").orEmpty()
+        if (request.method == "PUT" && path.startsWith("/users/me/teams/team/threads/") && "/read/" in path) {
+            return json("{}")
+        }
+        return when (path) {
             "/users/me/teams/team/threads" -> json("""{
-                "total_unread_threads":1,
-                "threads":[{"id":"root","post":{"id":"root","channel_id":"alpha","user_id":"other",
-                    "message":"Followed thread root","create_at":1000,"reply_count":1,"is_following":true},
+                "total_unread_threads":2,
+                "threads":[
+                    {"id":"root-one","post":{"id":"root-one","channel_id":"alpha","user_id":"other",
+                    "message":"Followed thread one","create_at":3000,"reply_count":1,"is_following":true},
+                    "reply_count":1,"last_reply_at":4000,"last_viewed_at":3500,
+                    "unread_replies":1,"unread_mentions":0},
+                    {"id":"root-two","post":{"id":"root-two","channel_id":"alpha","user_id":"other",
+                    "message":"Followed thread two","create_at":1000,"reply_count":1,"is_following":true},
                     "reply_count":1,"last_reply_at":2000,"last_viewed_at":1500,
-                    "unread_replies":1,"unread_mentions":0}]
+                    "unread_replies":1,"unread_mentions":0}
+                ]
             }""")
             "/users/ids" -> json("""[{"id":"other","username":"other"}]""")
-            "/posts/root" -> json(post("root", "Followed thread root", 1000, replies = 1).toString())
-            "/posts/root/thread" -> {
-                val root = post("root", "Followed thread root", 1000, replies = 1)
-                val reply = post("reply", "Unread followed reply", 2000).put("root_id", "root")
+            "/posts/root-one/thread", "/posts/root-two/thread" -> {
+                val rootId = path.substringAfter("/posts/").substringBefore('/')
+                val number = if (rootId == "root-one") "one" else "two"
+                val time = if (number == "one") 3000L else 1000L
+                val root = post(rootId, "Followed thread $number", time, replies = 1)
+                val reply = post("reply-$number", "Unread reply $number", time + 1000).put("root_id", rootId)
                 val ordered = listOf(reply, root)
                 val posts = JSONObject().apply { ordered.forEach { put(it.getString("id"), it) } }
                 json(JSONObject().put("order", JSONArray(ordered.map { it.getString("id") }))

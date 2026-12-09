@@ -1,6 +1,8 @@
 package com.example.mattermost
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -8,6 +10,7 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performImeAction
 import androidx.test.filters.MediumTest
 import java.util.concurrent.ConcurrentHashMap
@@ -168,6 +171,96 @@ class AccountSettingsUiTest : WorkspaceTestCase() {
         val props = body("/users/tester/patch").getJSONObject("notify_props")
         assertEquals("none", props.getString("push"))
         assertEquals("all", props.getString("desktop"))
+    }
+
+    @Test
+    fun failedNotificationSaveRestoresTheServerChoice() {
+        val ownLoads = AtomicInteger()
+        launchWorkspace(respond = { request ->
+            if (request.method == "PUT" && request.requestUrl?.encodedPath == "/api/v4/users/tester/patch") {
+                account(request)
+                MockResponse().setResponseCode(500)
+            } else {
+                if (request.requestUrl?.encodedPath == "/api/v4/users/me") ownLoads.incrementAndGet()
+                account(request)
+            }
+        })
+        openSheet()
+        compose.onNodeWithText("Notifications").performScrollTo().performClick()
+        waitForText("Mentions & DMs")
+        val loadsBeforeSave = ownLoads.get()
+        compose.onNodeWithText("Nothing").performClick()
+        assertEquals("none", body("/users/tester/patch").getJSONObject("notify_props").getString("push"))
+
+        compose.waitUntil(10_000) {
+            ownLoads.get() > loadsBeforeSave &&
+                compose.onAllNodes(isSelected() and hasText("Mentions & DMs")).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test
+    fun failedProfileSaveReloadsTheServerNickname() {
+        val ownLoads = AtomicInteger()
+        launchWorkspace(respond = { request ->
+            when (request.requestUrl?.encodedPath) {
+                "/api/v4/users/tester/patch" -> {
+                    account(request)
+                    MockResponse().setResponseCode(500)
+                }
+                "/api/v4/users/me" -> {
+                    ownLoads.incrementAndGet()
+                    MockResponse().setHeader("Content-Type", "application/json")
+                        .setBody("""{"id":"tester","username":"tester","first_name":"Tess","nickname":"original"}""")
+                }
+                else -> account(request)
+            }
+        })
+        openSheet()
+        compose.onNodeWithText("Edit profile").performScrollTo().performClick()
+        waitForText("Nickname")
+        compose.onNodeWithText("Nickname").performTextReplacement("countess")
+        val loadsBeforeSave = ownLoads.get()
+        compose.onNodeWithText("Save").performClick()
+        assertEquals("countess", body("/users/tester/patch").getString("nickname"))
+        waitForText("Set a status")
+        compose.waitUntil(10_000) { ownLoads.get() > loadsBeforeSave }
+
+        compose.onNodeWithText("Edit profile").performScrollTo().performClick()
+        waitForText("Nickname")
+        waitForText("original")
+        compose.onNodeWithText("countess").assertDoesNotExist()
+    }
+
+    @Test
+    fun failedChannelNotificationSaveReloadsTheServerChoice() {
+        val channelLoads = AtomicInteger()
+        launchWorkspace(respond = { request ->
+            if (request.method == "PUT" && request.requestUrl?.encodedPath ==
+                "/api/v4/channels/alpha/members/tester/notify_props"
+            ) {
+                account(request)
+                MockResponse().setResponseCode(500)
+            } else {
+                if (request.requestUrl?.encodedPath == "/api/v4/channels/alpha/members/me") channelLoads.incrementAndGet()
+                account(request)
+            }
+        })
+        waitForText("Alpha")
+        compose.onNodeWithText("Alpha").performClick()
+        waitForText("Welcome to Alpha")
+        compose.onNodeWithText("Alpha").performClick()
+        waitForText("Mute, mentions and threads")
+        compose.onNodeWithText("Mute, mentions and threads").performClick()
+        waitForText("Send to my phone")
+        val loadsBeforeSave = channelLoads.get()
+        compose.onNodeWithText("Send to my phone").performClick()
+        compose.onNodeWithText("Nothing").performClick()
+        assertEquals("none", body("/channels/alpha/members/tester/notify_props").getString("push"))
+
+        compose.waitUntil(10_000) {
+            channelLoads.get() > loadsBeforeSave &&
+                compose.onAllNodesWithText("As usual (mentions)").fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     @Test

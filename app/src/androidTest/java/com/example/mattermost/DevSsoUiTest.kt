@@ -31,6 +31,7 @@ import androidx.test.espresso.web.webdriver.Locator
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import java.net.HttpURLConnection
+import java.net.InetAddress
 import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -40,6 +41,10 @@ import org.junit.Assert.assertNotNull
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.webrtc.RTCStatsReport
 
 @LargeTest
@@ -96,6 +101,35 @@ class DevSsoUiTest {
         compose.onNode(hasSetTextAction()).performTextReplacement("http://localhost:8090")
         compose.onNodeWithText("Connect").performClick()
         waitForText("Couldn’t connect to Mattermost. Check the address and try again.")
+    }
+
+    @Test
+    fun successfullySwitchesToAnotherMattermostServerBeforeSigningIn() {
+        val other = MockWebServer()
+        other.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.requestUrl?.encodedPath) {
+                "/api/v4/system/ping" -> MockResponse().setBody("""{"status":"OK"}""")
+                "/api/v4/config/client" -> MockResponse().setBody(
+                    """{"EnableSignUpWithOpenId":"true","SiteName":"Secondary Test Server"}""",
+                )
+                else -> MockResponse().setResponseCode(404)
+            }.setHeader("Content-Type", "application/json")
+        }
+        other.start(InetAddress.getByName("127.0.0.1"), 0)
+        try {
+            waitForText("Connect")
+            compose.onNodeWithText("Connect").performClick()
+            waitForText("Continue with KITCTF SSO")
+            compose.onNodeWithText("Change server").performClick()
+            compose.onNode(hasSetTextAction()).performTextReplacement("http://127.0.0.1:${other.port}")
+            compose.onNodeWithText("Connect").performClick()
+
+            waitForText("Secondary Test Server")
+            compose.onNodeWithText("127.0.0.1").assertIsDisplayed()
+            compose.onNodeWithText("Continue with KITCTF SSO").assertIsDisplayed()
+        } finally {
+            other.shutdown()
+        }
     }
 
     @Test

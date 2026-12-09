@@ -14,18 +14,47 @@ import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasExtra
 import androidx.test.filters.MediumTest
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.TimeUnit
 import java.io.File
+import java.net.InetAddress
 import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.json.JSONObject
 import okio.Buffer
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.hamcrest.CoreMatchers.allOf
 import org.junit.Test
 
 @MediumTest
 class FileTransferUiTest : WorkspaceTestCase() {
+    @Test
+    fun uploadRejectsFilesOverTheSignedInServerLimitBeforeSendingBytes() {
+        val bytes = "too large".toByteArray()
+        val source = Shares.newPhoto(context)
+        context.contentResolver.openOutputStream(source)!!.use { it.write(bytes) }
+        val server = MockWebServer()
+        server.start(InetAddress.getByName("127.0.0.1"), 0)
+        try {
+            val address = ServerAddress.parse(server.url("/").toString().trimEnd('/'), localHttp = true)
+            val session = Session(Server(address, "Test", maxFileSize = 4), "token")
+            val file = Attachment(source, "too-large.txt", "text/plain", bytes.size.toLong())
+
+            assertThrows(FileTooLarge::class.java) {
+                MattermostApi().upload(session, Channel("alpha", "alpha", "O", 0), file,
+                    context.contentResolver)
+            }
+            assertNull("The client should reject an oversized file before creating a request",
+                server.takeRequest(100, TimeUnit.MILLISECONDS))
+        } finally {
+            server.shutdown()
+            context.contentResolver.delete(source, null, null)
+        }
+    }
+
     @Test
     fun savesFileThroughDocumentPickerAndRemembersCopyAfterRelaunch() {
         val bytes = "Saved attachment contents\n".toByteArray()
@@ -107,6 +136,46 @@ class FileTransferUiTest : WorkspaceTestCase() {
         assertEquals("alpha", post.getString("channel_id"))
         assertEquals("shared-upload", post.getJSONArray("file_ids").getString(0))
         assertEquals(1, post.getJSONArray("file_ids").length())
+    }
+
+    @Test
+    fun keepsAnAttachmentAfterUploadFailureSoItCanBeRetried() {
+        val bytes = "retry this attachment\n".toByteArray()
+        val source = Shares.newPhoto(context)
+        context.contentResolver.openOutputStream(source)!!.use { it.write(bytes) }
+        val attempts = AtomicInteger()
+        val posted = AtomicReference<String>()
+        launchWorkspace(intent = Intent(context, MainActivity::class.java).apply {
+            action = Intent.ACTION_SEND
+            type = "image/jpeg"
+            putExtra(Intent.EXTRA_STREAM, source)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }, respond = { request ->
+            when (request.requestUrl?.encodedPath) {
+                "/api/v4/files" -> if (attempts.incrementAndGet() == 1) {
+                    MockResponse().setResponseCode(500)
+                } else MockResponse().setBody("""{"file_infos":[{"id":"retried-file","name":"share.jpg",
+                    "mime_type":"image/jpeg","size":${bytes.size}}]}""")
+                "/api/v4/posts" -> {
+                    posted.set(request.body.readUtf8())
+                    MockResponse().setBody("""{"id":"retried-post","channel_id":"alpha","user_id":"tester",
+                        "message":"","create_at":1760000001000}""")
+                }
+                else -> null
+            }
+        })
+        waitForText("Choose a conversation to share to")
+        compose.onNodeWithText("Alpha").performClick()
+        val attachmentName = source.lastPathSegment!!.substringAfterLast('/')
+        waitForText(attachmentName)
+        compose.onNodeWithContentDescription("Send").performClick()
+        waitForText("Couldn’t send. Your draft is still here.")
+        compose.onNodeWithText(attachmentName).assertIsDisplayed()
+
+        compose.onNodeWithContentDescription("Send").performClick()
+        compose.waitUntil(10_000) { posted.get() != null }
+        assertEquals(2, attempts.get())
+        assertEquals("retried-file", JSONObject(posted.get()!!).getJSONArray("file_ids").getString(0))
     }
 
     @Test

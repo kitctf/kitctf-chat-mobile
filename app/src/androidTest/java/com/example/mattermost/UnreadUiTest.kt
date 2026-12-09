@@ -2,6 +2,7 @@ package com.example.mattermost
 
 import android.content.Intent
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
@@ -78,5 +79,15 @@ class UnreadUiTest : WorkspaceTestCase() {
         waitForText("Alpha unread message")
         compose.onNodeWithText("Alpha unread message").assertIsDisplayed()
         compose.onNodeWithText("New messages").assertIsDisplayed()
+    }
+
+    @Test
+    fun backArrowSignalsUnreadMessagesInAnotherChannel() {
+        launchWorkspace(respond = ::unreadWorkspace)
+        waitForText("Alpha")
+        compose.onNodeWithText("Alpha").performClick()
+        waitForText("Alpha unread message")
+
+        compose.onNodeWithContentDescription("Back, more unread").assertIsDisplayed()
     }
 }
