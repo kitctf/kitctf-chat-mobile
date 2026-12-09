@@ -10,3 +10,4 @@ dev/result
 dev/*.qcow2
 __pycache__/
 *.pyc
+TEST_COVERAGE.md
