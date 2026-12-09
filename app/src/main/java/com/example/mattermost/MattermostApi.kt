@@ -94,7 +94,8 @@ internal data class SidebarSection(val category: Category?, val channels: List<C
  * Groups [channels] into [categories] in the server's order and sorts each like the web app: by the user's order,
  * by latest message, or by name, which is the default except for direct messages. Those sorted by name or by
  * latest message are listed back to front if their id is in [reversed]. Conversations in no category, such as one
- * joined a moment ago, join the default category for their kind.
+ * joined a moment ago, join the default category for their kind. A conversation is listed once: the server keeps
+ * a favourite in its own category too, which the web app hides, so favourites win and the first category has the rest.
  */
 internal fun sidebar(
     channels: List<Channel>,
@@ -105,13 +106,16 @@ internal fun sidebar(
     val byId = channels.associateBy { it.id }
     val placed = categories.flatMap { it.channelIds }.toSet()
     val unplaced = channels.filter { it.id !in placed }.groupBy { it.isDirect }
+    val favourite = favoured(categories)
+    val listed = mutableSetOf<String>()
     val sections = categories.map { category ->
         val default = when (category.type) {
             CHANNELS -> unplaced[false].orEmpty()
             DIRECT_MESSAGES -> unplaced[true].orEmpty()
             else -> emptyList()
         }
-        val members = category.channelIds.distinct().mapNotNull { byId[it] } + default
+        val members = category.channelIds.filter { (category.type == FAVORITES || it !in favourite) && listed.add(it) }
+            .mapNotNull { byId[it] } + default
         val byName = compareBy<Channel> { it.name.lowercase(Locale.ROOT) }
         val sorted = when (category.sorting.ifEmpty { if (category.isDirect) "recent" else "alpha" }) {
             "manual" -> return@map SidebarSection(category, members)

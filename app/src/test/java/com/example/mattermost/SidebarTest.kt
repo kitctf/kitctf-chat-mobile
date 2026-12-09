@@ -29,6 +29,18 @@ class SidebarTest {
     }
 
     @Test
+    fun listsAFavouriteOnlyInFavouritesAndAnyOtherConversationOnlyOnce() {
+        // The server keeps a favourite in its own category as well, and may list a conversation in two categories.
+        val sections = sidebar(listOf(pwn, crypto, web), listOf(
+            category("custom", listOf("pwn", "crypto")),
+            category(FAVORITES, listOf("pwn")),
+            category("other", listOf("crypto", "web")),
+            category(CHANNELS, listOf("web")),
+        ))
+        assertEquals(listOf(listOf(crypto), listOf(pwn), listOf(web), emptyList()), sections.map { it.channels })
+    }
+
+    @Test
     fun sortsByNameByDefaultAndByLatestMessageForDirectMessages() {
         val sections = sidebar(listOf(pwn, crypto, web, ada, bob), listOf(
             category(CHANNELS, listOf("pwn", "web", "crypto")),
@@ -55,11 +67,12 @@ class SidebarTest {
     @Test
     fun listsAReversedCategoryBackToFrontUnlessItIsInTheUsersOrder() {
         val categories = listOf(
-            category("names", listOf("pwn", "web", "crypto")),
+            category("names", listOf("pwn", "web")),
             category("latest", listOf("ada", "bob"), sorting = "recent"),
-            category("mine", listOf("pwn", "web", "crypto"), sorting = "manual"),
+            category("mine", listOf("misc", "crypto"), sorting = "manual"),
         )
-        val sections = sidebar(listOf(pwn, crypto, web, ada, bob), categories, reversed = setOf("names", "latest", "mine"))
-        assertEquals(listOf(listOf(web, pwn, crypto), listOf(ada, bob), listOf(pwn, web, crypto)), sections.map { it.channels })
+        val misc = Channel("misc", "misc", "O", lastPost = 1)
+        val sections = sidebar(listOf(pwn, crypto, web, ada, bob, misc), categories, reversed = setOf("names", "latest", "mine"))
+        assertEquals(listOf(listOf(web, pwn), listOf(ada, bob), listOf(misc, crypto)), sections.map { it.channels })
     }
 }
