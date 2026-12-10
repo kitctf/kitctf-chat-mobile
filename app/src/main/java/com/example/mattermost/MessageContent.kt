@@ -90,6 +90,8 @@ import org.commonmark.node.HtmlBlock
 import org.commonmark.node.HtmlInline
 import kotlin.math.ceil
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
 import org.commonmark.node.Image
 import org.commonmark.node.IndentedCodeBlock
 import org.commonmark.node.Link
@@ -175,16 +177,38 @@ private fun Blocks(node: Node, lastLine: LastLine? = null) {
                         }
                     }
                 }
-                is BulletList, is OrderedList -> {
-                    val start = (block as? OrderedList)?.markerStartNumber ?: 1
-                    for ((index, item) in block.children().withIndex()) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(if (block is OrderedList) "${start + index}." else "•")
-                            Column(Modifier.weight(1f)) { Blocks(item) }
-                        }
-                    }
-                }
+                is BulletList, is OrderedList -> ListBlock(block)
                 else -> Blocks(block)
+            }
+        }
+    }
+}
+
+/** A bulleted or numbered list: markers in the message's text style, in a column as wide as the longest one. */
+@Composable
+private fun ListBlock(list: Node) {
+    val ordered = list as? OrderedList
+    val start = ordered?.markerStartNumber ?: 1
+    val items = list.children().toList()
+    // Nested lists use other bullets, as a browser does.
+    val depth = generateSequence(list.parent) { it.parent }.count { it is BulletList || it is OrderedList }
+    val bullet = listOf("•", "◦", "▪")[depth % 3]
+    val style = messageTextStyle
+    val digits = (start + items.size - 1).toString().length
+    // A digit is about 0.58 em wide and the full stop about 0.3 em.
+    val markerWidth = with(LocalDensity.current) {
+        if (ordered != null) (style.fontSize.value * (0.58f * digits + 0.35f)).sp.toDp() else 10.dp
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        for ((index, item) in items.withIndex()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    if (ordered != null) "${start + index}." else bullet,
+                    Modifier.width(markerWidth),
+                    style = style,
+                    textAlign = if (ordered != null) TextAlign.End else TextAlign.Center,
+                )
+                Column(Modifier.weight(1f)) { Blocks(item) }
             }
         }
     }
