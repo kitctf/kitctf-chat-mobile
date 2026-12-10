@@ -459,7 +459,8 @@ internal fun MessageList(
         // near the top, with the messages after it below.
         val lift = if (timeline.focusUnread) 0.75f else 1 / 3f
         val offset = (-list.layoutInfo.viewportSize.height * lift).toInt()
-        if (timeline.smoothFocus && list.layoutInfo.totalItemsCount > 0) {
+        val glide = timeline.smoothFocus && list.layoutInfo.totalItemsCount > 0
+        if (glide) {
             // Glide to it. From far away, first jump to just short of it, so that the glide is quick and short.
             val from = list.firstVisibleItemIndex
             val run = 18
@@ -467,6 +468,15 @@ internal fun MessageList(
             list.animateScrollToItem(index, scrollOffset = offset)
         } else {
             list.scrollToItem(index, scrollOffset = offset)
+        }
+        // The offset places the post's lower edge, so a long one would start above the screen. Show where it starts
+        // instead, with what's above it in its item, like the "New messages" line.
+        val info = list.layoutInfo
+        val size = info.visibleItemsInfo.firstOrNull { it.index == index }?.size ?: 0
+        val room = info.viewportSize.height - info.beforeContentPadding - info.afterContentPadding
+        if (size - offset > room) {
+            if (glide) list.animateScrollToItem(index, scrollOffset = size - room)
+            else list.scrollToItem(index, scrollOffset = size - room)
         }
         chat.focusShown(target, timeline.focusRequest)
     }
