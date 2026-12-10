@@ -322,6 +322,9 @@ internal class ChatController(
 
     val target: ChatTarget? get() = path.lastOrNull()
 
+    /** The conversation that live events keep up to date: the one open, or else the card Catch up is on. */
+    private val liveTarget: ChatTarget? get() = onScreen.lastOrNull()
+
     /** What messages show on screen: the open conversations, or else the card Catch up is on. */
     private val onScreen: List<ChatTarget>
         get() = path.ifEmpty { listOfNotNull(catchUp?.current?.let(::catchUpTarget)) }
@@ -561,8 +564,10 @@ internal class ChatController(
     /** Loads the messages of the item on screen and of the next one, so that they are there when it comes up. */
     private fun loadCatchUp() {
         val state = catchUp ?: return
-        for (item in state.items.drop(state.index).take(2)) {
+        for ((position, item) in state.items.drop(state.index).take(2).withIndex()) {
             if (catchUpLoaded.add(item.key)) loadCatchUp(item)
+            // The next card was loaded a while ago, and live events only kept the one on screen up to date.
+            else if (position == 0 && !timeline(catchUpTarget(item)).loading) refresh(catchUpTarget(item), quiet = true)
         }
     }
 
@@ -587,21 +592,42 @@ internal class ChatController(
         showThread(thread, listOf(thread), inbox.threads.firstOrNull { it.root.id == post.id })
     }
 
-    /** Marks the item on screen read and moves on to the next. */
+    /**
+     * Marks the item on screen read and moves on to the next. What the card didn't show, because it came after the
+     * card loaded, stays unread: it would be read unseen.
+     */
     fun catchUpRead() {
         val state = catchUp ?: return
         val item = state.current ?: return
+        val shown = timeline(catchUpTarget(item))
         catchUp = state.copy(index = state.index + 1, read = state.read + 1)
         loadCatchUp()
         val channel = item.channel
         val thread = item.thread
         val team = state.teamId
+        // Without a settled list there is nothing to compare with; a window around older posts isn't meant to show the latest.
+        val known = !shown.loading && shown.error == null && shown.newer == null
+        val newest = shown.posts.maxOfOrNull { it.created } ?: 0L
+        val shownIds = shown.posts.mapTo(HashSet()) { it.id }
         scope.launch {
             io {
-                if (thread == null) api.markViewed(session, channel)
-                else api.markThreadViewed(session, team!!, thread.root.id,
-                    maxOf(thread.lastReplyAt, System.currentTimeMillis()))
-            }.onSuccess {
+                if (thread == null) {
+                    val unseen = if (!known) null else api.posts(session, channel).posts
+                        .filter { it.id !in shownIds && it.created > newest && it.authorId != me.id }
+                        .minByOrNull { it.created }
+                    api.markViewed(session, channel)
+                    unseen?.also { api.markUnread(session, me, it.id) }
+                } else {
+                    api.markThreadViewed(session, team!!, thread.root.id,
+                        if (known) maxOf(thread.lastReplyAt, newest) else maxOf(thread.lastReplyAt, System.currentTimeMillis()))
+                    null
+                }
+            }.onSuccess { unseen ->
+                if (unseen != null) {
+                    // Some of it is still unread, so the conversation is too.
+                    updateChannel(channel.id) { it.copy(unread = true) }
+                    return@onSuccess
+                }
                 onRead(item.key)
                 if (thread != null) reloadInbox()
                 else if (!updateChannel(channel.id) { it.copy(unread = false, mentions = 0) }) onDirectoryChanged()
@@ -1004,9 +1030,9 @@ internal class ChatController(
             val changed = event.changed
             scheduleSync(
                 directory = changed.workspace,
-                channel = changed.channelId == target?.channel?.id && changed.channelId != null,
+                channel = changed.channelId == liveTarget?.channel?.id && changed.channelId != null,
                 threads = changed.channelId != null,
-                reconcile = changed.reconcile && changed.channelId == target?.channel?.id,
+                reconcile = changed.reconcile && changed.channelId == liveTarget?.channel?.id,
             )
             return
         }
@@ -2212,9 +2238,9 @@ internal class ChatController(
                         }
                         is LiveEvent.Changed -> scheduleSync(
                             directory = event.workspace,
-                            channel = event.channelId == target?.channel?.id && event.channelId != null,
+                            channel = event.channelId == liveTarget?.channel?.id && event.channelId != null,
                             threads = event.channelId != null,
-                            reconcile = event.reconcile && event.channelId == target?.channel?.id,
+                            reconcile = event.reconcile && event.channelId == liveTarget?.channel?.id,
                         )
                         is LiveEvent.Posted -> onPosted(event)
                         is LiveEvent.Call -> Calls.onLive(event)
@@ -2228,7 +2254,7 @@ internal class ChatController(
                         }
                         is LiveEvent.ThreadChanged -> scheduleSync(
                             directory = false,
-                            channel = event.rootId != null && target?.root?.id == event.rootId,
+                            channel = event.rootId != null && liveTarget?.root?.id == event.rootId,
                             threads = true,
                         )
                     }
@@ -2289,7 +2315,7 @@ internal class ChatController(
         }
         scheduleSync(
             directory = !known && event.channelType in setOf("D", "G"),
-            channel = event.channelId == target?.channel?.id,
+            channel = event.channelId == liveTarget?.channel?.id,
             threads = false,
         )
     }
@@ -2302,7 +2328,7 @@ internal class ChatController(
         if (syncJob?.isActive == true) return
         syncJob = scope.launch {
             delay(300)
-            if (dirtyChannel) target?.let { refresh(it, quiet = true, reconcile = reconcileChannel) }
+            if (dirtyChannel) liveTarget?.let { refresh(it, quiet = true, reconcile = reconcileChannel) }
             if (dirtyInbox) reloadInbox()
             if (dirtyDirectory) onDirectoryChanged()
             dirtyDirectory = false

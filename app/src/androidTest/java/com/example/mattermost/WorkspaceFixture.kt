@@ -19,6 +19,7 @@ internal class WorkspaceFixture(
     private val welcome = post("welcome", "Welcome to Alpha")
     @Volatile private var sent: String? = null
     @Volatile private var savedSidebar: String? = null
+    @Volatile private var socket: WebSocket? = null
 
     private val server = MockWebServer().apply {
         dispatcher = object : Dispatcher() {
@@ -41,6 +42,7 @@ internal class WorkspaceFixture(
                     "/posts" -> send(request)
                     "/websocket" -> return MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
                         override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) {
+                            socket = webSocket
                             webSocket.send("""{"event":"hello"}""")
                         }
 
@@ -63,6 +65,9 @@ internal class WorkspaceFixture(
             val ids = JSONArray(it).getJSONObject(0).getJSONArray("channel_ids")
             List(ids.length()) { index -> ids.getString(index) }
         }
+
+    /** Sends [event] over the websocket, as the server does when something happens. */
+    fun emit(event: String) = checkNotNull(socket) { "The app hasn't connected its websocket" }.send(event)
 
     private fun categories(request: RecordedRequest): String {
         if (request.method == "PUT") {

@@ -36,6 +36,9 @@ class UnreadUiTest : WorkspaceTestCase() {
             "/channels/alpha/members/me", "/channels/bravo/members/me" -> json("""{"last_viewed_at":1000}""")
             "/users/tester/channels/alpha/posts/unread" -> json(posts("alpha", "Alpha unread message"))
             "/users/tester/channels/bravo/posts/unread" -> json(posts("bravo", "Bravo unread message"))
+            // The latest messages are the same ones; a refresh of a card must not change what it shows.
+            "/channels/alpha/posts" -> json(posts("alpha", "Alpha unread message"))
+            "/channels/bravo/posts" -> json(posts("bravo", "Bravo unread message"))
             "/channels/members/me/view" -> {
                 viewed.add(JSONObject(request.body.readUtf8()).getString("channel_id"))
                 json("{}")
