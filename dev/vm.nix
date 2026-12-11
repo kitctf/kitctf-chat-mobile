@@ -22,7 +22,7 @@ let
     pname = "calls-bot";
     version = "0";
     src = ./calls-bot;
-    vendorHash = "sha256-HpTVbi5EQg33ZQ2pew9vhabg4kdzofKaK4+69OeN/qM=";
+    vendorHash = "sha256-JWBPVC5atGlqejm9wauocLlkYrDErpX+1UtpnixQyY4=";
   };
   # The speech sample Mattermost's own Calls load test uses.
   speechSample = pkgs.fetchurl {
