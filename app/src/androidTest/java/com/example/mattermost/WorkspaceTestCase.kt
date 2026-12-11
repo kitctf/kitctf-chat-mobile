@@ -23,6 +23,9 @@ abstract class WorkspaceTestCase {
     private var workspace: WorkspaceFixture? = null
     private var activity: ActivityScenario<MainActivity>? = null
 
+    /** Runs [block] on the app's activity, on the main thread. */
+    protected fun onActivity(block: (MainActivity) -> Unit) = checkNotNull(activity).onActivity(block)
+
     internal fun launchWorkspace(
         intent: Intent = Intent(context, MainActivity::class.java),
         respond: (RecordedRequest) -> MockResponse? = { null },

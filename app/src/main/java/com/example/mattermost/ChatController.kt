@@ -706,6 +706,26 @@ internal class ChatController(
         refresh(target)
     }
 
+    /** The screen that is showing, see [screenOf]. */
+    val screen: ScreenSpec get() = screenOf(info, target, inboxOpen, catchUp, messageSearch)
+
+    /**
+     * The screen [back] leads to, shown under this one as the back gesture drags it away; null where Back only closes
+     * something on this screen, like a picture or a draft. Follows [back], which decides.
+     */
+    fun screenBelow(): ScreenSpec? = when {
+        media != null -> null
+        info != null -> screenOf(null, target, inboxOpen, catchUp, messageSearch)
+        directorySearch != null -> null
+        target?.let { edits[it.key]?.busy == false } == true -> null
+        target?.let { it.key in quotes } == true -> null
+        path.isNotEmpty() -> screenOf(null, path.getOrNull(path.size - 2), inboxOpen, catchUp, messageSearch)
+        inboxOpen -> screenOf(null, null, false, catchUp, messageSearch)
+        catchUp != null -> screenOf(null, null, false, null, messageSearch)
+        messageSearch != null -> if (messageSearch?.fromThreads == true) ScreenSpec.Inbox else ScreenSpec.Directory
+        else -> null
+    }
+
     fun back() {
         when {
             media != null -> media = null

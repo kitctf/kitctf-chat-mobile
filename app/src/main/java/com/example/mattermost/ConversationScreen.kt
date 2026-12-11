@@ -2,6 +2,7 @@ package com.example.mattermost
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.testTag
 import android.text.format.DateUtils
 import android.widget.Toast
 import android.net.Uri
@@ -47,7 +48,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.text.style.TextAlign
 import kotlinx.coroutines.flow.first
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
+import kotlinx.coroutines.CancellationException
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
@@ -156,10 +158,20 @@ internal fun SignedInScreen(workspace: Screen.Channels, model: AppViewModel) {
     val media = chat.media
     val stateHolder = rememberSaveableStateHolder()
     val messageSearch = chat.messageSearch
-    BackHandler(enabled = target != null || media != null || chat.directorySearch != null || chat.inboxOpen ||
+    val gesture = remember { BackGesture() }
+    PredictiveBackHandler(enabled = target != null || media != null || chat.directorySearch != null || chat.inboxOpen ||
         chat.catchUp != null ||
-        messageSearch != null || chat.share != null || chat.info != null) {
-        chat.back()
+        messageSearch != null || chat.share != null || chat.info != null) { events ->
+        try {
+            events.collect { gesture.move(it, chat::screenBelow) }
+            // Only a gesture shows the screen below; the button goes straight there.
+            gesture.finish()
+            chat.back()
+            gesture.reset()
+        } catch (e: CancellationException) {
+            gesture.cancel()
+            throw e
+        }
     }
     val context = LocalContext.current
     Calls.failure?.let { CallFailureDialog(it) { Calls.failure = null } }
@@ -194,7 +206,7 @@ internal fun SignedInScreen(workspace: Screen.Channels, model: AppViewModel) {
         LocalCachedAvatars provides cachedAvatars,
         LocalUsername provides chat.username,
     ) {
-        ProvideCallActions { SignedInContent(chat, workspace, model, stateHolder) }
+        ProvideCallActions { SignedInContent(chat, workspace, model, stateHolder, gesture) }
         LeaveDialog(chat)
         PingDialog(chat)
     }
@@ -206,12 +218,9 @@ private fun SignedInContent(
     workspace: Screen.Channels,
     model: AppViewModel,
     stateHolder: SaveableStateHolder,
+    gesture: BackGesture,
 ) {
-    val target = chat.target
     val media = chat.media
-    val messageSearch = chat.messageSearch
-    val info = chat.info
-    val catchUp = chat.catchUp
     // The viewer lies over the screen it was opened from, which shows through as a picture is dragged away. Out of
     // sight, that screen is left out of what accessibility services read.
     // A strip across the top says that a call is going on; the screens below it must not pad for the status bar again.
@@ -220,7 +229,7 @@ private fun SignedInContent(
         val screen = Modifier.weight(1f).fillMaxWidth()
         val below = if (callBarShowing) screen.consumeWindowInsets(WindowInsets.statusBars) else screen
         Box(if (media != null) below.clearAndSetSemantics {} else below) {
-            ScreenBelowMedia(chat, workspace, model, stateHolder, target, info, catchUp, messageSearch)
+            ScreenStack(chat, workspace, model, stateHolder, gesture)
         }
     }
     CallScreen(chat)
@@ -228,34 +237,51 @@ private fun SignedInContent(
     chat.profile?.let { ProfileSheet(it, chat) }
 }
 
+/** The screen that is showing, and while Back is dragged, the one it leads to showing from under it. */
 @Composable
-private fun ScreenBelowMedia(
+private fun ScreenStack(
     chat: ChatController,
     workspace: Screen.Channels,
     model: AppViewModel,
     stateHolder: SaveableStateHolder,
-    target: ChatTarget?,
-    info: ChannelInfo?,
-    catchUp: CatchUp?,
-    messageSearch: MessageSearch?,
+    gesture: BackGesture,
 ) {
-    when {
-        info != null -> ChannelInfoScreen(chat, info)
-        // A new screen for each conversation, rather than the last one's parts reused, which inside the box above
-        // left the old conversation on screen.
-        target != null -> key(target.key) {
-            stateHolder.SaveableStateProvider(target.key) { ConversationScreen(chat, target) }
+    val top = chat.screen
+    val below = gesture.below
+    Box(Modifier.fillMaxSize()) {
+        // Keyed, so that the screen below is the same one, not a new one, once it is the screen showing.
+        for (screen in listOfNotNull(below, top)) key(screen.id) {
+            if (screen === below) {
+                CompositionLocalProvider(LocalPeeking provides true) {
+                    Box(Modifier.fillMaxSize().then(gesture.beneath()).clearAndSetSemantics { testTag = "screen-below" }) {
+                        ScreenFor(screen, chat, workspace, model, stateHolder)
+                    }
+                }
+            } else {
+                Box(Modifier.fillMaxSize().then(gesture.top())) { ScreenFor(screen, chat, workspace, model, stateHolder) }
+            }
         }
-        chat.inboxOpen -> stateHolder.SaveableStateProvider("threads") {
-            ThreadInboxScreen(chat, workspace.channels)
+    }
+}
+
+@Composable
+private fun ScreenFor(
+    screen: ScreenSpec,
+    chat: ChatController,
+    workspace: Screen.Channels,
+    model: AppViewModel,
+    stateHolder: SaveableStateHolder,
+) {
+    when (screen) {
+        is ScreenSpec.Info -> ChannelInfoScreen(chat, screen.info)
+        is ScreenSpec.Conversation ->
+            stateHolder.SaveableStateProvider(screen.id) { ConversationScreen(chat, screen.target) }
+        ScreenSpec.Inbox -> stateHolder.SaveableStateProvider(screen.id) { ThreadInboxScreen(chat, workspace.channels) }
+        is ScreenSpec.CatchUpCards -> stateHolder.SaveableStateProvider(screen.id) { CatchUpScreen(chat, screen.state) }
+        is ScreenSpec.Search -> stateHolder.SaveableStateProvider(screen.id) {
+            MessageSearchScreen(chat, screen.state, workspace.channels)
         }
-        catchUp != null -> stateHolder.SaveableStateProvider("catch-up") { CatchUpScreen(chat, catchUp) }
-        messageSearch != null -> stateHolder.SaveableStateProvider("search") {
-            MessageSearchScreen(chat, messageSearch, workspace.channels)
-        }
-        else -> stateHolder.SaveableStateProvider("directory") {
-            DirectoryScreen(workspace, model, chat)
-        }
+        ScreenSpec.Directory -> stateHolder.SaveableStateProvider(screen.id) { DirectoryScreen(workspace, model, chat) }
     }
 }
 
@@ -272,14 +298,16 @@ private fun ConversationScreen(chat: ChatController, target: ChatTarget) {
     val isThread = target.root != null
     var offline by remember { mutableStateOf(false) }
     var resumed by remember { mutableStateOf(false) }
-    LifecycleResumeEffect(target.key) {
-        resumed = true
+    // Seen under another screen while Back is dragged: not yet where the user is, so nothing here counts as read.
+    val peeking = LocalPeeking.current
+    LifecycleResumeEffect(target.key, peeking) {
+        resumed = !peeking
         onPauseOrDispose { resumed = false }
     }
 
-    LifecycleStartEffect(target) {
-        Foreground.conversation = target
-        onStopOrDispose { Foreground.conversation = null }
+    LifecycleStartEffect(target, peeking) {
+        if (!peeking) Foreground.conversation = target
+        onStopOrDispose { if (!peeking) Foreground.conversation = null }
     }
 
     LaunchedEffect(chat.liveConnected) {
