@@ -558,7 +558,7 @@ internal class MattermostApi {
         val row = JSONObject(request(session, "/posts/${Uri.encode(id)}"))
         if (row.optLong("delete_at") != 0L) throw HttpError(404)
         val author = users(session, setOfNotNull(row.optString("user_id").takeIf(String::isNotBlank)))
-        loadQuoteAuthors(session, listOf(row))
+        loadQuotes(session, listOf(row))
         return post(row, author[row.optString("user_id")]?.name.orEmpty(), files(row))
     }
 
@@ -769,15 +769,20 @@ internal class MattermostApi {
         request(session.server.address, path, session.token, body = ByteArray(0).toRequestBody())
     }
 
-    /** Sends [draft]; [quoteLink] is a link to the message it answers, which the server shows as a quote of it. */
-    fun send(session: Session, target: ChatTarget, draft: Draft, me: Person, quoteLink: String? = null): Post {
+    /**
+     * Sends [draft]. [quote] is the message it answers: the draft then ends in a link to it, which the server shows
+     * as a quote of it, and the post says which message that is, for when the server doesn't show one.
+     */
+    fun send(session: Session, target: ChatTarget, draft: Draft, me: Person, quote: QuoteLink? = null): Post {
         val payload = JSONObject()
             .put("channel_id", target.channel.id)
             .put("root_id", target.root?.id.orEmpty())
-            .put("message", withQuoteLink(draft.message, quoteLink))
+            .put("message", withQuoteLink(draft.message, quote?.url))
             .put("file_ids", JSONArray(draft.files.map { checkNotNull(it.uploaded).id }))
             .put("pending_post_id", "${me.id}:${draft.pendingId}")
+        if (quote != null) payload.put("props", JSONObject().put(QUOTE_PROP, quote.postId))
         val result = JSONObject(request(session, "/posts", payload))
+        loadQuotes(session, listOf(result))
         return post(result, me.name, draft.files.mapNotNull { it.uploaded })
     }
 
@@ -831,7 +836,9 @@ internal class MattermostApi {
         val body = JSONObject().put("message", message).toString().toRequestBody(json)
         val response = request(session.server.address, "/posts/${Uri.encode(post.id)}/patch",
             token = session.token, body = body, method = "PUT")
-        return post(JSONObject(response), post.author, post.files)
+        val row = JSONObject(response)
+        loadQuotes(session, listOf(row))
+        return post(row, post.author, post.files)
     }
 
     fun delete(session: Session, post: Post) {
@@ -1202,7 +1209,7 @@ internal class MattermostApi {
         val ids = List(ordered.length()) { ordered.getString(it) }
         val posts = ids.mapNotNull { rows.optJSONObject(it) }.filter { it.optLong("delete_at") == 0L }
         val authors = users(session, posts.mapNotNull { it.optString("user_id").takeIf(String::isNotBlank) }.toSet())
-        loadQuoteAuthors(session, posts)
+        loadQuotes(session, posts)
         return posts.map { row ->
             val author = authors[row.optString("user_id")]?.name.orEmpty()
             row.optString("root_id") to post(row, author, files(row))
@@ -1349,8 +1356,12 @@ internal class MattermostApi {
         )
     }
 
-    /** Loads the names of those who wrote the messages that [rows] quote, so that [quote] can show them. */
-    private fun loadQuoteAuthors(session: Session, rows: List<JSONObject>) {
+    /**
+     * Makes [rows] ready for [quote]: adds the quote of a message that a reply says it answers where the server
+     * showed none, and loads the names of those who wrote the quoted messages.
+     */
+    private fun loadQuotes(session: Session, rows: List<JSONObject>) {
+        rows.forEach { runCatching { addAnsweredQuote(session, it) } }
         val missing = rows.flatMap { row ->
             row.optJSONObject("metadata")?.optJSONArray("embeds")?.objects {
                 if (it.optString("type") == "permalink") it.optJSONObject("data")?.optJSONObject("post")?.optString("user_id")
@@ -1358,6 +1369,30 @@ internal class MattermostApi {
             }.orEmpty()
         }.filterNotNull().filter { it.isNotBlank() && !names.containsKey(it) }.toSet()
         if (missing.isNotEmpty()) runCatching { users(session, missing) }
+    }
+
+    /**
+     * The server only embeds the first link of a message, so a reply that has another link before the one to the
+     * message it answers gets no quote. A reply from this app names that message in its props, which any client
+     * that edits the post leaves alone; this adds the embed the server left out, in the shape it would have had.
+     */
+    private fun addAnsweredQuote(session: Session, row: JSONObject) {
+        val id = row.optJSONObject("props")?.optString(QUOTE_PROP)?.takeIf { it.isNotBlank() } ?: return
+        // An edit may have taken the link out, which takes the quote with it.
+        if (!row.optString("message").contains("/pl/$id")) return
+        val metadata = row.optJSONObject("metadata") ?: JSONObject().also { row.put("metadata", it) }
+        val embeds = metadata.optJSONArray("embeds") ?: JSONArray().also { metadata.put("embeds", it) }
+        if (embeds.objects(::quote).any { it != null }) return
+        val answered = JSONObject(request(session, "/posts/${Uri.encode(id)}"))
+        if (answered.optLong("delete_at") != 0L) return
+        // Where it was written is a detail: the quote shows without it.
+        val channel = runCatching { JSONObject(request(session, "/channels/${Uri.encode(answered.optString("channel_id"))}")) }
+            .getOrDefault(JSONObject())
+        embeds.put(JSONObject().put("type", "permalink").put("data", JSONObject()
+            .put("post_id", id)
+            .put("post", answered)
+            .put("channel_display_name", channel.optString("display_name"))
+            .put("channel_type", channel.optString("type"))))
     }
 
     /** A link preview from one of the server's embeds, or null for embeds that aren't one. */

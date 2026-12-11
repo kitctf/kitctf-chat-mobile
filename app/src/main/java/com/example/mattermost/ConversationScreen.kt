@@ -902,23 +902,15 @@ private fun MessageRow(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        // A link to a message shows as a quote above what was written. An answer ends in such a link,
+                        // which the quote stands in for.
+                        val text = remember(post.message, post.quote) { textBesideQuote(post.message, post.quote) }
                         // The time can only share the last line of the text if nothing comes after it.
-                        // An answer ends in a link to the message it answers, which shows as a quote above what was written.
-                        val answered = remember(post.message, post.quote) {
-                            post.quote?.let { withoutTrailingQuoteLink(post.message, it) }?.takeIf { it.isNotEmpty() }
-                        }
-                        val endsInText = post.preview == null && (post.quote == null || answered != null) &&
-                            post.cards.isEmpty() && post.files.isEmpty()
-                        // A message that is only a link to a message shows that message, not the link.
-                        val text = when {
-                            answered != null -> answered
-                            post.quote != null && isOnlyLink(post.message) -> ""
-                            else -> post.message
-                        }
+                        val endsInText = post.preview == null && post.cards.isEmpty() && post.files.isEmpty()
                         val lastLine = remember(text, endsInText) { LastLine().takeIf { endsInText } }
                         BesideOrBelow(footer = { MessageFooter(post) }, lastLine) {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                if (answered != null) post.quote?.let { QuoteCard(chat, it) }
+                                post.quote?.let { QuoteCard(chat, it) }
                                 if (text.isNotEmpty()) {
                                     val showImage = remember(post.images) {
                                         @Composable { url: String, alt: String ->
@@ -930,7 +922,6 @@ private fun MessageRow(
                                         MarkdownMessage(text, selectable = false, lastLine = lastLine, largeEmoji = true)
                                     }
                                 }
-                                if (answered == null) post.quote?.let { QuoteCard(chat, it) }
                                 post.preview?.let { LinkPreviewCard(chat, it) { image -> chat.openImage(image, post) } }
                                 post.cards.forEach { card ->
                                     WebhookCard(card, busy = chat.actionRunning == post.id) { action, option ->

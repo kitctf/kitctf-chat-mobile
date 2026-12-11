@@ -28,22 +28,24 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 
-private val singleLink = Regex("""\s*https?://\S+\s*""")
-
-/** Whether [message] is nothing but a link, which a quote of the message it points to can stand in for. */
-internal fun isOnlyLink(message: String): Boolean = singleLink.matches(message)
-
 private val trailingLink = Regex("""\s*(https?://\S+)\s*$""")
 
 /**
- * [message] without the link to [quote] at its end, or null if it doesn't end in one. A reply puts the link there,
- * and the quote card, shown above what was written, stands in for it.
+ * What [message] says besides the link to [quote], which the quote card above it stands in for: [message] without
+ * that link if it ends in one, which is how a reply and a message that is only a link end, possibly leaving nothing.
+ * A link anywhere else is part of the sentence and stays.
  */
-internal fun withoutTrailingQuoteLink(message: String, quote: PostQuote): String? {
-    val match = trailingLink.find(message) ?: return null
-    if (!match.groupValues[1].contains("/pl/${quote.postId}")) return null
+internal fun textBesideQuote(message: String, quote: PostQuote?): String {
+    val match = quote?.let { trailingLink.find(message) } ?: return message
+    if (!match.groupValues[1].contains("/pl/${quote.postId}")) return message
     return message.substring(0, match.range.first).trimEnd()
 }
+
+/** The `props` key in which a reply names the message it answers, by id. Other clients leave it alone. */
+internal const val QUOTE_PROP = "quote_of"
+
+/** A message that a reply answers, and the link to it that ends the reply. */
+internal data class QuoteLink(val postId: String, val url: String)
 
 /** What is sent for a reply: what was written, then the link to the message it answers, on a line of its own. */
 internal fun withQuoteLink(message: String, link: String?): String =

@@ -2135,7 +2135,7 @@ internal class ChatController(
                 draft = draft.copy(progress = progress)
                 drafts[target.key] = draft
                 val quoted = quotes[target.key]
-                val posted = withContext(Dispatchers.IO) { api.send(session, target, draft, me, quoted?.let(::permalink)) }
+                val posted = withContext(Dispatchers.IO) { api.send(session, target, draft, me, quoted?.let { QuoteLink(it.id, permalink(it)) }) }
                 if (closed) return@launch
                 // The message comes in as the field empties, in one frame.
                 if (timelines[target.key]?.newer != null) {
