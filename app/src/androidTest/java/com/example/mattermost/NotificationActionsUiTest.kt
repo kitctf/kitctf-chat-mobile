@@ -92,7 +92,7 @@ class NotificationActionsUiTest : WorkspaceTestCase() {
                 .actions.single { it.title == "Mark as read" }.actionIntent.send()
             compose.waitUntil(5_000) { manager.activeNotifications.none { it.tag == "root" } }
             // Up to the newest reply it listed, not up to now.
-            assertEquals("PUT /api/v4/users/me/teams/team/threads/root/read/5000", readThread.get())
+            assertEquals("PUT /api/v4/users/me/teams/team/threads/root/read/5001", readThread.get())
         } finally {
             Notifier.cancelAll(context)
         }

@@ -705,7 +705,13 @@ internal class MattermostApi {
             )
         }
         val next = rows.lastOrNull()?.optString("id")?.takeIf { rows.size >= 30 && it.isNotBlank() && it != before }
-        return ThreadInbox(threads, next, response.optInt("total_unread_threads"), unreadOnly = unreadOnly)
+        // The server's count leaves out a thread that is unread only for a mention, which the list still shows as
+        // unread. Of those, the ones in this page are counted, and one if the server counts a mention anywhere else.
+        val mentions = response.optInt("total_unread_mentions")
+        // Those it counts have a reply after the last view.
+        val mentionOnly = threads.count { it.unread && it.lastViewedAt >= it.lastReplyAt }
+        val unread = response.optInt("total_unread_threads") + mentionOnly
+        return ThreadInbox(threads, next, if (unread == 0 && mentions > 0) 1 else unread, mentions, unreadOnly = unreadOnly)
     }
 
     /** Marks every followed thread in the team read. */
@@ -714,15 +720,19 @@ internal class MattermostApi {
         request(session.server.address, path, session.token, body = ByteArray(0).toRequestBody(), method = "PUT")
     }
 
-    /** When the user last read the followed thread, if it has replies they haven't read since. */
+    /** When the user last read the followed thread, if the server counts it unread: replies or mentions since. */
     fun unreadThreadSince(session: Session, teamId: String, rootId: String): Long? {
         val path = "/users/me/teams/${Uri.encode(teamId)}/threads/${Uri.encode(rootId)}"
         val thread = JSONObject(request(session, path))
-        return thread.optLong("last_viewed_at").takeIf { thread.optInt("unread_replies") > 0 }
+        return thread.optLong("last_viewed_at").takeIf { thread.optInt("unread_replies") > 0 || thread.optInt("unread_mentions") > 0 }
     }
 
+    /**
+     * Marks the followed thread read as of [timestamp], the time of the newest reply seen. The server still counts a
+     * mention made at exactly that time, which leaves the thread unread on other devices, so it is read from just after.
+     */
     fun markThreadViewed(session: Session, teamId: String, rootId: String, timestamp: Long) {
-        val path = "/users/me/teams/${Uri.encode(teamId)}/threads/${Uri.encode(rootId)}/read/$timestamp"
+        val path = "/users/me/teams/${Uri.encode(teamId)}/threads/${Uri.encode(rootId)}/read/${timestamp + 1}"
         request(session.server.address, path, session.token, body = ByteArray(0).toRequestBody(), method = "PUT")
     }
 
@@ -1184,7 +1194,8 @@ internal class MattermostApi {
     fun readThread(session: Session, teamId: String, rootId: String, postId: String) {
         val team = teamId.ifBlank { teams(session).first().id }
         val thread = "/users/me/teams/${Uri.encode(team)}/threads/${Uri.encode(rootId)}"
-        val upTo = JSONObject(request(session, "/posts/${Uri.encode(postId)}", client = pushHttp)).getLong("create_at")
+        // Just after the reply, as in markThreadViewed: a mention in the reply still counts at its own time.
+        val upTo = JSONObject(request(session, "/posts/${Uri.encode(postId)}", client = pushHttp)).getLong("create_at") + 1
         if (JSONObject(request(session, thread, client = pushHttp)).optLong("last_viewed_at") >= upTo) return
         request(session.server.address, "$thread/read/$upTo", session.token, ByteArray(0).toRequestBody(), pushHttp, "PUT")
     }

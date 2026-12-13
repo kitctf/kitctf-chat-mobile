@@ -407,7 +407,7 @@ internal class ChatController(
      */
     private fun showThread(target: ChatTarget, newPath: List<ChatTarget>, followed: FollowedThread?) {
         heldUnread -= target.key
-        val since = followed?.takeIf { it.unreadReplies > 0 }?.lastViewedAt
+        val since = followed?.takeIf { it.unread }?.lastViewedAt
         timelines[target.key] = (timelines[target.key] ?: ChatTimeline(target))
             .copy(unreadFrom = null, unreadSince = since, askUnread = true, focus = null, focusUnread = false)
         show(target, newPath)
@@ -467,7 +467,7 @@ internal class ChatController(
 
     /** Opens a followed thread at its first unread reply, or at the message [at]. */
     fun openInboxThread(channel: Channel, thread: FollowedThread, at: String? = null) {
-        if (thread.unreadReplies > 0 || thread.unreadMentions > 0) {
+        if (thread.unread) {
             seen.remove(thread.root.id)
             flaggedUnread += thread.root.id
         } else seen[thread.root.id] = thread.lastViewedAt
@@ -516,7 +516,7 @@ internal class ChatController(
     /** Lists only the threads with unread replies, or all of them. */
     fun showUnreadThreads(unreadOnly: Boolean) {
         if (inbox.unreadOnly == unreadOnly) return
-        inbox = ThreadInbox(unread = inbox.unread, unreadOnly = unreadOnly)
+        inbox = ThreadInbox(unread = inbox.unread, mentions = inbox.mentions, unreadOnly = unreadOnly)
         inboxAgain = false
         reloadInbox()
     }

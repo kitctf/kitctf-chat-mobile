@@ -263,9 +263,13 @@ private fun DirectoryList(
                     if (chat != null) DownloadsAction(chat)
                     if (chat != null && state.team != null) IconButton(onClick = chat::openInbox) {
                         val unread = chat.inbox.unread
+                        // Red when one of them mentions the user, as in the list.
+                        val mentioned = chat.inbox.mentions > 0
                         BadgedBox(badge = {
-                            if (unread > 0) Badge(containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary) { Text(unread.toString()) }
+                            if (unread > 0) Badge(
+                                containerColor = if (mentioned) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                contentColor = if (mentioned) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary,
+                            ) { Text(unread.toString()) }
                         }) {
                             Icon(AppIcons.Thread, if (unread > 0) "Threads, $unread unread" else "Threads")
                         }

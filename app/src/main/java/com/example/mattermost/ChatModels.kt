@@ -245,7 +245,10 @@ internal data class FollowedThread(
     val lastViewedAt: Long,
     val unreadReplies: Int,
     val unreadMentions: Int,
-)
+) {
+    /** Whether the server counts the thread unread, which a mention does as well as a reply. */
+    val unread: Boolean get() = unreadReplies > 0 || unreadMentions > 0
+}
 
 /** Something to catch up on: a conversation, or a followed [thread] in it that has unread replies. */
 internal data class CatchUpItem(val channel: Channel, val thread: FollowedThread? = null) {
@@ -277,7 +280,7 @@ internal data class CatchUp(
 internal fun catchUpQueue(channels: List<Channel>, threads: List<FollowedThread> = emptyList()): List<CatchUpItem> {
     val byId = channels.associateBy { it.id }
     val conversations = channels.filter { it.unread || it.mentions > 0 }.map { CatchUpItem(it) }
-    val replies = threads.filter { it.unreadReplies > 0 || it.unreadMentions > 0 }
+    val replies = threads.filter { it.unread }
         .mapNotNull { thread -> byId[thread.channelId]?.let { CatchUpItem(it, thread) } }
     return (conversations + replies)
         .sortedWith(compareByDescending<CatchUpItem> { it.mentions > 0 }.thenByDescending { it.activity })
@@ -290,8 +293,10 @@ internal fun newMessages(posts: List<Post>, unreadFrom: String?, me: String): In
 internal data class ThreadInbox(
     val threads: List<FollowedThread> = emptyList(),
     val older: String? = null,
-    // Threads with unread replies, whether or not [unreadOnly] lists only them.
+    // Threads that are unread, by replies or only by a mention, whether or not [unreadOnly] lists only them.
     val unread: Int = 0,
+    // The mentions in them, which the thread list marks in red.
+    val mentions: Int = 0,
     val loading: Boolean = false,
     val error: String? = null,
     val unreadOnly: Boolean = false,

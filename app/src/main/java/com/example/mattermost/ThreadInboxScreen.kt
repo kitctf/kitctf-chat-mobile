@@ -112,7 +112,7 @@ internal fun ThreadInboxScreen(chat: ChatController, channels: List<Channel>) {
     if (confirming) AlertDialog(
         onDismissRequest = { confirming = false },
         title = { Text("Mark all threads as read?") },
-        text = { Text(if (inbox.unread == 1) "1 thread has unread replies." else "${inbox.unread} threads have unread replies.") },
+        text = { Text(if (inbox.unread == 1) "1 thread is unread." else "${inbox.unread} threads are unread.") },
         confirmButton = {
             TextButton(onClick = {
                 confirming = false
@@ -125,7 +125,7 @@ internal fun ThreadInboxScreen(chat: ChatController, channels: List<Channel>) {
 
 @Composable
 private fun ThreadRow(channel: Channel, thread: FollowedThread, open: () -> Unit) {
-    val unread = thread.unreadReplies > 0 || thread.unreadMentions > 0
+    val unread = thread.unread
     val emojis = LocalEmojis.current
     val root = thread.root
     val preview = remember(root.message, emojis) { emojis.replaceCodes(plainText(root.message)) }
