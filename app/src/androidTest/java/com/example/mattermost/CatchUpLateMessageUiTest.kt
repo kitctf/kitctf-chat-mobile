@@ -51,6 +51,15 @@ class CatchUpLateMessageUiTest : WorkspaceTestCase() {
         }
     }
 
+    /** Returns once the app has stopped asking the server for things. */
+    private fun waitForQuiet() {
+        var before: Int
+        do {
+            before = requests.size
+            Thread.sleep(700)
+        } while (requests.size != before)
+    }
+
     private fun openCard() = launchWorkspace(respond = ::workspace).also {
         waitForText("Catch up")
         compose.onNodeWithText("Catch up").performClick()
@@ -74,13 +83,18 @@ class CatchUpLateMessageUiTest : WorkspaceTestCase() {
 
     @Test
     fun aMessageTheCardNeverShowedStaysUnreadWhenItIsMarkedRead() {
-        openCard()
+        val server = openCard()
+        // Once the websocket is up and the card has settled. Marking one that is still refreshing reads it without
+        // looking for what it didn't show, as it can't tell what the refresh will bring.
+        compose.waitUntil(10_000) { runCatching { server.emit("{}") }.isSuccess }
+        waitForQuiet()
         // Nothing told the app, so the card doesn't have it.
         written.set(true)
         compose.onNodeWithText("Alpha unread message").performTouchInput { swipeRight() }
         waitForText("All caught up")
         compose.waitUntil(10_000) { requests.contains("POST /users/tester/posts/late/set_unread") }
-        assertEquals("The channel is read, and then unread from the message that wasn't shown", true,
-            requests.indexOf("POST /channels/members/me/view") in 0 until requests.indexOf("POST /users/tester/posts/late/set_unread"))
+        val seen = requests.toList()
+        assertEquals("The channel is read, and then unread from the message that wasn't shown: $seen", true,
+            seen.indexOf("POST /channels/members/me/view") in 0 until seen.indexOf("POST /users/tester/posts/late/set_unread"))
     }
 }
