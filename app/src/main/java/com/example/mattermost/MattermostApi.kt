@@ -685,6 +685,36 @@ internal class MattermostApi {
     }
 
     fun followedThreads(session: Session, teamId: String, before: String?, unreadOnly: Boolean = false): ThreadInbox {
+        val first = threadsPage(session, teamId, before, unreadOnly)
+        var threads = first.threads
+        if (unreadOnly && before == null) {
+            // The server's unread list leaves out a thread that is unread only for a mention, which the app counts
+            // and lists as unread. Those are found among all threads, newest first, until the server's count of
+            // mentions is accounted for.
+            var missing = first.mentions - threads.sumOf { it.unreadMentions }
+            var cursor: String? = null
+            var scanned = 0
+            while (missing > 0 && scanned++ < MENTION_SCAN_PAGES) {
+                val page = threadsPage(session, teamId, cursor, false)
+                val known = threads.map { it.root.id }.toSet()
+                val found = page.threads.filter { it.unread && it.root.id !in known }
+                threads = threads + found
+                missing -= found.sumOf { it.unreadMentions }
+                cursor = page.next ?: break
+            }
+            threads = threads.sortedByDescending { it.lastReplyAt }
+        }
+        // The server's count leaves out a thread that is unread only for a mention, which the list still shows as
+        // unread. Of those, the ones in this page are counted, and one if the server counts a mention anywhere else.
+        // Those it counts have a reply after the last view.
+        val mentionOnly = threads.count { it.unread && it.lastViewedAt >= it.lastReplyAt }
+        val unread = first.unread + mentionOnly
+        return ThreadInbox(threads, first.next, if (unread == 0 && first.mentions > 0) 1 else unread, first.mentions, unreadOnly = unreadOnly)
+    }
+
+    private class ThreadsPage(val threads: List<FollowedThread>, val next: String?, val unread: Int, val mentions: Int)
+
+    private fun threadsPage(session: Session, teamId: String, before: String?, unreadOnly: Boolean): ThreadsPage {
         val cursor = before?.let { "&before=${Uri.encode(it)}" }.orEmpty() + if (unreadOnly) "&unread=true" else ""
         val path = "/users/me/teams/${Uri.encode(teamId)}/threads?per_page=30$cursor"
         val response = JSONObject(request(session, path))
@@ -705,13 +735,7 @@ internal class MattermostApi {
             )
         }
         val next = rows.lastOrNull()?.optString("id")?.takeIf { rows.size >= 30 && it.isNotBlank() && it != before }
-        // The server's count leaves out a thread that is unread only for a mention, which the list still shows as
-        // unread. Of those, the ones in this page are counted, and one if the server counts a mention anywhere else.
-        val mentions = response.optInt("total_unread_mentions")
-        // Those it counts have a reply after the last view.
-        val mentionOnly = threads.count { it.unread && it.lastViewedAt >= it.lastReplyAt }
-        val unread = response.optInt("total_unread_threads") + mentionOnly
-        return ThreadInbox(threads, next, if (unread == 0 && mentions > 0) 1 else unread, mentions, unreadOnly = unreadOnly)
+        return ThreadsPage(threads, next, response.optInt("total_unread_threads"), response.optInt("total_unread_mentions"))
     }
 
     /** Marks every followed thread in the team read. */
@@ -1476,6 +1500,8 @@ internal class MattermostApi {
 
 internal const val CALLS_PLUGIN = "com.mattermost.calls"
 internal const val CALLS_EVENT_PREFIX = "custom_${CALLS_PLUGIN}_"
+/** How many pages of threads to read for those that are unread only for a mention, 30 threads each. */
+private const val MENTION_SCAN_PAGES = 5
 private const val DIRECT_SHOW = "direct_channel_show"
 private const val FAVORITE_CHANNEL = "favorite_channel"
 private const val GROUP_SHOW = "group_channel_show"

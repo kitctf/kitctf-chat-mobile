@@ -1,6 +1,7 @@
 package com.example.mattermost
 
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.filters.MediumTest
@@ -95,5 +96,29 @@ class ThreadMentionUiTest : WorkspaceTestCase() {
         waitForText("A reply that mentions you")
         compose.waitUntil(10_000) { requests.isNotEmpty() }
         assertEquals("/users/me/teams/team/threads/root/read/2001", requests.first())
+    }
+
+    @Test
+    fun catchUpGoesThroughAThreadUnreadOnlyForAMention() {
+        launchWorkspace(respond = { request ->
+            when (request.requestUrl?.encodedPath?.removePrefix("/api/v4")) {
+                // The server's list of unread threads leaves it out, as does its count; the list of all has it.
+                "/users/me/teams/team/threads" ->
+                    if (request.requestUrl?.queryParameter("unread") == "true") {
+                        json("""{"total":0,"total_unread_threads":0,"total_unread_mentions":1,"threads":[]}""")
+                    } else {
+                        json("""{"total":1,"total_unread_threads":0,"total_unread_mentions":1,"threads":[{
+                            "id":"root","post":{"id":"root","channel_id":"alpha","user_id":"other","message":"Mentioned","create_at":1000},
+                            "reply_count":1,"last_reply_at":2000,"last_viewed_at":2000,"unread_replies":0,"unread_mentions":1}]}""")
+                    }
+                "/users/ids" -> json("""[{"id":"other","username":"other"}]""")
+                else -> null
+            }
+        })
+        waitForText("Catch up")
+        compose.onNodeWithText("Catch up").performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasText("1 mention", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
     }
 }
