@@ -1215,7 +1215,15 @@ private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionS
     // The list of the last key stays until the one for this key arrives, instead of being gone for a moment.
     val mentions = chat.mentions?.takeIf { it.key == target.key && query != null && it.options.isNotEmpty() }
         ?.takeIf { commands == null }
-    val emojiQuery = if (locked || !value.selection.collapsed || query != null || commands != null) null
+    val channelQuery = if (locked || !value.selection.collapsed || query != null || commands != null) null
+    else findChannelMention(value.text, value.selection.start)
+    LaunchedEffect(target.key, channelQuery?.prefix) { chat.lookUpChannels(channelQuery?.prefix) }
+    val ownChannels = remember(channelQuery?.prefix) { channelQuery?.let { chat.suggestChannels(it.prefix) }.orEmpty() }
+    // Those the user isn't in come after, once the server has answered for what is typed now.
+    val otherChannels = chat.channelLookup?.takeIf { channelQuery != null && it.first == channelQuery.prefix }?.second
+        ?.filter { other -> ownChannels.none { it.id == other.id } }.orEmpty()
+    val channelOptions = ownChannels + otherChannels
+    val emojiQuery = if (locked || !value.selection.collapsed || query != null || commands != null || channelQuery != null) null
     else findEmoji(value.text, value.selection.start)
     val emojis = LocalEmojis.current
     val emojiOptions = remember(emojiQuery?.prefix, emojis, chat.recentEmoji) {
@@ -1250,7 +1258,8 @@ private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionS
                 }
             }
             val suggestions: (@Composable () -> Unit)? =
-                if (commands != null || mentions != null || emojiQuery != null && emojiOptions.isNotEmpty()) ({
+                if (commands != null || mentions != null || channelQuery != null && channelOptions.isNotEmpty() ||
+                    emojiQuery != null && emojiOptions.isNotEmpty()) ({
                     commands?.let { suggestions ->
                         CommandList(suggestions.options) { option ->
                             val completed = "/${option.complete} "
@@ -1264,6 +1273,11 @@ private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionS
                             field = TextFieldValue(edit.text, TextRange(edit.cursor))
                             setText(edit.text)
                         }
+                    }
+                    if (channelQuery != null && channelOptions.isNotEmpty()) ChannelList(channelOptions, notJoined = otherChannels.map { it.id }.toSet()) { channel ->
+                        val edit = completeChannelMention(value.text, channelQuery, channel.slug)
+                        field = TextFieldValue(edit.text, TextRange(edit.cursor))
+                        setText(edit.text)
                     }
                     if (emojiQuery != null && emojiOptions.isNotEmpty()) EmojiList(emojiOptions) { name ->
                         val edit = completeEmoji(value.text, emojiQuery, name)
@@ -1434,6 +1448,31 @@ private class SuggestionSlot {
 @Composable
 private fun SuggestionOverlay(slot: SuggestionSlot, modifier: Modifier) {
     slot.content?.let { content -> Box(modifier.fillMaxWidth().padding(horizontal = 8.dp)) { content() } }
+}
+
+/** The channels that can complete a `~channel` being typed. */
+@Composable
+private fun ChannelList(options: List<Channel>, notJoined: Set<String>, pick: (Channel) -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.bubble,
+    ) {
+        LazyColumn(Modifier.heightIn(max = 220.dp)) {
+            items(options, key = { it.id }) { channel ->
+                ListItem(
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    leadingContent = { ConversationIcon(channel, null, 36.dp) },
+                    modifier = Modifier.clickable { pick(channel) },
+                    headlineContent = { Text(channel.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    supportingContent = {
+                        Text("~${channel.slug}" + if (channel.id in notJoined) " · not joined" else "", maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                    },
+                )
+            }
+        }
+    }
 }
 
 @Composable

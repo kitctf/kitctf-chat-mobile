@@ -53,6 +53,39 @@ class ComposerUiTest : WorkspaceTestCase() {
     }
 
     @Test
+    fun completesAChannelMentionFromTheUsersChannels() {
+        launchWorkspace()
+        openAlpha()
+        val composer = onView(isAssignableFrom(MessageEditText::class.java))
+        composer.perform(click(), typeText("see ~bra"))
+        waitForText("~bravo")
+        compose.onNodeWithText("~bravo").performClick()
+        composer.check(matches(withText("see ~bravo ")))
+        compose.onNodeWithText("~bravo").assertDoesNotExist()
+    }
+
+    @Test
+    fun offersPublicChannelsTheUserHasNotJoinedFromTheServer() {
+        launchWorkspace(respond = { request ->
+            when (request.requestUrl?.encodedPath) {
+                "/api/v4/teams/team/channels/search" -> MockResponse().setHeader("Content-Type", "application/json").setBody(
+                    """[{"id":"pwn","name":"pwn","display_name":"Pwn","type":"O","team_id":"team"},
+                        {"id":"alpha","name":"alpha","display_name":"Alpha","type":"O","team_id":"team"}]""",
+                )
+                else -> null
+            }
+        })
+        openAlpha()
+        val composer = onView(isAssignableFrom(MessageEditText::class.java))
+        composer.perform(click(), typeText("~p"))
+        waitForText("~pwn · not joined")
+        // One the user is in is offered once, as theirs.
+        compose.onNodeWithText("~alpha · not joined").assertDoesNotExist()
+        compose.onNodeWithText("~pwn · not joined").performClick()
+        composer.check(matches(withText("~pwn ")))
+    }
+
+    @Test
     fun channelWideMentionRequiresConfirmationWithServerCounts() {
         val workspace = launchWorkspace(respond = { request ->
             when (request.requestUrl?.encodedPath) {

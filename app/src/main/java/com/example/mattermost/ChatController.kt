@@ -967,13 +967,61 @@ internal class ChatController(
         path = listOf(target)
     }
 
-    /** The name of the channel the user is in that a `~name` mention is of, if there is one: not a direct message. */
-    fun channelNamed(name: String): String? =
-        knownChannels().firstOrNull { !it.isDirect && it.slug == name }?.slug
+    /**
+     * The channels to offer for the `~` being typed, with [prefix] after it: the ones the user is in, not direct
+     * messages. Without a prefix, those with news and the most recently active.
+     */
+    fun suggestChannels(prefix: String): List<Channel> {
+        val channels = knownChannels().filter { !it.isDirect && !it.archived }
+        return if (prefix.isEmpty()) recentChannels(channels, 20)
+        else channelHits(prefix, channels, emptyList(), emptyList()).map { it.channel }.take(20)
+    }
+
+    // The public channels the user isn't in that the server found for what was typed after a `~`, by that text, and
+    // by name for those found so far.
+    private val lookedUpChannels = mutableMapOf<String, List<Channel>>()
+    private val unjoinedChannels = mutableMapOf<String, Channel>()
+    private var channelLookupJob: Job? = null
+
+    /** The text after the `~` that [lookedUp] is for, and what the server found for it. */
+    var channelLookup: Pair<String, List<Channel>>? by mutableStateOf(null)
+        private set
+
+    /**
+     * Asks the server for the public channels beyond the user's own that [prefix], typed after a `~`, matches, once
+     * typing pauses. Null or empty stops asking.
+     */
+    fun lookUpChannels(prefix: String?) {
+        channelLookupJob?.cancel()
+        val team = inboxTeam
+        if (prefix.isNullOrEmpty() || team == null || closed) return
+        lookedUpChannels[prefix]?.let {
+            channelLookup = prefix to it
+            return
+        }
+        channelLookupJob = scope.launch {
+            delay(250)
+            io { api.searchPublicChannels(session, team, prefix) }.onSuccess { found ->
+                if (closed) return@onSuccess
+                val joined = knownChannels().map { it.id }.toSet()
+                val others = found.filter { it.id !in joined && !it.isDirect }
+                if (lookedUpChannels.size > 100) lookedUpChannels.clear()
+                lookedUpChannels[prefix] = others
+                for (channel in others) unjoinedChannels[channel.slug] = channel
+                channelLookup = prefix to others
+            }.onFailure { handleExpired(it) }
+        }
+    }
+
+    private fun mentionedChannel(name: String): Channel? =
+        knownChannels().firstOrNull { !it.isDirect && it.slug == name } ?: unjoinedChannels[name]
+
+    /** The name of the channel a `~name` mention is of, if the user is in it or the server offered it: not a direct message. */
+    fun channelNamed(name: String): String? = mentionedChannel(name)?.slug
 
     /** Opens the channel a `~name` mention is of, on top of the current screen. */
     fun openChannelNamed(name: String) {
-        val channel = knownChannels().firstOrNull { !it.isDirect && it.slug == name }
+        val channel = mentionedChannel(name)
         if (closed || channel == null || linkJob?.isActive == true) return
         linkJob = scope.launch { openChannelLink { channel } }
     }

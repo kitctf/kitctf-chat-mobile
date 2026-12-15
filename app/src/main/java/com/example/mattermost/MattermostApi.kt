@@ -475,6 +475,11 @@ internal class MattermostApi {
             .sortedBy { it.name.lowercase(Locale.ROOT) }
     }
 
+    /** The team's public channels that [term] matches, whether the user is in them or not. */
+    fun searchPublicChannels(session: Session, teamId: String, term: String): List<Channel> =
+        JSONArray(request(session, "/teams/${Uri.encode(teamId)}/channels/search", JSONObject().put("term", term)))
+            .objects { it }.filter { it.optLong("delete_at") == 0L }.map { channel(it, null) }
+
     /** The channels in the team that were archived while the user was in them, which they can still read. */
     fun archivedChannels(session: Session, teamId: String): List<Channel> {
         val rows = JSONArray(request(session, "/users/me/teams/${Uri.encode(teamId)}/channels?include_deleted=true"))

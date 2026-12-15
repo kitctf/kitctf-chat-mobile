@@ -132,4 +132,20 @@ class TextQueriesTest {
         assertEquals(emptyList<String>(), channelMentions("use `@channel` or\n```\n@all\n```"))
         assertEquals(listOf("here"), channelMentions("(@here)"))
     }
+
+    @Test
+    fun findsChannelBeingTyped() {
+        assertEquals(ChannelQuery(0, 4, "pw"), findChannelMention("~pwn", 3))
+        assertEquals(ChannelQuery(4, 5, ""), findChannelMention("see ~ ", 5))
+        assertEquals(ChannelQuery(1, 11, "off-to"), findChannelMention("(~Off-Topic)", 8))
+        assertNull(findChannelMention("cd ~/src", 5))
+        assertNull(findChannelMention("a~b", 3))
+        assertNull(findChannelMention("plain", 3))
+    }
+
+    @Test
+    fun completesChannelAndMovesCursor() {
+        val text = "go to ~off now"
+        assertEquals(TextEdit("go to ~off-topic now", 17), completeChannelMention(text, findChannelMention(text, 10)!!, "off-topic"))
+    }
 }

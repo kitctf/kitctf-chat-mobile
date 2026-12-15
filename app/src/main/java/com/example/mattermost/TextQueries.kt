@@ -31,6 +31,32 @@ internal fun completeMention(text: String, query: MentionQuery, handle: String):
     return TextEdit(text.substring(0, query.start) + inserted + rest, query.start + inserted.length)
 }
 
+/** The `~channel` being typed: [start] is the index of `~`, [end] the end of the name under the cursor. */
+internal data class ChannelQuery(val start: Int, val end: Int, val prefix: String)
+
+private fun Char.isChannelNameChar() = this in 'a'..'z' || this in 'A'..'Z' || this in '0'..'9' || this == '_' || this == '-'
+
+/** Returns the channel name typed directly before [cursor], with the `~` that starts it, or null if there is none. */
+internal fun findChannelMention(text: String, cursor: Int): ChannelQuery? {
+    if (cursor !in 0..text.length) return null
+    var at = cursor
+    while (at > 0 && text[at - 1].isChannelNameChar()) at--
+    if (at == 0 || text[at - 1] != '~' || cursor - at > 64) return null
+    val start = at - 1
+    // A `~` inside a word or a path (`~/dir`, `a~b`) isn't a channel.
+    if (start > 0 && !text[start - 1].isWhitespace() && text[start - 1] !in "([{\"'") return null
+    var end = cursor
+    while (end < text.length && text[end].isChannelNameChar()) end++
+    return ChannelQuery(start, end, text.substring(at, cursor).lowercase(Locale.ROOT))
+}
+
+/** Replaces [query] in [text] with `~name ` and returns the new text with the cursor after it. */
+internal fun completeChannelMention(text: String, query: ChannelQuery, name: String): TextEdit {
+    val inserted = "~$name "
+    val rest = text.substring(query.end).let { if (it.startsWith(" ")) it.substring(1) else it }
+    return TextEdit(text.substring(0, query.start) + inserted + rest, query.start + inserted.length)
+}
+
 /** The `:name` being typed: [start] is the index of `:`, [end] the end of the name under the cursor. */
 internal data class EmojiQuery(val start: Int, val end: Int, val prefix: String)
 
