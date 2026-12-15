@@ -9,6 +9,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.assertCountEquals
 import androidx.test.espresso.intent.Intents
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasExtra
@@ -16,6 +17,8 @@ import androidx.test.filters.MediumTest
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.TimeUnit
+import android.graphics.Bitmap
+import android.graphics.Color
 import java.io.File
 import java.net.InetAddress
 import okhttp3.mockwebserver.MockResponse
@@ -136,6 +139,28 @@ class FileTransferUiTest : WorkspaceTestCase() {
         assertEquals("alpha", post.getString("channel_id"))
         assertEquals("shared-upload", post.getJSONArray("file_ids").getString(0))
         assertEquals(1, post.getJSONArray("file_ids").length())
+    }
+
+    @Test
+    fun anImageAttachmentShowsAPictureInTheComposerWhereOtherFilesShowTheirName() {
+        val source = Shares.newPhoto(context)
+        val picture = Bitmap.createBitmap(120, 80, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
+        context.contentResolver.openOutputStream(source)!!.use { picture.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        launchWorkspace(intent = Intent(context, MainActivity::class.java).apply {
+            action = Intent.ACTION_SEND
+            type = "image/jpeg"
+            putExtra(Intent.EXTRA_STREAM, source)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        })
+        waitForText("Choose a conversation to share to")
+        compose.onNodeWithText("Alpha").performClick()
+        val name = source.lastPathSegment!!.substringAfterLast('/')
+        // The picture is described by the file's name, and the name itself isn't written out.
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasContentDescription(name)).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onAllNodes(hasText(name)).assertCountEquals(0)
+        compose.onNodeWithContentDescription("Remove $name").assertIsDisplayed()
     }
 
     @Test

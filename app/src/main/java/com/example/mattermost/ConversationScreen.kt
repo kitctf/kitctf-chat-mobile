@@ -1229,16 +1229,7 @@ private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionS
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 draft.files.forEach { file ->
-                    InputChip(
-                        selected = false,
-                        onClick = { chat.removeAttachment(target, file.uri) },
-                        enabled = !draft.sending,
-                        label = {
-                            Text(file.name, Modifier.widthIn(max = 200.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        },
-                        leadingIcon = { Icon(AppIcons.File, null, Modifier.size(18.dp)) },
-                        trailingIcon = { Icon(Icons.Filled.Close, "Remove ${file.name}", Modifier.size(18.dp)) },
-                    )
+                    key(file.uri) { DraftFile(file, enabled = !draft.sending) { chat.removeAttachment(target, file.uri) } }
                 }
             }
             editing?.error?.let { ErrorMessage(it, Modifier.padding(bottom = 6.dp)) }
