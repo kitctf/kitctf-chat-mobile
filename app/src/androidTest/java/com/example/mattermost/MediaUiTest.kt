@@ -18,6 +18,11 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.action.ViewActions.click as clickView
+import androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom
 import androidx.test.filters.MediumTest
 import androidx.test.espresso.intent.Intents
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
@@ -71,6 +76,24 @@ class MediaUiTest : WorkspaceTestCase() {
         compose.onNodeWithContentDescription("7 of 7").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Gallery caption").assertIsDisplayed()
+    }
+
+    @Test
+    fun openingAPictureHidesTheKeyboard() {
+        openMediaConversation()
+        val composer = onView(isAssignableFrom(MessageEditText::class.java))
+        fun keyboardShown(): Boolean {
+            var shown = false
+            composer.check { view, _ ->
+                shown = ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+            }
+            return shown
+        }
+        composer.perform(clickView())
+        compose.waitUntil(10_000) { keyboardShown() }
+        compose.onNodeWithContentDescription("image0.png").performClick()
+        compose.onNodeWithContentDescription("1 of 7").assertIsDisplayed()
+        compose.waitUntil(10_000) { !keyboardShown() }
     }
 
     @Test

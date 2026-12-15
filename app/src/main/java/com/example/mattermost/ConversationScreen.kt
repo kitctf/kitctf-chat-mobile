@@ -221,6 +221,9 @@ private fun SignedInContent(
     gesture: BackGesture,
 ) {
     val media = chat.media
+    // The keyboard would stay up over the picture, which the composer's focus keeps open.
+    val focus = LocalFocusManager.current
+    LaunchedEffect(media != null) { if (media != null) focus.clearFocus() }
     // The viewer lies over the screen it was opened from, which shows through as a picture is dragged away. Out of
     // sight, that screen is left out of what accessibility services read.
     // A strip across the top says that a call is going on; the screens below it must not pad for the status bar again.
