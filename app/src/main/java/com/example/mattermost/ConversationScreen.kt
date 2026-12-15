@@ -196,11 +196,13 @@ internal fun SignedInScreen(workspace: Screen.Channels, model: AppViewModel) {
     }
     val openLink = remember(chat) { chat::openLink }
     val openMention = remember(chat) { { username: String -> chat.openProfile(username) } }
+    val channelMentions = remember(chat) { ChannelMentions(chat::channelNamed, chat::openChannelNamed) }
     val avatars = remember(chat) { chat::avatar }
     val cachedAvatars = remember(chat) { chat::cachedAvatar }
     CompositionLocalProvider(
         LocalLinkHandler provides openLink,
         LocalMentionHandler provides openMention,
+        LocalChannelMentions provides channelMentions,
         LocalEmojis provides chat.emojis,
         LocalAvatars provides avatars,
         LocalCachedAvatars provides cachedAvatars,

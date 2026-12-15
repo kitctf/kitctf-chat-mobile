@@ -967,6 +967,17 @@ internal class ChatController(
         path = listOf(target)
     }
 
+    /** The name of the channel the user is in that a `~name` mention is of, if there is one: not a direct message. */
+    fun channelNamed(name: String): String? =
+        knownChannels().firstOrNull { !it.isDirect && it.slug == name }?.slug
+
+    /** Opens the channel a `~name` mention is of, on top of the current screen. */
+    fun openChannelNamed(name: String) {
+        val channel = knownChannels().firstOrNull { !it.isDirect && it.slug == name }
+        if (closed || channel == null || linkJob?.isActive == true) return
+        linkJob = scope.launch { openChannelLink { channel } }
+    }
+
     /** Opens a link that Android handed to the app. */
     fun openExternalLink(url: String) {
         if (!openLink(url)) notice = "This link is for a different server."

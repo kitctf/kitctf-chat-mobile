@@ -115,6 +115,16 @@ internal val LocalUsername = staticCompositionLocalOf { "" }
 /** Shows the profile of the person a `@mention` names, given their username. */
 internal val LocalMentionHandler = staticCompositionLocalOf<(String) -> Unit> { {} }
 
+/**
+ * The channels a `~channel` mention can name: [find] gives the channel's name for a mention of it, or null if the
+ * user's channels have none called that, and [open] opens it. Others stay plain text, like `~100ms`.
+ */
+internal class ChannelMentions(val find: (String) -> String?, val open: (String) -> Unit)
+
+internal val LocalChannelMentions = staticCompositionLocalOf<ChannelMentions?> { null }
+
+private val channelMention = Regex("""(?<![\w~])~([a-z0-9][a-z0-9_-]*)""")
+
 private val mention = Regex("""(?<![\w@.])@([a-z0-9][a-z0-9._-]*[a-z0-9]|[a-z0-9])""", RegexOption.IGNORE_CASE)
 private val everyone = setOf("channel", "all", "here")
 
@@ -303,14 +313,15 @@ private fun InlineText(nodes: List<Node>, style: TextStyle, lastLine: LastLine? 
     val emojis = LocalEmojis.current
     val username = LocalUsername.current
     val openMention = LocalMentionHandler.current
+    val channels = LocalChannelMentions.current
     // Mentions of the user or the channel get a soft tint of the link colour behind them.
     val highlight = color.copy(alpha = 0.16f)
     val codeBackground = MaterialTheme.colorScheme.inset
-    val (text, custom) = remember(nodes, color, links.inApp, links.browser, emojis.table, emojis.custom, username, openMention, highlight,
+    val (text, custom) = remember(nodes, color, links.inApp, links.browser, emojis.table, emojis.custom, username, openMention, channels, highlight,
         codeBackground) {
         val custom = mutableSetOf<CustomEmoji>()
         val mentionStyle = Mentions(username.lowercase(), SpanStyle(color = color, fontWeight = FontWeight.Medium),
-            SpanStyle(color = color, fontWeight = FontWeight.Medium, background = highlight), openMention)
+            SpanStyle(color = color, fontWeight = FontWeight.Medium, background = highlight), openMention, channels)
         buildAnnotatedString { Inline(color, codeBackground, links, emojis, custom, mentionStyle).append(this, nodes) } to custom
     }
     val inline = remember(custom) {
@@ -329,7 +340,13 @@ private fun InlineText(nodes: List<Node>, style: TextStyle, lastLine: LastLine? 
  * How to show `@mentions`: mentions of [username] or the whole channel stand out, and one of a person opens their
  * profile through [open].
  */
-private class Mentions(val username: String, val other: SpanStyle, val own: SpanStyle, val open: (String) -> Unit)
+private class Mentions(
+    val username: String,
+    val other: SpanStyle,
+    val own: SpanStyle,
+    val open: (String) -> Unit,
+    val channels: ChannelMentions? = null,
+)
 
 /** Builds a paragraph's text; collects the custom emojis it shows in [custom]. */
 private class Inline(
@@ -387,7 +404,24 @@ private class Inline(
                             "@$handle", TextLinkStyles(style = style), LinkInteractionListener { mentions.open(handle) },
                         ), from, to)
                     }
-                    for (match in bareLink.findAll(text)) {
+                    val urls = bareLink.findAll(text).toList()
+                    val channels = mentions.channels
+                    if (channels != null) for (match in channelMention.findAll(text)) {
+                        if (urls.any { match.range.first in it.range }) continue
+                        // A name may end in punctuation that isn't part of it, as in "~pwn-".
+                        var name = match.groupValues[1]
+                        var channel = channels.find(name)
+                        while (channel == null && name.length > 1 && name.last() in "-_") {
+                            name = name.dropLast(1)
+                            channel = channels.find(name)
+                        }
+                        if (channel == null) continue
+                        val from = start + match.range.first
+                        addLink(LinkAnnotation.Clickable(
+                            "~$name", TextLinkStyles(style = mentions.other), LinkInteractionListener { channels.open(channel) },
+                        ), from, from + 1 + name.length)
+                    }
+                    for (match in urls) {
                         val url = match.value.trimEnd('.', ',', ')', ']', '!', '?')
                         addWebLink(url, start + match.range.first, start + match.range.first + url.length, color, links)
                     }
