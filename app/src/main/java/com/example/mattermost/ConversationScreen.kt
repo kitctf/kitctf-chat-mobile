@@ -1235,8 +1235,9 @@ private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionS
             if (editing != null) EditBar(editing, onCancel = { chat.cancelEdit(target) })
             quoted?.let { QuoteBar(it, onCancel = { chat.cancelQuote(target) }) }
             if (editing == null && draft.files.isNotEmpty()) FlowRow(
-                Modifier.padding(horizontal = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                Modifier.padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 draft.files.forEach { file ->
                     key(file.uri) { DraftFile(file, enabled = !draft.sending) { chat.removeAttachment(target, file.uri) } }
