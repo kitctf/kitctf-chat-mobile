@@ -22,6 +22,8 @@ import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
@@ -32,6 +34,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,9 +46,12 @@ import kotlinx.coroutines.withContext
 
 private const val PREVIEW_SIZE = 64
 
-/** What an attachment looks like in the composer: a small picture for an image, else its name; tapping removes it. */
+/**
+ * What an attachment looks like in the composer: a small picture for an image, which a tap shows large, else its
+ * name, which a tap removes along with the file.
+ */
 @Composable
-internal fun DraftFile(file: Attachment, enabled: Boolean, onRemove: () -> Unit) {
+internal fun DraftFile(file: Attachment, enabled: Boolean, onOpen: () -> Unit, onRemove: () -> Unit) {
     val context = LocalContext.current
     val image = file.mime.startsWith("image/")
     // Whether the picture has been tried, and the picture. Until it has, an image keeps the space of its picture.
@@ -62,15 +70,27 @@ internal fun DraftFile(file: Attachment, enabled: Boolean, onRemove: () -> Unit)
         )
         return
     }
-    Box(Modifier.size(PREVIEW_SIZE.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.inset)) {
+    Box(
+        Modifier.size(PREVIEW_SIZE.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.inset)
+            .clickable(enabled = picture != null, onClickLabel = "Show ${file.name}", onClick = onOpen),
+    ) {
         if (picture != null) Image(picture, file.name, Modifier.size(PREVIEW_SIZE.dp), contentScale = ContentScale.Crop)
-        Box(
-            Modifier.align(Alignment.TopEnd).padding(3.dp).size(22.dp).clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.6f))
-                .clickable(enabled = enabled, onClick = onRemove)
-                .semantics { contentDescription = "Remove ${file.name}" },
-            contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Filled.Close, null, Modifier.size(14.dp), tint = Color.White) }
+        // Compose widens a small target to 48dp, which would reach the middle of the tile, where a tap shows it.
+        val configuration = LocalViewConfiguration.current
+        val exact = remember(configuration) {
+            object : ViewConfiguration by configuration {
+                override val minimumTouchTargetSize get() = DpSize.Zero
+            }
+        }
+        CompositionLocalProvider(LocalViewConfiguration provides exact) {
+            Box(
+                Modifier.align(Alignment.TopEnd).padding(4.dp).size(28.dp).clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.6f))
+                    .clickable(enabled = enabled, onClick = onRemove)
+                    .semantics { contentDescription = "Remove ${file.name}" },
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Filled.Close, null, Modifier.size(16.dp), tint = Color.White) }
+        }
     }
 }
 

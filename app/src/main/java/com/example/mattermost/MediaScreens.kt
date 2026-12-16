@@ -600,6 +600,7 @@ private fun ZoomableImage(chat: ChatController, file: Viewable, onTap: () -> Uni
  */
 @Composable
 private fun MediaImage(chat: ChatController, item: Viewable, preview: Boolean, modifier: Modifier) {
+    val context = LocalContext.current
     val key = "${item.id}:$preview"
     var attempt by remember(key) { mutableIntStateOf(0) }
     var bitmap by remember(key) { mutableStateOf(chat.images.get(key)?.let { Result.success(it) }) }
@@ -614,17 +615,17 @@ private fun MediaImage(chat: ChatController, item: Viewable, preview: Boolean, m
         bitmap = null
         // Alongside the preview, so that it doesn't hold it up.
         val thumbnail = if (preview && placeholder == null && item is FileInfo && item.hasPreview) launch {
-            io { decodeBitmap(fetchBytes(chat, item, preview = true, thumbnail = true), 640) }.onSuccess {
+            io { decodeBitmap(fetchBytes(chat, context, item, preview = true, thumbnail = true), 640) }.onSuccess {
                 chat.images.put("${item.id}:thumbnail", it)
                 placeholder = it
             }
         } else null
         val loaded = io {
             val data = try {
-                fetchBytes(chat, item, preview)
+                fetchBytes(chat, context, item, preview)
             } catch (e: HttpError) {
                 if (e.status != 404 || !(preview && item is FileInfo && item.hasPreview)) throw e
-                fetchBytes(chat, item, preview = false) // the server has no preview of it (yet)
+                fetchBytes(chat, context, item, preview = false) // the server has no preview of it (yet)
             }
             val moving = if (!preview && item.mayAnimate) decodeAnimation(data) else null
             moving to decodeBitmap(data, if (preview) 640 else 2_560).also { chat.images.put(key, it) }
@@ -665,9 +666,13 @@ private val Viewable.mayAnimate: Boolean
     get() = when (this) {
         is FileInfo -> mime == "image/gif" || mime == "image/webp"
         is WebImage -> animated
+        is LocalImage -> animated
     }
 
-private fun fetchBytes(chat: ChatController, item: Viewable, preview: Boolean, thumbnail: Boolean = false): ByteArray {
+private fun fetchBytes(
+    chat: ChatController, context: Context, item: Viewable, preview: Boolean, thumbnail: Boolean = false,
+): ByteArray {
+    if (item is LocalImage) return readLocal(context, item.uri)
     val (url, calls) = when (item) {
         is FileInfo -> chat.api.fileUrl(chat.session, item, when {
             thumbnail -> "/thumbnail"
@@ -676,6 +681,7 @@ private fun fetchBytes(chat: ChatController, item: Viewable, preview: Boolean, t
         }) to
             chat.api.mediaCalls(chat.session)
         is WebImage -> item.url to chat.api.imageCalls(chat.session)
+        is LocalImage -> throw IllegalStateException()
     }
     val request = Request.Builder().url(url).build()
     return calls.newCall(request).execute().use { response ->
@@ -689,6 +695,13 @@ private fun fetchBytes(chat: ChatController, item: Viewable, preview: Boolean, t
         if (buffer.size > limit) throw FileTooLarge()
         buffer.readByteArray()
     }
+}
+
+private fun readLocal(context: Context, uri: Uri): ByteArray {
+    val limit = 32L * 1024 * 1024
+    val data = context.contentResolver.openInputStream(uri)?.use { it.readNBytes(limit.toInt() + 1) } ?: throw IOException()
+    if (data.size > limit) throw FileTooLarge()
+    return data
 }
 
 /** The picture in [data], scaled down by powers of two until it is at most [max] pixels on its longer side. */

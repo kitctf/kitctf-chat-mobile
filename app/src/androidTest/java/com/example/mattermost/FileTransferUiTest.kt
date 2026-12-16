@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.assertCountEquals
+import androidx.test.espresso.Espresso
 import androidx.test.espresso.intent.Intents
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasExtra
@@ -161,6 +162,37 @@ class FileTransferUiTest : WorkspaceTestCase() {
         }
         compose.onAllNodes(hasText(name)).assertCountEquals(0)
         compose.onNodeWithContentDescription("Remove $name").assertIsDisplayed()
+    }
+
+    @Test
+    fun tappingTheAttachmentPictureShowsItLargeAndBackReturnsToTheComposer() {
+        val source = Shares.newPhoto(context)
+        val picture = Bitmap.createBitmap(120, 80, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
+        context.contentResolver.openOutputStream(source)!!.use { picture.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        launchWorkspace(intent = Intent(context, MainActivity::class.java).apply {
+            action = Intent.ACTION_SEND
+            type = "image/jpeg"
+            putExtra(Intent.EXTRA_STREAM, source)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        })
+        waitForText("Choose a conversation to share to")
+        compose.onNodeWithText("Alpha").performClick()
+        val name = source.lastPathSegment!!.substringAfterLast('/')
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasContentDescription("Remove $name")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithContentDescription(name).performClick()
+        // The viewer covers the conversation, so the composer's own button is gone.
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasContentDescription("Remove $name")).fetchSemanticsNodes().isEmpty()
+        }
+        // The picture is read and decoded before it shows.
+        compose.waitUntil(10_000) { compose.onAllNodes(hasContentDescription(name)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription(name).assertIsDisplayed()
+        Espresso.pressBack()
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasContentDescription("Remove $name")).fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     @Test

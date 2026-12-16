@@ -1352,6 +1352,15 @@ internal class ChatController(
         if (index >= 0) media = ChatMedia(visual, index, post)
     }
 
+    /** Shows the pictures among a draft's [files] large, starting with [file]. */
+    fun openDraftImage(files: List<Attachment>, file: Attachment) {
+        val images = files.filter { it.mime.startsWith("image/") }
+        val index = images.indexOfFirst { it.uri == file.uri }
+        if (index >= 0) media = ChatMedia(images.map {
+            LocalImage(it.uri, it.name, animated = it.mime == "image/gif" || it.mime == "image/webp")
+        }, index)
+    }
+
     fun openImage(image: WebImage, post: Post? = null) {
         media = ChatMedia(listOf(image), 0, post)
     }

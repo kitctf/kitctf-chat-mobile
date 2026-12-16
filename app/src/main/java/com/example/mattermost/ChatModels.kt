@@ -108,6 +108,11 @@ internal data class WebImage(
     override val id: String get() = url
 }
 
+/** A picture on this device, such as one attached to a message that hasn't been sent. */
+internal data class LocalImage(val uri: Uri, override val name: String, val animated: Boolean = false) : Viewable {
+    override val id: String get() = uri.toString()
+}
+
 /** The server's preview of the first link in a message: the page's [title] and so on, or just an [image]. */
 internal data class LinkPreview(
     val url: String,

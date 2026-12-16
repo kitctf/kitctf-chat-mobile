@@ -1240,7 +1240,11 @@ private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionS
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 draft.files.forEach { file ->
-                    key(file.uri) { DraftFile(file, enabled = !draft.sending) { chat.removeAttachment(target, file.uri) } }
+                    key(file.uri) {
+                        DraftFile(file, enabled = !draft.sending, onOpen = { chat.openDraftImage(draft.files, file) }) {
+                            chat.removeAttachment(target, file.uri)
+                        }
+                    }
                 }
             }
             editing?.error?.let { ErrorMessage(it, Modifier.padding(bottom = 6.dp)) }
