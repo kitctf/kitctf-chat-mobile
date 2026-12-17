@@ -95,8 +95,7 @@ internal fun CatchUpScreen(chat: ChatController, state: CatchUp) {
             } else if (item == null) {
                 val threads = state.otherThreads
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    EmptyState(
-                        AppIcons.MarkAllRead,
+                    CaughtUp(
                         "All caught up",
                         when {
                             total == 0 -> if (threads == 0) "Nothing unread." else ""
