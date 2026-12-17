@@ -19,13 +19,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -43,9 +45,9 @@ private const val PLAY_MILLIS = 2_300
 private const val PLAY_DELAY_MILLIS = 150L
 
 /**
- * What Catch up ends on: a flag captured. A mound pops up, a flag pole shoots out of it, and a flag like the
- * KITCTF logo's unfurls and flutters while confetti bursts, and then what is left to say. Drawn, not an image, and
- * only the drawing is redone for each frame.
+ * What Catch up ends on: a flag captured. A mound pops up, the flag from the KITCTF logo is pulled up out of it,
+ * unfurls and flutters while confetti bursts, and then what is left to say. Drawn, not an image, and only the
+ * drawing is redone for each frame.
  */
 @Composable
 internal fun CaughtUp(title: String, body: String, modifier: Modifier = Modifier) {
@@ -59,7 +61,7 @@ internal fun CaughtUp(title: String, body: String, modifier: Modifier = Modifier
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Flag({ progress.value }, Modifier.size(240.dp))
+        Flag({ progress.value }, Modifier.size(260.dp))
         // The words come in as the flag finishes unfurling.
         val words = Modifier.graphicsLayer {
             val shown = easeOut(stage(progress.value, 0.6f, 0.9f))
@@ -72,42 +74,48 @@ internal fun CaughtUp(title: String, body: String, modifier: Modifier = Modifier
     }
 }
 
-private val red = Color(0xFFC62828)
-private val ink = Color(0xFF2B2B2B)
-private val cloth = Color(0xFFFFFFFF)
+private val red = Color(0xFFBD1421)
 private val confetti = listOf(Color(0xFFC62828), Color(0xFF2E7D5B), Color(0xFFFFB300), Color(0xFF42A5F5), Color(0xFFEC407A))
 
-// All of it laid out on a unit square, whatever the size.
+// The scene is laid out on a unit square, whatever the size. The logo is drawn in its own coordinates and scaled to
+// stand behind the mound.
 private const val GROUND = 0.9f
-private const val POLE_X = 0.36f
-private const val POLE_TOP = 0.1f
-private const val FLAG_W = 0.46f
-private const val FLAG_H = 0.27f
+private const val BASE_Y = 0.78f
+private const val LOGO_SCALE = 0.0047f
+private val ink = Color.Black
 
 @Composable
 private fun Flag(progress: () -> Float, modifier: Modifier) {
     val grass = MaterialTheme.colorScheme.caughtUp
-    val pole = MaterialTheme.colorScheme.onSurface
+    val kit = MaterialTheme.colorScheme.onSurface
+    val logo = remember { LogoFlag() }
     Canvas(modifier) {
         scale(size.minDimension, size.minDimension, pivot = Offset.Zero) {
-            drawScene(progress(), grass, pole)
+            drawScene(progress(), grass, kit, logo)
         }
     }
 }
 
-private fun DrawScope.drawScene(p: Float, grass: Color, pole: Color) {
-    drawMound(p, grass)
-
-    // The pole shoots up out of the mound, a little past where it stops, and the whole flag then wobbles to rest.
-    val rise = easeBack(stage(p, 0.14f, 0.5f))
-    if (rise <= 0f) return
+private fun DrawScope.drawScene(p: Float, grass: Color, kit: Color, logo: LogoFlag) {
+    // The logo comes up from behind the mound a piece at a time, a little past where it stops, K, I, T and then
+    // the flag, which unfurls. The whole of it then wobbles to rest.
     val wobbleTime = stage(p, 0.5f, 1f)
-    val wobble = 7f * exp(-4f * wobbleTime) * sin(wobbleTime * 3f * 2f * PI.toFloat())
-    rotate(wobble, Offset(POLE_X, GROUND)) {
-        val top = GROUND - (GROUND - POLE_TOP) * rise
-        drawPole(top, pole)
-        drawBanner(p, top)
+    val wobble = 4f * exp(-4f * wobbleTime) * sin(wobbleTime * 3f * 2f * PI.toFloat())
+    clipRect(0f, 0f, 1f, GROUND) {
+        rotate(wobble, Offset(0.5f, BASE_Y)) {
+            withTransform({
+                translate(0.5f - LogoFlag.CENTRE_X * LOGO_SCALE, BASE_Y - LogoFlag.BOTTOM * LOGO_SCALE)
+                scale(LOGO_SCALE, LOGO_SCALE, Offset.Zero)
+            }) {
+                fun lift(start: Float) = (1f - easeBack(stage(p, start, start + 0.26f))) * (LogoFlag.HEIGHT + 30f)
+                logo.kit.forEachIndexed { i, letter ->
+                    withTransform({ translate(0f, lift(0.1f + 0.06f * i)) }) { drawPath(letter, kit) }
+                }
+                withTransform({ translate(0f, lift(0.28f)) }) { drawLogoFlag(p, logo) }
+            }
+        }
     }
+    drawMound(p, grass)
     drawConfetti(p)
 }
 
@@ -117,111 +125,88 @@ private fun DrawScope.drawMound(p: Float, grass: Color) {
     if (pop <= 0f) return
     scale(1f, pop, Offset(0.5f, GROUND)) {
         val mound = Path().apply {
-            moveTo(0.06f, GROUND)
-            cubicTo(0.16f, 0.74f, 0.84f, 0.74f, 0.94f, GROUND)
+            moveTo(0f, GROUND)
+            cubicTo(0.1f, 0.72f, 0.9f, 0.72f, 1f, GROUND)
             close()
         }
         drawPath(mound, grass)
         val tuft = grass.darker()
-        for (x in listOf(0.24f, 0.5f, 0.74f)) {
-            drawLine(tuft, Offset(x, 0.86f), Offset(x - 0.012f, 0.83f), 0.007f, StrokeCap.Round)
-            drawLine(tuft, Offset(x, 0.86f), Offset(x + 0.012f, 0.835f), 0.007f, StrokeCap.Round)
+        for (x in listOf(0.16f, 0.84f)) {
+            drawLine(tuft, Offset(x, 0.87f), Offset(x - 0.012f, 0.84f), 0.007f, StrokeCap.Round)
+            drawLine(tuft, Offset(x, 0.87f), Offset(x + 0.012f, 0.845f), 0.007f, StrokeCap.Round)
         }
     }
 }
 
-/** The pole, striped like the logo's letters, with a ball on top. */
-private fun DrawScope.drawPole(top: Float, color: Color) {
-    val stripe = 0.045f
-    var y = GROUND
-    var dark = true
-    while (y > top) {
-        val to = maxOf(top, y - stripe)
-        drawLine(
-            if (dark) color else color.copy(alpha = 0.35f),
-            Offset(POLE_X, y), Offset(POLE_X, to), strokeWidth = 0.022f,
-        )
-        y = to
-        dark = !dark
-    }
-    drawCircle(color, 0.022f, Offset(POLE_X, top))
-}
+/** How many strips the cloth is cut into to make it wave. */
+private const val STRIPS = 16
 
-/** The flag at the top of the pole, unfurling to the right and rippling as it settles. */
-private fun DrawScope.drawBanner(p: Float, top: Float) {
-    val open = easeOut(stage(p, 0.4f, 0.72f))
-    if (open <= 0f) return
-    val x0 = POLE_X + 0.014f
-    val y0 = top + 0.02f
-    val width = FLAG_W * open
-    // Whipping about as it unfurls, settling to a slight ripple.
-    val settle = stage(p, 0.7f, 1f)
-    val amplitude = 0.008f + 0.03f * (1f - settle)
+/**
+ * The logo's flag, in the logo's coordinates. The cloth is revealed from the wedge to the right, and while it
+ * is, it whips about and settles. Whipping is done by shearing strips of it, each joined to the next, and when it
+ * has settled it is drawn in one piece, exactly as in the logo.
+ */
+private fun DrawScope.drawLogoFlag(p: Float, logo: LogoFlag) {
+    val open = easeOut(stage(p, 0.5f, 0.78f))
+    val amplitude = 6f * (1f - stage(p, 0.72f, 1f))
+    val letters = ink.copy(alpha = stage(p, 0.66f, 0.8f))
+
+    fun layers() {
+        drawPath(logo.cloth, Color(0xFFFEFEFE))
+        drawPath(logo.red, red)
+        if (letters.alpha > 0f) for (letter in logo.letters) drawPath(letter, letters)
+    }
+    if (open >= 1f && amplitude < 0.05f) {
+        layers()
+        return
+    }
+
+    // The wedge below the cloth does not move.
+    clipRect(0f, LogoFlag.WEDGE_Y - 1f, 300f, 300f) { layers() }
+
+    val left = 73f
+    // The cloth is uncovered by a line leaning like the wedge's edge, which it starts out along, so that the
+    // wedge on its own has a clean edge.
+    val shift = (LogoFlag.CLOTH_RIGHT - LogoFlag.CLOTH_LEFT + 30f) * open
+    fun edge(y: Float) = LogoFlag.CLOTH_LEFT + LogoFlag.EDGE_LEAN * (y - LogoFlag.CLOTH_TOP) + shift
+    val uncovered = Path().apply {
+        moveTo(0f, 0f)
+        lineTo(edge(0f), 0f)
+        lineTo(edge(LogoFlag.WEDGE_Y + 2f), LogoFlag.WEDGE_Y + 2f)
+        lineTo(0f, LogoFlag.WEDGE_Y + 2f)
+        close()
+    }
+    val width = (LogoFlag.CLOTH_RIGHT - left) / STRIPS
     val phase = p * 26f
-    fun ripple(along: Float) = amplitude * along * sin(along * 7f * open - phase)
-    fun at(along: Float, down: Float) = Offset(x0 + width * along, y0 + FLAG_H * down + ripple(along))
-    val steps = 10
-
-    val outline = Path().apply {
-        moveTo(at(0f, 0f).x, at(0f, 0f).y)
-        for (s in 1..steps) at(s / steps.toFloat(), 0f).let { lineTo(it.x, it.y) }
-        // Swallow-tailed.
-        at(0.9f, 0.5f).let { lineTo(it.x, it.y) }
-        at(1f, 1f).let { lineTo(it.x, it.y) }
-        for (s in steps downTo 0) at(s / steps.toFloat(), 1f).let { lineTo(it.x, it.y) }
-        close()
+    fun offset(x: Float): Float {
+        val along = ((x - LogoFlag.CLOTH_LEFT) / (LogoFlag.CLOTH_RIGHT - LogoFlag.CLOTH_LEFT)).coerceAtLeast(0f)
+        return amplitude * along * sin(along * 7f * open - phase)
     }
-    drawPath(outline, cloth)
-    // The red band along the pole, slanted, as in the logo.
-    val band = Path().apply {
-        moveTo(at(0f, 0f).x, at(0f, 0f).y)
-        for (s in 1..3) at(0.3f * s / 3f, 0f).let { lineTo(it.x, it.y) }
-        for (s in 3 downTo 0) at(0.12f * s / 3f, 1f).let { lineTo(it.x, it.y) }
-        close()
-    }
-    drawPath(band, red)
-    drawPath(outline, red, style = Stroke(0.01f, join = StrokeJoin.Round))
-
-    // C, T and F in strokes, so that they follow the cloth, once it has unfurled.
-    val letters = stage(p, 0.62f, 0.76f)
-    if (letters <= 0f) return
-    val h = 0.09f
-    val w = 0.06f
-    val gap = 0.026f
-    val start = 0.37f
-    fun letter(index: Int): Float = start + index * (w + gap) / FLAG_W
-    fun lift(along: Float, down: Float, across: Float = 0f) = Offset(
-        x0 + FLAG_W * (along + across / FLAG_W),
-        y0 + FLAG_H * 0.5f - h / 2f + h * down + ripple(along),
-    )
-    val tint = ink.copy(alpha = letters)
-    // C
-    val c = letter(0)
-    val arc = Path().apply {
-        val centre = lift(c, 0.5f, w / 2f)
-        for (s in 0..14) {
-            val angle = (45f + 270f * s / 14f) * PI.toFloat() / 180f
-            val point = Offset(centre.x + cos(angle) * w / 2f * 1.1f, centre.y - sin(angle) * h / 2f)
-            if (s == 0) moveTo(point.x, point.y) else lineTo(point.x, point.y)
+    clipPath(uncovered) {
+        for (i in 0 until STRIPS) {
+            val from = left + i * width
+            val to = from + width
+            val lower = offset(from)
+            val slope = (offset(to) - lower) / width
+            withTransform({
+                // Shear: y moves with x. In a Compose matrix those are entries 1 and 13.
+                transform(Matrix().apply {
+                    values[1] = slope
+                    values[13] = lower - slope * from
+                })
+            }) {
+                // A little past the strip, so that no seams show.
+                clipRect(from, 0f, to + 0.6f, LogoFlag.WEDGE_Y + 2f) { layers() }
+            }
         }
     }
-    drawPath(arc, tint, style = Stroke(0.017f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-    // T
-    val t = letter(1)
-    drawLine(tint, lift(t, 0f), lift(t, 0f, w), 0.017f, StrokeCap.Round)
-    drawLine(tint, lift(t, 0f, w / 2f), lift(t, 1f, w / 2f), 0.017f, StrokeCap.Round)
-    // F
-    val f = letter(2)
-    drawLine(tint, lift(f, 0f), lift(f, 1f), 0.017f, StrokeCap.Round)
-    drawLine(tint, lift(f, 0f), lift(f, 0f, w), 0.017f, StrokeCap.Round)
-    drawLine(tint, lift(f, 0.5f), lift(f, 0.5f, w * 0.8f), 0.017f, StrokeCap.Round)
 }
 
 /** Bits of confetti, thrown up from the flag as it is raised and falling back, gone by the end. */
 private fun DrawScope.drawConfetti(p: Float) {
     val time = stage(p, 0.6f, 1f)
     if (time <= 0f || time >= 1f) return
-    val origin = Offset(POLE_X + FLAG_W * 0.55f, POLE_TOP + 0.1f)
+    val origin = Offset(0.67f, 0.3f)
     for (k in 0 until 28) {
         // The same throw every time, spread about the straight up.
         val spread = ((k * 0.37f) % 1f - 0.5f) * 2.6f
