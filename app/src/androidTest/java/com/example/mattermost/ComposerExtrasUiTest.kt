@@ -2,7 +2,14 @@ package com.example.mattermost
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.isDisplayed
+import android.content.Context
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.performTouchInput
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -36,6 +43,32 @@ class ComposerExtrasUiTest : WorkspaceTestCase() {
         compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(":grinning:").fetchSemanticsNodes().isNotEmpty() }
         compose.onAllNodesWithContentDescription(":grinning:").onFirst().performClick()
         composer.check(matches(withText("hi :grinning: ")))
+    }
+
+    @Test
+    fun holdingAnEmojiOffersItsSkinTonesAndTheOneChosenBecomesTheDefault() {
+        InstrumentationRegistry.getInstrumentation().targetContext.getSharedPreferences("emoji", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        launchWorkspace()
+        openAlpha()
+        val composer = onView(isAssignableFrom(MessageEditText::class.java))
+        compose.onNodeWithContentDescription("Add an emoji").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasSetTextAction()).performTextInput("thumbsup")
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(":+1:").fetchSemanticsNodes().isNotEmpty() }
+        // It is there once, without its variants.
+        compose.onAllNodesWithContentDescription(":+1:").assertCountEquals(1)
+        compose.onAllNodesWithContentDescription(":+1_dark_skin_tone:").assertCountEquals(0)
+        compose.onAllNodesWithContentDescription(":+1:").onFirst().performTouchInput { longClick() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(":+1_dark_skin_tone:").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription(":+1_dark_skin_tone:").performClick()
+        composer.check(matches(withText(":+1_dark_skin_tone: ")))
+        // The next emoji with tones comes in that tone.
+        compose.onNodeWithContentDescription("Add an emoji").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasSetTextAction()).performTextInput("thumbsup")
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(":+1_dark_skin_tone:").fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithContentDescription(":+1:").assertCountEquals(0)
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.example.mattermost
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.webkit.CookieManager
@@ -493,7 +494,7 @@ internal class AppViewModel(
         ).also { controller ->
             Calls.bind(context, api, active, user) { id -> (screen as? Screen.Channels)?.channels?.firstOrNull { it.id == id } }
             Calls.refresh()
-            controller.loadEmoji(context.assets)
+            controller.loadEmoji(context.assets, context.getSharedPreferences("emoji", Context.MODE_PRIVATE))
             // A notification says where to go instead. Showing the last conversation first could also mark the new
             // messages in it read before the notification gets to them.
             if (pendingNotification == null) saved.get<String>(SAVED_PATH)?.let(controller::restorePath)

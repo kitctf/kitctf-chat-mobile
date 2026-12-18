@@ -8,6 +8,7 @@ import android.provider.OpenableColumns
 import android.util.LruCache
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.content.SharedPreferences
 import android.content.res.AssetManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -276,7 +277,7 @@ internal class ChatController(
     // Something another app shared, while the user picks where it goes.
     var share: IncomingShare? by mutableStateOf(null)
         private set
-    var emojis: Emojis by mutableStateOf(Emojis(image = ::emojiPicture))
+    var emojis: Emojis by mutableStateOf(Emojis(image = ::emojiPicture, chooseTone = ::chooseEmojiTone))
         private set
     // The user's recent emojis, most used first.
     var recentEmoji: List<String> by mutableStateOf(emptyList())
@@ -1427,7 +1428,17 @@ internal class ChatController(
         }
     }
 
-    fun loadEmoji(assets: AssetManager) {
+    private var toneStore: SharedPreferences? = null
+
+    /** Makes [tone], an index into [toneSuffixes], the skin tone emojis come in, until another is chosen. */
+    private fun chooseEmojiTone(tone: Int) {
+        emojis = emojis.copy(tone = tone)
+        toneStore?.edit()?.putInt("skin_tone", tone)?.apply()
+    }
+
+    fun loadEmoji(assets: AssetManager, preferences: SharedPreferences? = null) {
+        toneStore = preferences
+        preferences?.getInt("skin_tone", 0)?.takeIf { it in toneSuffixes.indices }?.let { emojis = emojis.copy(tone = it) }
         loadCustomEmoji()
         scope.launch {
             io { EmojiTable.load(assets) }.onSuccess { emojis = emojis.copy(table = it) }
