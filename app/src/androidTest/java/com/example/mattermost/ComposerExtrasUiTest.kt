@@ -53,22 +53,36 @@ class ComposerExtrasUiTest : WorkspaceTestCase() {
         openAlpha()
         val composer = onView(isAssignableFrom(MessageEditText::class.java))
         compose.onNodeWithContentDescription("Add an emoji").performClick()
-        compose.waitUntil(10_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNode(hasSetTextAction()).performTextInput("thumbsup")
-        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(":+1:").fetchSemanticsNodes().isNotEmpty() }
-        // It is there once, without its variants.
-        compose.onAllNodesWithContentDescription(":+1:").assertCountEquals(1)
-        compose.onAllNodesWithContentDescription(":+1_dark_skin_tone:").assertCountEquals(0)
-        compose.onAllNodesWithContentDescription(":+1:").onFirst().performTouchInput { longClick() }
-        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(":+1_dark_skin_tone:").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithContentDescription(":+1_dark_skin_tone:").performClick()
-        composer.check(matches(withText(":+1_dark_skin_tone: ")))
-        // The next emoji with tones comes in that tone.
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("People & body").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("People & body").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(":wave:").fetchSemanticsNodes().isNotEmpty() }
+        // Each emoji is there once, without its variants.
+        compose.onAllNodesWithContentDescription(":wave_dark_skin_tone:").assertCountEquals(0)
+        compose.onAllNodesWithContentDescription(":wave:").onFirst().performTouchInput { longClick() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(":wave_dark_skin_tone:").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription(":wave_dark_skin_tone:").performClick()
+        composer.check(matches(withText(":wave_dark_skin_tone: ")))
+        // The panel stays up, and the emoji now comes in that tone.
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(":wave:").fetchSemanticsNodes().isEmpty() }
+        compose.onAllNodesWithContentDescription(":wave_dark_skin_tone:").assertCountEquals(1)
+    }
+
+    @Test
+    fun theEmojiPanelStaysUpWhileEmojisArePickedAndGivesWayToTheKeyboard() {
+        launchWorkspace()
+        openAlpha()
+        val composer = onView(isAssignableFrom(MessageEditText::class.java))
+        composer.perform(click(), typeText("hi"))
         compose.onNodeWithContentDescription("Add an emoji").performClick()
-        compose.waitUntil(10_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNode(hasSetTextAction()).performTextInput("thumbsup")
-        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(":+1_dark_skin_tone:").fetchSemanticsNodes().isNotEmpty() }
-        compose.onAllNodesWithContentDescription(":+1:").assertCountEquals(0)
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(":grinning:").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Show the keyboard").assertIsDisplayed()
+        compose.onAllNodesWithContentDescription(":grinning:").onFirst().performClick()
+        compose.onAllNodesWithContentDescription(":smiley:").onFirst().performClick()
+        composer.check(matches(withText("hi :grinning: :smiley: ")))
+        // Still there for another, and the button goes back to the emoji.
+        compose.onNodeWithContentDescription("Show the keyboard").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Add an emoji").fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithContentDescription(":grinning:").assertCountEquals(0)
     }
 
     @Test

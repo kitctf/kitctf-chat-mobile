@@ -37,6 +37,7 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.ui.geometry.Offset
@@ -282,9 +283,7 @@ private sealed interface PickerItem {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun EmojiPicker(recent: List<String>, onDismiss: () -> Unit, onPick: (String) -> Unit) {
-    val emojis = LocalEmojis.current
     var query by remember { mutableStateOf("") }
-    val items = remember(query, recent, emojis.table, emojis.custom, emojis.tone) { pickerItems(query.trim(), recent, emojis) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -309,131 +308,152 @@ internal fun EmojiPicker(recent: List<String>, onDismiss: () -> Unit, onPick: (S
                 ),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             )
-            if (emojis.table == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp))
-            else if (items.isEmpty()) Text("No matching emojis.", Modifier.padding(16.dp))
-            val grid = rememberLazyGridState()
-            val shown = rememberUpdatedState(items)
-            val choose = rememberUpdatedState(onPick)
-            // The skin tones of the emoji being held down, and where it is in the grid.
-            var tonesOf by remember { mutableStateOf<Pair<PickerItem.Choice, IntRect>?>(null) }
-            val haptics = LocalHapticFeedback.current
-            val markColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-            val paint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textAlign = android.graphics.Paint.Align.CENTER } }
-            val glyphSize = MaterialTheme.typography.headlineSmall.fontSize
-            val scope = rememberCoroutineScope()
-            val sections = remember(items) {
-                items.withIndex().mapNotNull { (index, item) -> (item as? PickerItem.Header)?.let { index to it } }
-            }
-            Box(Modifier.fillMaxWidth().weight(1f)) {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(48.dp),
-                state = grid,
-                modifier = Modifier.fillMaxSize().touchStopsScroll(grid).pointerInput(grid) {
-                    fun itemAt(at: Offset) = grid.layoutInfo.visibleItemsInfo.firstOrNull {
-                        at.x >= it.offset.x && at.x < it.offset.x + it.size.width &&
-                            at.y >= it.offset.y && at.y < it.offset.y + it.size.height
-                    }
-                    detectTapGestures(
-                        onLongPress = { at ->
-                            val hit = itemAt(at) ?: return@detectTapGestures
-                            val choice = shown.value.getOrNull(hit.index) as? PickerItem.Choice
-                            if (choice?.tones != null) {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                tonesOf = choice to IntRect(hit.offset, hit.size)
-                            }
-                        },
-                    ) { at ->
-                        (shown.value.getOrNull(itemAt(at)?.index ?: -1) as? PickerItem.Choice)?.let { choice ->
-                            if (emojis.glyph(choice.name) != null) choose.value(choice.name)
+            EmojiBrowser(query, recent, onPick, Modifier.weight(1f))
+        }
+    }
+}
+
+/**
+ * The emojis to pick from, for the sheet and for the panel that takes the keyboard's place: the grid, and tabs along
+ * the bottom that jump to each section and show which one is in view. [endTab] is one more tab after those.
+ */
+@Composable
+internal fun EmojiBrowser(
+    query: String,
+    recent: List<String>,
+    onPick: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    endTab: (@Composable RowScope.() -> Unit)? = null,
+) {
+    val emojis = LocalEmojis.current
+    val items = remember(query, recent, emojis.table, emojis.custom, emojis.tone) { pickerItems(query.trim(), recent, emojis) }
+    Column(modifier) {
+        if (emojis.table == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp))
+        else if (items.isEmpty()) Text("No matching emojis.", Modifier.padding(16.dp))
+        val grid = rememberLazyGridState()
+        val shown = rememberUpdatedState(items)
+        val choose = rememberUpdatedState(onPick)
+        // The skin tones of the emoji being held down, and where it is in the grid.
+        var tonesOf by remember { mutableStateOf<Pair<PickerItem.Choice, IntRect>?>(null) }
+        val haptics = LocalHapticFeedback.current
+        val markColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+        val paint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textAlign = android.graphics.Paint.Align.CENTER } }
+        val glyphSize = MaterialTheme.typography.headlineSmall.fontSize
+        val scope = rememberCoroutineScope()
+        val sections = remember(items) {
+            items.withIndex().mapNotNull { (index, item) -> (item as? PickerItem.Header)?.let { index to it } }
+        }
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(48.dp),
+            state = grid,
+            modifier = Modifier.fillMaxSize().touchStopsScroll(grid).pointerInput(grid) {
+                fun itemAt(at: Offset) = grid.layoutInfo.visibleItemsInfo.firstOrNull {
+                    at.x >= it.offset.x && at.x < it.offset.x + it.size.width &&
+                        at.y >= it.offset.y && at.y < it.offset.y + it.size.height
+                }
+                detectTapGestures(
+                    onLongPress = { at ->
+                        val hit = itemAt(at) ?: return@detectTapGestures
+                        val choice = shown.value.getOrNull(hit.index) as? PickerItem.Choice
+                        if (choice?.tones != null) {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            tonesOf = choice to IntRect(hit.offset, hit.size)
                         }
+                    },
+                ) { at ->
+                    (shown.value.getOrNull(itemAt(at)?.index ?: -1) as? PickerItem.Choice)?.let { choice ->
+                        if (emojis.glyph(choice.name) != null) choose.value(choice.name)
                     }
-                },
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            ) {
-                items(
-                    items,
-                    key = { item -> if (item is PickerItem.Choice) "${item.section}:${item.name}" else (item as PickerItem.Header).label },
-                    span = { item -> GridItemSpan(if (item is PickerItem.Header) maxLineSpan else 1) },
-                ) { item ->
-                    when (item) {
-                        is PickerItem.Header -> Text(
-                            item.label,
-                            Modifier.padding(start = 4.dp, top = 12.dp, bottom = 4.dp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                        is PickerItem.Choice -> {
-                            val glyph = emojis.glyph(item.name)
-                            val pick = { onPick(item.name) }
-                            if (glyph != null) Spacer(
-                                // Drawn straight onto the canvas instead of as a Text of its own, and tapped through
-                                // the grid below instead of a click handler of its own: a fling brings in many
-                                // of these a frame, and anything more made scrolling it hitch on a phone.
-                                Modifier.size(48.dp)
-                                    .semantics {
-                                        contentDescription = ":${item.name}:"
-                                        onClick { pick(); true }
+                }
+            },
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            items(
+                items,
+                key = { item -> if (item is PickerItem.Choice) "${item.section}:${item.name}" else (item as PickerItem.Header).label },
+                span = { item -> GridItemSpan(if (item is PickerItem.Header) maxLineSpan else 1) },
+            ) { item ->
+                when (item) {
+                    is PickerItem.Header -> Text(
+                        item.label,
+                        Modifier.padding(start = 4.dp, top = 12.dp, bottom = 4.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    is PickerItem.Choice -> {
+                        val glyph = emojis.glyph(item.name)
+                        val pick = { onPick(item.name) }
+                        if (glyph != null) Spacer(
+                            // Drawn straight onto the canvas instead of as a Text of its own, and tapped through
+                            // the grid below instead of a click handler of its own: a fling brings in many
+                            // of these a frame, and anything more made scrolling it hitch on a phone.
+                            Modifier.size(48.dp)
+                                .semantics {
+                                    contentDescription = ":${item.name}:"
+                                    onClick { pick(); true }
+                                }
+                                .drawBehind {
+                                    paint.textSize = glyphSize.toPx()
+                                    val metrics = paint.fontMetrics
+                                    drawIntoCanvas {
+                                        it.nativeCanvas.drawText(glyph, size.width / 2f,
+                                            size.height / 2f - (metrics.ascent + metrics.descent) / 2f, paint)
                                     }
-                                    .drawBehind {
-                                        paint.textSize = glyphSize.toPx()
-                                        val metrics = paint.fontMetrics
-                                        drawIntoCanvas {
-                                            it.nativeCanvas.drawText(glyph, size.width / 2f,
-                                                size.height / 2f - (metrics.ascent + metrics.descent) / 2f, paint)
-                                        }
-                                        // A corner, like the keyboard's, on those that come in skin tones.
-                                        if (item.tones != null) {
-                                            val edge = 7.dp.toPx()
-                                            val inset = 4.dp.toPx()
-                                            drawPath(Path().apply {
-                                                moveTo(size.width - inset, size.height - inset - edge)
-                                                lineTo(size.width - inset, size.height - inset)
-                                                lineTo(size.width - inset - edge, size.height - inset)
-                                                close()
-                                            }, markColor)
-                                        }
-                                    },
-                            ) else Box(
-                                Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = pick)
-                                    .semantics { contentDescription = ":${item.name}:" },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                ProvideTextStyle(MaterialTheme.typography.headlineSmall) { EmojiGlyph(item.name, 30.dp) }
-                            }
-                        }
-                    }
-                }
-            }
-            tonesOf?.let { (choice, cell) ->
-                SkinTones(choice, cell, emojis.tone, onDismiss = { tonesOf = null }) { tone ->
-                    tonesOf = null
-                    emojis.chooseTone(tone)
-                    onPick(choice.tones!![tone])
-                }
-            }
-            }
-            if (sections.size > 1) {
-                // The section whose heading was last scrolled past.
-                val current by remember(sections) {
-                    derivedStateOf { sections.lastOrNull { it.first <= grid.firstVisibleItemIndex }?.first ?: sections.first().first }
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).selectableGroup()) {
-                    sections.forEach { (index, header) ->
-                        val selected = index == current
-                        Box(
-                            Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(8.dp))
-                                .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
-                                .selectable(selected, role = Role.Tab) { scope.launch { grid.scrollToItem(index) } }
-                                .semantics { contentDescription = header.label },
+                                    // A corner, like the keyboard's, on those that come in skin tones.
+                                    if (item.tones != null) {
+                                        val edge = 7.dp.toPx()
+                                        val inset = 4.dp.toPx()
+                                        drawPath(Path().apply {
+                                            moveTo(size.width - inset, size.height - inset - edge)
+                                            lineTo(size.width - inset, size.height - inset)
+                                            lineTo(size.width - inset - edge, size.height - inset)
+                                            close()
+                                        }, markColor)
+                                    }
+                                },
+                        ) else Box(
+                            Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = pick)
+                                .semantics { contentDescription = ":${item.name}:" },
                             contentAlignment = Alignment.Center,
                         ) {
-                            ProvideTextStyle(MaterialTheme.typography.titleMedium) { EmojiGlyph(header.icon, 22.dp) }
+                            ProvideTextStyle(MaterialTheme.typography.headlineSmall) { EmojiGlyph(item.name, 30.dp) }
                         }
                     }
                 }
             }
         }
+        tonesOf?.let { (choice, cell) ->
+            SkinTones(choice, cell, emojis.tone, onDismiss = { tonesOf = null }) { tone ->
+                tonesOf = null
+                emojis.chooseTone(tone)
+                onPick(choice.tones!![tone])
+            }
+        }
+        }
+        if (sections.size > 1) {
+            // The section whose heading was last scrolled past.
+            val current by remember(sections) {
+                derivedStateOf { sections.lastOrNull { it.first <= grid.firstVisibleItemIndex }?.first ?: sections.first().first }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).selectableGroup()) {
+                sections.forEach { (index, header) ->
+                    val selected = index == current
+                    Box(
+                        Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(8.dp))
+                            .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                            .selectable(selected, role = Role.Tab) { scope.launch { grid.scrollToItem(index) } }
+                            .semantics { contentDescription = header.label },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        ProvideTextStyle(MaterialTheme.typography.titleMedium) { EmojiGlyph(header.icon, 22.dp) }
+                    }
+                }
+                endTab?.invoke(this)
+            }
+        }
+
     }
 }
 

@@ -144,6 +144,11 @@ internal class MessageEditText(context: Context) : EditText(context) {
         )
     }
 
+    /** Hides the keyboard and keeps the cursor, which the keyboard's emoji panel inserts at. */
+    fun hideKeyboard() {
+        keyboard.hideSoftInputFromWindow(windowToken, 0)
+    }
+
     private fun showKeyboard() {
         requestFocus()
         keyboard.showSoftInput(this, 0)

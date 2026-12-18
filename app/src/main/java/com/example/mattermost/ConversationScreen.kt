@@ -105,6 +105,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.Dp
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
@@ -1217,14 +1218,31 @@ private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionS
         }
         Unit
     }
-    if (pickingEmoji) EmojiPicker(chat.recentEmoji, onDismiss = { pickingEmoji = false }) { name ->
-        pickingEmoji = false
+    val insertEmoji = { name: String ->
         chat.useEmoji(name)
         val edit = insertEmoji(value.text, value.selection.min, value.selection.max, name)
         field = TextFieldValue(edit.text, TextRange(edit.cursor))
         setText(edit.text)
+    }
+    if (pickingEmoji) EmojiPicker(chat.recentEmoji, onDismiss = { pickingEmoji = false }) { name ->
+        pickingEmoji = false
+        insertEmoji(name)
         input?.type()
     }
+    // The panel that takes the keyboard's place. It keeps the field's cursor, and stays up while emojis are picked.
+    val panel = rememberEmojiPanel()
+    val toggleEmojiPanel = {
+        if (panel.phase == PanelPhase.Hidden) {
+            input?.requestFocus()
+            panel.phase = PanelPhase.Opening
+            input?.hideKeyboard()
+        } else {
+            panel.phase = PanelPhase.ToKeyboard
+            input?.type()
+        }
+        Unit
+    }
+    BackHandler(enabled = panel.shown) { panel.phase = PanelPhase.Hidden }
     // The message being answered, which the answer will quote; an edit has no use for one.
     val quoted = if (editing == null) chat.quoting(target) else null
     LaunchedEffect(quoted?.id) {
@@ -1255,7 +1273,10 @@ private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionS
     }
     // On the chat background, so that the field sits with the messages it adds to.
     Surface(color = MaterialTheme.colorScheme.chatBackground) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp)) {
+        Column {
+        // The panel brings the room under the field that the navigation bar would, as the keyboard does.
+        Column(Modifier.fillMaxWidth().then(if (panel.shown) Modifier else Modifier.navigationBarsPadding())
+            .padding(horizontal = 8.dp, vertical = 6.dp)) {
             if (editing != null) EditBar(editing, onCancel = { chat.cancelEdit(target) })
             quoted?.let { QuoteBar(it, onCancel = { chat.cancelQuote(target) }) }
             if (editing == null && draft.files.isNotEmpty()) FlowRow(
@@ -1321,8 +1342,11 @@ private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionS
                 Surface(Modifier.weight(1f), shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.bubble) {
                     Row(verticalAlignment = Alignment.Bottom) {
                         // On the left, inside the field, where messengers have it.
-                        FieldButton(onClick = openEmojiPicker, enabled = !locked) {
-                            Icon(AppIcons.Emoji, "Add an emoji", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        FieldButton(onClick = toggleEmojiPanel, enabled = !locked) {
+                            val keyboardNext = panel.phase == PanelPhase.Opening || panel.phase == PanelPhase.Open
+                            Icon(if (keyboardNext) AppIcons.Keyboard else AppIcons.Emoji,
+                                if (keyboardNext) "Show the keyboard" else "Add an emoji",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         // A new field for another conversation, without the last one's text to undo.
                         key(target.key) {
@@ -1366,6 +1390,12 @@ private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionS
                     else Icon(Icons.AutoMirrored.Filled.Send, "Send")
                 }
             }
+        }
+        if (panel.shown) {
+            // What was recent when the panel came up, so that the grid doesn't move as emojis are picked.
+            val recent = remember { chat.recentEmoji }
+            EmojiPanel(panel, recent, onPick = insertEmoji, onSearch = openEmojiPicker)
+        }
         }
     }
 }

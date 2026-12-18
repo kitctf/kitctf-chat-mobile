@@ -90,6 +90,7 @@ internal object AppIcons {
     val ArrowDown: Painter @Composable get() = painterResource(R.drawable.ic_arrow_downward)
     val File: Painter @Composable get() = painterResource(R.drawable.ic_draft)
     val Emoji: Painter @Composable get() = painterResource(R.drawable.ic_mood)
+    val Keyboard: Painter @Composable get() = painterResource(R.drawable.ic_keyboard)
     val Offline: Painter @Composable get() = painterResource(R.drawable.ic_cloud_off)
     val Favorite: Painter @Composable get() = painterResource(R.drawable.ic_star_filled)
     val AddFavorite: Painter @Composable get() = painterResource(R.drawable.ic_star)
