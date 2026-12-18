@@ -304,6 +304,9 @@ internal class ChatController(
     private var searchJob: Job? = null
     private var messageSearchJob: Job? = null
     private var catchUpJob: Job? = null
+
+    /** The last marking as read of a Catch up card, which Undo waits for. */
+    private var catchUpWrite: Job? = null
     private var searchDebounce: Job? = null
     private var channelListJob: Job? = null
     private var mentionJob: Job? = null
@@ -600,8 +603,6 @@ internal class ChatController(
         val state = catchUp ?: return
         val item = state.current ?: return
         val shown = timeline(catchUpTarget(item))
-        catchUp = state.copy(index = state.index + 1, read = state.read + 1)
-        loadCatchUp()
         val channel = item.channel
         val thread = item.thread
         val team = state.teamId
@@ -609,7 +610,15 @@ internal class ChatController(
         val known = !shown.loading && shown.error == null && shown.newer == null
         val newest = shown.posts.maxOfOrNull { it.created } ?: 0L
         val shownIds = shown.posts.mapTo(HashSet()) { it.id }
-        scope.launch {
+        // Undo marks it unread from here, so it has to be something the card showed: the first unread post, or
+        // when none can be told (a mention only, say) the newest one by someone else, which leaves that much unread.
+        val firstUnread = (if (thread == null) shown.unreadFrom
+        else shown.posts.lastOrNull { it.created > thread.lastViewedAt && it.authorId != me.id }?.id)
+            ?: shown.posts.firstOrNull { it.authorId != me.id }?.id ?: shown.posts.firstOrNull()?.id
+        catchUp = state.copy(index = state.index + 1, read = state.read + 1,
+            last = CatchUpDone(item, true, firstUnread), returned = null)
+        loadCatchUp()
+        catchUpWrite = scope.launch {
             io {
                 if (thread == null) {
                     val unseen = if (!known) null else api.posts(session, channel).posts
@@ -641,9 +650,41 @@ internal class ChatController(
     /** Leaves the item on screen unread and moves on to the next. */
     fun catchUpSkip() {
         val state = catchUp ?: return
-        if (state.current == null) return
-        catchUp = state.copy(index = state.index + 1)
+        val item = state.current ?: return
+        catchUp = state.copy(index = state.index + 1, last = CatchUpDone(item, read = false), returned = null)
         loadCatchUp()
+    }
+
+    /** Takes back what was done to the last card, marking it unread again if it was read, and brings it back. */
+    fun catchUpUndo() {
+        val state = catchUp ?: return
+        val done = state.last ?: return
+        catchUp = state.copy(
+            index = state.index - 1, read = if (done.read) state.read - 1 else state.read,
+            last = null, returned = done,
+        )
+        loadCatchUp()
+        val firstUnread = done.firstUnread
+        if (!done.read || firstUnread == null) return
+        val item = done.item
+        val channel = item.channel
+        val thread = item.thread
+        val team = state.teamId
+        val earlier = catchUpWrite
+        scope.launch {
+            // Behind the marking as read, or it would undo the undo.
+            earlier?.join()
+            io {
+                if (thread == null) api.markUnread(session, me, firstUnread)
+                else api.markThreadUnread(session, team!!, thread.root.id, firstUnread)
+            }.onSuccess {
+                if (thread != null) reloadInbox()
+                else if (!updateChannel(channel.id) { it.copy(unread = true, mentions = channel.mentions) }) onDirectoryChanged()
+            }.onFailure {
+                val name = if (thread == null) channel.title else "the thread in ${channel.title}"
+                if (!handleExpired(it)) notice = "Couldn’t mark $name as unread again."
+            }
+        }
     }
 
     /** Opens the conversation or thread on screen, which reads it; coming back from it shows the next one. */
@@ -655,7 +696,7 @@ internal class ChatController(
     private fun openCatchUpConversation(post: Post?) {
         val state = catchUp ?: return
         val item = state.current ?: return
-        catchUp = state.copy(index = state.index + 1, read = state.read + 1)
+        catchUp = state.copy(index = state.index + 1, read = state.read + 1, last = null, returned = null)
         loadCatchUp()
         val thread = item.thread
         when {

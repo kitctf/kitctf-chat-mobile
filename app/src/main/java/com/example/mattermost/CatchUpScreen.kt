@@ -3,13 +3,13 @@ package com.example.mattermost
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -51,8 +51,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -61,8 +69,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.sign
@@ -86,6 +96,10 @@ internal fun CatchUpScreen(chat: ChatController, state: CatchUp) {
                     if (item != null) Text("${total - state.index} left", style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+            },
+            actions = {
+                // Takes back what was done to the last card, also after the last one.
+                if (state.last != null) TextButton(onClick = chat::catchUpUndo) { Text("Undo") }
             },
         )
     }) { padding ->
@@ -115,10 +129,16 @@ internal fun CatchUpScreen(chat: ChatController, state: CatchUp) {
                 }
             } else {
                 key(item.key) {
-                    val swipe = remember { CatchUpSwipe() }
+                    // A card that was brought back swings in from the side it left by.
+                    val side = state.returned?.takeIf { it.item.key == item.key }?.let { if (it.read) 1 else -1 } ?: 0
+                    val swipe = remember { CatchUpSwipe(side) }
                     val scope = rememberCoroutineScope()
                     val throwSpeed = with(LocalDensity.current) { 1_000.dp.toPx() }
                     val haptics = LocalHapticFeedback.current
+                    LaunchedEffect(swipe) {
+                        snapshotFlow { swipe.width }.first { it > 1 }
+                        if (side != 0) swipe.swingIn(side) else swipe.arrive()
+                    }
                     LaunchedEffect(swipe) {
                         snapshotFlow { abs(swipe.progress) >= 1f }.distinctUntilChanged().drop(1).collect { armed ->
                             if (armed) haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
@@ -133,10 +153,10 @@ internal fun CatchUpScreen(chat: ChatController, state: CatchUp) {
                     ) { CatchUpCard(chat, item, swipe) }
                     CatchUpButtons {
                         SecondaryButton(AppIcons.MarkUnread, "Keep unread") {
-                            scope.launch { swipe.leave(false, 0f, chat::catchUpRead, chat::catchUpSkip) }
+                            scope.launch { swipe.leave(false, 0f, 0f, chat::catchUpRead, chat::catchUpSkip) }
                         }
                         PrimaryButton("Mark as read") {
-                            scope.launch { swipe.leave(true, 0f, chat::catchUpRead, chat::catchUpSkip) }
+                            scope.launch { swipe.leave(true, 0f, 0f, chat::catchUpRead, chat::catchUpSkip) }
                         }
                     }
                 }
@@ -184,28 +204,84 @@ private fun RowScope.PrimaryButton(text: String, onClick: () -> Unit) {
     }
 }
 
-/** Where a Catch up card is on its way out: [progress] is -1 to 1 as it nears the point where letting go commits. */
-private class CatchUpSwipe {
-    var offset by mutableFloatStateOf(0f)
+/**
+ * Where a Catch up card is on its way out: [progress] is -1 to 1 as it nears the point where letting go commits. A
+ * card brought back by Undo starts out on [side] (1 for the right, -1 for the left) and swings in.
+ */
+private class CatchUpSwipe(side: Int = 0) {
+    // Out of sight until the width is known and the swing starts.
+    var offset by mutableFloatStateOf(side * 100_000f)
+    var offsetY by mutableFloatStateOf(0f)
     var width by mutableIntStateOf(1)
+
+    /** 0 to 1 as a new card comes up, from a little smaller; never out of sight, which would show as a gap. */
+    var arrival by mutableFloatStateOf(if (side == 0) 0f else 1f)
     var leaving = false
         private set
 
     val progress: Float get() = (offset / (width * COMMIT)).coerceIn(-1f, 1f)
 
-    suspend fun release(velocity: Float, throwSpeed: Float, onRead: () -> Unit, onSkip: () -> Unit) {
+    /** The card goes where the finger does, up and down as well as sideways. */
+    fun drag(by: Offset) {
         if (leaving) return
-        val thrown = abs(offset) > width * COMMIT || (abs(velocity) > throwSpeed && sign(velocity) == sign(offset))
-        if (thrown) leave(offset > 0, velocity, onRead, onSkip)
-        else animate(offset, 0f, velocity) { value, _ -> offset = value }
+        offset += by.x
+        offsetY += by.y
     }
 
-    /** Flies the card off to the right (read) or left (keep unread), then says so. */
-    suspend fun leave(right: Boolean, velocity: Float, onRead: () -> Unit, onSkip: () -> Unit) {
+    /** Let go with [velocity] (pixels per second): far enough sideways, or thrown that way, and it flies off. */
+    suspend fun release(velocity: Velocity, throwSpeed: Float, onRead: () -> Unit, onSkip: () -> Unit) {
+        if (leaving) return
+        val thrown = abs(offset) > width * COMMIT || (abs(velocity.x) > throwSpeed && sign(velocity.x) == sign(offset))
+        if (thrown) leave(offset > 0, velocity.x, velocity.y, onRead, onSkip)
+        // Not far enough: back it goes, with a little swing.
+        else coroutineScope {
+            val spring = spring<Float>(dampingRatio = 0.6f, stiffness = 400f)
+            launch { animate(offsetY, 0f, velocity.y, spring) { value, _ -> offsetY = value } }
+            animate(offset, 0f, velocity.x, spring) { value, _ -> offset = value }
+        }
+    }
+
+    /**
+     * Flies the card off to the right (read) or left (keep unread), carrying on from how it was let go, then says
+     * so. That is as soon as it is out of sight, not once it has come to rest out there, so that the next card isn't
+     * waited for.
+     */
+    suspend fun leave(right: Boolean, velocityX: Float, velocityY: Float, onRead: () -> Unit, onSkip: () -> Unit) {
         if (leaving) return
         leaving = true
-        animate(offset, (if (right) 1f else -1f) * width * 1.5f, velocity) { value, _ -> offset = value }
-        if (right) onRead() else onSkip()
+        var said = false
+        fun say() {
+            if (said) return
+            said = true
+            if (right) onRead() else onSkip()
+        }
+        coroutineScope {
+            // Up or down as far as it was going, and no further.
+            launch {
+                animate(offsetY, offsetY + velocityY * 0.3f, velocityY, spring(dampingRatio = 1f, stiffness = 120f)) { value, _ ->
+                    offsetY = value
+                }
+            }
+            animate(offset, (if (right) 1f else -1f) * width * 1.6f, velocityX, spring(dampingRatio = 0.9f, stiffness = 180f)) { value, _ ->
+                offset = value
+                // The card tips as it goes, so its top corner is the last to leave.
+                if (abs(value) > width * 1.3f) say()
+            }
+        }
+        say()
+    }
+
+    /** The card comes back from [side], swinging past where it belongs and settling, its colour wearing off. */
+    suspend fun swingIn(side: Int) {
+        // From just out of sight, and already on its way, so that it isn't sitting at the edge.
+        offset = side * width * 1.25f
+        offsetY = 0f
+        animate(offset, 0f, -side * width * 2.5f, spring(dampingRatio = 0.7f, stiffness = 200f)) { value, _ -> offset = value }
+    }
+
+    /** A new card comes up, a little bouncy. */
+    suspend fun arrive() {
+        animate(0f, 1f, 0f, spring(dampingRatio = 0.6f, stiffness = 300f)) { value, _ -> arrival = value }
     }
 
     private companion object {
@@ -213,7 +289,10 @@ private class CatchUpSwipe {
     }
 }
 
-/** A card that follows the finger sideways and, let go far enough or thrown, flies off to that side. */
+/**
+ * A card that follows the finger, in any direction, and, let go far enough to one side or thrown that way, flies
+ * off to it. Only a drag that starts sideways takes hold of it; one that starts up or down scrolls the messages.
+ */
 @Composable
 private fun SwipeCard(
     swipe: CatchUpSwipe,
@@ -223,16 +302,39 @@ private fun SwipeCard(
     modifier: Modifier,
     content: @Composable () -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
     Box(modifier.fillMaxWidth().onSizeChanged { swipe.width = it.width.coerceAtLeast(1) }) {
         Box(Modifier.fillMaxSize()
-            .draggable(
-                rememberDraggableState { if (!swipe.leaving) swipe.offset += it },
-                Orientation.Horizontal,
-                onDragStopped = { velocity -> swipe.release(velocity, throwSpeed, onRead, onSkip) },
-            )
+            // Before the layer below moves the card, so that the finger is measured against where it started.
+            .pointerInput(swipe) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val tracker = VelocityTracker()
+                    tracker.addPosition(down.uptimeMillis, down.position)
+                    val taken = awaitTouchSlopOrCancellation(down.id) { change, overSlop ->
+                        // The messages take vertical drags first and leave these alone.
+                        change.consume()
+                        swipe.drag(overSlop)
+                    } ?: return@awaitEachGesture
+                    tracker.addPosition(taken.uptimeMillis, taken.position)
+                    val finished = drag(taken.id) { change ->
+                        swipe.drag(change.positionChange())
+                        tracker.addPosition(change.uptimeMillis, change.position)
+                        change.consume()
+                    }
+                    val velocity = if (finished) tracker.calculateVelocity() else Velocity.Zero
+                    scope.launch { swipe.release(velocity, throwSpeed, onRead, onSkip) }
+                }
+            }
             .graphicsLayer {
                 translationX = swipe.offset
-                rotationZ = swipe.offset / swipe.width * 8f
+                translationY = swipe.offsetY
+                // Tips about its bottom, as if held there.
+                transformOrigin = TransformOrigin(0.5f, 1f)
+                rotationZ = swipe.offset / swipe.width * 12f
+                val scale = 0.94f + 0.06f * swipe.arrival
+                scaleX = scale
+                scaleY = scale
             }) {
             content()
         }
@@ -262,7 +364,8 @@ private fun SwipeLabel(swipe: CatchUpSwipe, right: Boolean, modifier: Modifier) 
     val pop by animateFloatAsState(if (armed) 1.1f else 1f, label = "pop")
     val color = if (right) MaterialTheme.colorScheme.onCaughtUp else MaterialTheme.colorScheme.onKeptUnread
     Column(
-        modifier.padding(24.dp).graphicsLayer {
+        // Below the card's header, not over its icon.
+        modifier.padding(start = 24.dp, end = 24.dp, top = 92.dp, bottom = 24.dp).graphicsLayer {
             alpha = ((if (right) swipe.progress else -swipe.progress) * 1.4f).coerceIn(0f, 1f)
             scaleX = pop
             scaleY = pop
@@ -271,7 +374,15 @@ private fun SwipeLabel(swipe: CatchUpSwipe, right: Boolean, modifier: Modifier) 
         horizontalAlignment = if (right) Alignment.Start else Alignment.End,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(Modifier.size(44.dp).border(2.dp, color, CircleShape), contentAlignment = Alignment.Center) {
+        // A ring that fills as the card nears the point where letting go commits, and is whole there.
+        Box(Modifier.size(44.dp).drawBehind {
+            val width = 3.dp.toPx()
+            val inset = width / 2f
+            val box = Size(size.width - width, size.height - width)
+            val filled = (if (right) swipe.progress else -swipe.progress).coerceIn(0f, 1f)
+            drawArc(color.copy(alpha = 0.3f), 0f, 360f, false, Offset(inset, inset), box, style = Stroke(width))
+            drawArc(color, -90f, 360f * filled, false, Offset(inset, inset), box, style = Stroke(width, cap = StrokeCap.Round))
+        }, contentAlignment = Alignment.Center) {
             if (right) Icon(Icons.Filled.Check, null, Modifier.size(26.dp), tint = color)
             else Icon(AppIcons.MarkUnread, null, Modifier.size(24.dp), tint = color)
         }

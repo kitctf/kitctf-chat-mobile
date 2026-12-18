@@ -274,9 +274,19 @@ internal data class CatchUp(
     /** Unread threads that aren't among [items]: those past the first page, or all if they couldn't be loaded. */
     val otherThreads: Int = 0,
     val loading: Boolean = false,
+    /** What the last card was given, which Undo takes back. */
+    val last: CatchUpDone? = null,
+    /** Set when the card on screen came back by Undo, and from where: it swings in from that side. */
+    val returned: CatchUpDone? = null,
 ) {
     val current: CatchUpItem? get() = items.getOrNull(index)
 }
+
+/**
+ * A card that was dealt with: marked read, or left unread. [firstUnread] is the post it was unread from, which marking
+ * it unread again needs. It is null only when the card showed no posts at all.
+ */
+internal data class CatchUpDone(val item: CatchUpItem, val read: Boolean, val firstUnread: String? = null)
 
 /**
  * The unread conversations and threads: those with mentions first, then the rest, each by latest activity. A thread

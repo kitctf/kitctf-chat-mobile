@@ -1,6 +1,11 @@
 package com.example.mattermost
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
@@ -48,6 +53,72 @@ class CatchUpUiTest : WorkspaceTestCase() {
     }
 
     @Test
+    fun aCardFollowsTheFingerUpAndSidewaysAndFliesOffWhenLetGoPastTheEdge() {
+        launchWorkspace(respond = ::threadWorkspace)
+        waitForText("Catch up")
+        compose.onNodeWithText("Catch up").performClick()
+        waitForText("Unread reply one")
+        compose.onNodeWithText("Unread reply one").performTouchInput {
+            down(center)
+            moveBy(Offset(width * 0.15f, -height * 0.1f))
+            moveBy(Offset(width * 0.25f, -height * 0.1f))
+            moveBy(Offset(width * 0.2f, 0f))
+            up()
+        }
+        waitForText("Unread reply two")
+        compose.waitUntil(10_000) { paths.any { it.contains("/threads/root-one/read/") } }
+    }
+
+    @Test
+    fun aCardLetGoBeforeTheEdgeComesBack() {
+        launchWorkspace(respond = ::threadWorkspace)
+        waitForText("Catch up")
+        compose.onNodeWithText("Catch up").performClick()
+        waitForText("Unread reply one")
+        compose.onNodeWithText("Unread reply one").performTouchInput {
+            down(center)
+            moveBy(Offset(width * 0.15f, -height * 0.1f))
+            moveBy(Offset(-width * 0.1f, height * 0.05f))
+            up()
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Unread reply one").assertIsDisplayed()
+        assertTrue("It was not given up", paths.none { "/threads/root-one/read/" in it })
+    }
+
+    @Test
+    fun undoBringsBackACardThatWasLeftUnread() {
+        launchWorkspace(respond = ::threadWorkspace)
+        waitForText("Catch up")
+        compose.onNodeWithText("Catch up").performClick()
+        waitForText("Unread reply one")
+        compose.onNode(hasText("Keep unread") and hasClickAction()).performClick()
+        waitForText("Unread reply two")
+
+        compose.onNodeWithText("Undo").performClick()
+        waitForText("Unread reply one")
+        compose.onNodeWithText("Unread reply one").assertIsDisplayed()
+        compose.onAllNodesWithText("Undo").assertCountEquals(0)
+        assertTrue("Nothing was read, so nothing needs to be unread again", paths.none { "/set_unread/" in it })
+    }
+
+    @Test
+    fun undoMarksAThreadThatWasReadUnreadAgainAndBringsItBack() {
+        launchWorkspace(respond = ::threadWorkspace)
+        waitForText("Catch up")
+        compose.onNodeWithText("Catch up").performClick()
+        waitForText("Unread reply one")
+        compose.onNode(hasText("Mark as read") and hasClickAction()).performClick()
+        waitForText("Unread reply two")
+        compose.waitUntil(10_000) { paths.any { it.contains("/threads/root-one/read/") } }
+
+        compose.onNodeWithText("Undo").performClick()
+        waitForText("Unread reply one")
+        compose.onNodeWithText("Unread reply one").assertIsDisplayed()
+        compose.waitUntil(10_000) { paths.any { it.contains("/threads/root-one/set_unread/reply-one") } }
+    }
+
+    @Test
     fun openButtonFromFollowedThreadCardOpensThatThread() {
         launchWorkspace(respond = ::threadWorkspace)
         waitForText("Catch up")
@@ -77,7 +148,7 @@ class CatchUpUiTest : WorkspaceTestCase() {
         fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
         paths += request.requestUrl.toString()
         val path = request.requestUrl?.encodedPath?.removePrefix("/api/v4").orEmpty()
-        if (request.method == "PUT" && path.startsWith("/users/me/teams/team/threads/") && "/read/" in path) {
+        if (path.startsWith("/users/me/teams/team/threads/") && ("/read/" in path || "/set_unread/" in path)) {
             return json("{}")
         }
         return when (path) {
