@@ -2,4 +2,6 @@
 <resources>
     <!-- The brand red, which Android tints a notification's small icon and its actions with. -->
     <color name="notification_accent">#BD1421</color>
+    <!-- The window behind the app, and so the startup splash screen: Theme.kt's background. -->
+    <color name="window_background">#141313</color>
 </resources>

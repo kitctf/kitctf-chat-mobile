@@ -9,4 +9,11 @@
         <item name="android:colorAccent">#E53940</item>
         <item name="android:textColorHighlight">#66E53940</item>
     </style>
+
+    <!-- The app's own theme, which Android also uses for the window and the startup splash screen before Compose
+         draws anything. Dark here, light in values-notnight, with the same background as Theme.kt so the
+         splash doesn't flash a different colour. -->
+    <style name="Theme.Kitctf" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
+    </style>
 </resources>
