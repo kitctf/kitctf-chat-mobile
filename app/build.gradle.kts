@@ -87,10 +87,13 @@ android {
             // A separate app, so that a debug build installs next to the real one and has its own sign-in.
             applicationIdSuffix = ".debug"
             buildConfigField("String", "DEFAULT_SERVER", "\"http://localhost:8065\"")
+            // A debuggable app runs several times slower (every frame janks); this build is for trying changes, so it is not.
+            isDebuggable = false
         }
         create("uiTest") {
             initWith(getByName("debug"))
             applicationIdSuffix = ".uitest"
+            isDebuggable = true
             // These tests use local services and do not register with Firebase.
             buildConfigField("String", "FIREBASE_APP_ID", "\"\"")
         }
