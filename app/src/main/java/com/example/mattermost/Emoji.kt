@@ -36,6 +36,12 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -247,6 +253,10 @@ internal fun EmojiPicker(recent: List<String>, onDismiss: () -> Unit, onPick: (S
             if (emojis.table == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp))
             else if (items.isEmpty()) Text("No matching emojis.", Modifier.padding(16.dp))
             val grid = rememberLazyGridState()
+            val shown = rememberUpdatedState(items)
+            val choose = rememberUpdatedState(onPick)
+            val paint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textAlign = android.graphics.Paint.Align.CENTER } }
+            val glyphSize = MaterialTheme.typography.headlineSmall.fontSize
             val scope = rememberCoroutineScope()
             val sections = remember(items) {
                 items.withIndex().mapNotNull { (index, item) -> (item as? PickerItem.Header)?.let { index to it } }
@@ -254,7 +264,17 @@ internal fun EmojiPicker(recent: List<String>, onDismiss: () -> Unit, onPick: (S
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(48.dp),
                 state = grid,
-                modifier = Modifier.fillMaxWidth().weight(1f).touchStopsScroll(grid),
+                modifier = Modifier.fillMaxWidth().weight(1f).touchStopsScroll(grid).pointerInput(grid) {
+                    detectTapGestures { at ->
+                        val hit = grid.layoutInfo.visibleItemsInfo.firstOrNull {
+                            at.x >= it.offset.x && at.x < it.offset.x + it.size.width &&
+                                at.y >= it.offset.y && at.y < it.offset.y + it.size.height
+                        }
+                        (shown.value.getOrNull(hit?.index ?: -1) as? PickerItem.Choice)?.let { choice ->
+                            if (emojis.glyph(choice.name) != null) choose.value(choice.name)
+                        }
+                    }
+                },
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             ) {
                 items(
@@ -269,12 +289,33 @@ internal fun EmojiPicker(recent: List<String>, onDismiss: () -> Unit, onPick: (S
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.labelLarge,
                         )
-                        is PickerItem.Choice -> Box(
-                            Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).clickable { onPick(item.name) }
-                                .semantics { contentDescription = ":${item.name}:" },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            ProvideTextStyle(MaterialTheme.typography.headlineSmall) { EmojiGlyph(item.name, 30.dp) }
+                        is PickerItem.Choice -> {
+                            val glyph = emojis.glyph(item.name)
+                            val pick = { onPick(item.name) }
+                            if (glyph != null) Spacer(
+                                // Drawn straight onto the canvas instead of as a Text of its own, and tapped through
+                                // the grid below instead of a click handler of its own: a fling brings in many
+                                // of these a frame, and anything more made scrolling it hitch on a phone.
+                                Modifier.size(48.dp)
+                                    .semantics {
+                                        contentDescription = ":${item.name}:"
+                                        onClick { pick(); true }
+                                    }
+                                    .drawBehind {
+                                        paint.textSize = glyphSize.toPx()
+                                        val metrics = paint.fontMetrics
+                                        drawIntoCanvas {
+                                            it.nativeCanvas.drawText(glyph, size.width / 2f,
+                                                size.height / 2f - (metrics.ascent + metrics.descent) / 2f, paint)
+                                        }
+                                    },
+                            ) else Box(
+                                Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = pick)
+                                    .semantics { contentDescription = ":${item.name}:" },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                ProvideTextStyle(MaterialTheme.typography.headlineSmall) { EmojiGlyph(item.name, 30.dp) }
+                            }
                         }
                     }
                 }
