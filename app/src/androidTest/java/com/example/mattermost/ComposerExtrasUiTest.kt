@@ -82,7 +82,8 @@ class ComposerExtrasUiTest : WorkspaceTestCase() {
         // Still there for another, and the button goes back to the emoji.
         compose.onNodeWithContentDescription("Show the keyboard").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Add an emoji").fetchSemanticsNodes().isNotEmpty() }
-        compose.onAllNodesWithContentDescription(":grinning:").assertCountEquals(0)
+        // The panel goes once the keyboard has come up in its place.
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(":grinning:").fetchSemanticsNodes().isEmpty() }
     }
 
     @Test
