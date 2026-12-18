@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.widget.TextViewCompat
@@ -49,6 +50,8 @@ internal fun MessageField(
     locked: Boolean,
     onView: (MessageEditText) -> Unit,
     modifier: Modifier = Modifier,
+    // Less when a button sits to the left, which brings its own space.
+    startPadding: Dp = 16.dp,
 ) {
     val colors = MaterialTheme.colorScheme
     val style = MaterialTheme.typography.bodyLarge
@@ -58,7 +61,7 @@ internal fun MessageField(
         // Drawn here and not as the view's hint, which would wrap a long channel name onto a second line.
         if (value.text.isEmpty()) Text(
             placeholder,
-            Modifier.padding(horizontal = 16.dp, vertical = 17.dp).clearAndSetSemantics {},
+            Modifier.padding(start = startPadding, end = 12.dp, top = 13.5.dp, bottom = 12.5.dp).clearAndSetSemantics {},
             color = colors.onSurfaceVariant,
             style = style,
             maxLines = 1,
@@ -78,8 +81,9 @@ internal fun MessageField(
                     view.letterSpacing = style.letterSpacing.value / style.fontSize.value
                     with(density) {
                         TextViewCompat.setLineHeight(view, style.lineHeight.roundToPx())
-                        view.setPadding(16.dp.roundToPx(), 17.dp.roundToPx(), 16.dp.roundToPx(), 17.dp.roundToPx())
-                        view.minHeight = 56.dp.roundToPx()
+                        // A little more above than below: the line's extra height sits above the letters, which then look too high.
+                        view.setPadding(startPadding.roundToPx(), 14.5.dp.roundToPx(), 12.dp.roundToPx(), 11.5.dp.roundToPx())
+                        view.minHeight = 48.dp.roundToPx()
                     }
                     view.placeholder = placeholder
                     view.locked = locked

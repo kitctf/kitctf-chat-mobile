@@ -106,6 +106,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.Dp
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
@@ -1153,6 +1155,11 @@ private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionS
     // The pickers live here rather than in the attach sheet, which closes while they're open.
     val context = LocalContext.current
     var attaching by remember { mutableStateOf(false) }
+    var pickingEmoji by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    val density = LocalDensity.current
+    val keyboard = WindowInsets.ime
+    val scope = rememberCoroutineScope()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
         chat.attach(target, it)
     }
@@ -1200,6 +1207,23 @@ private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionS
     var input by remember { mutableStateOf<MessageEditText?>(null) }
     LaunchedEffect(editing?.post?.id) {
         if (editing != null) input?.type()
+    }
+    // The sheet takes the keyboard with it and waits until it is gone, as for the sheets over the messages.
+    val openEmojiPicker = {
+        focusManager.clearFocus()
+        scope.launch {
+            withTimeoutOrNull(1_000) { snapshotFlow { keyboard.getBottom(density) }.first { it == 0 } }
+            pickingEmoji = true
+        }
+        Unit
+    }
+    if (pickingEmoji) EmojiPicker(chat.recentEmoji, onDismiss = { pickingEmoji = false }) { name ->
+        pickingEmoji = false
+        chat.useEmoji(name)
+        val edit = insertEmoji(value.text, value.selection.min, value.selection.max, name)
+        field = TextFieldValue(edit.text, TextRange(edit.cursor))
+        setText(edit.text)
+        input?.type()
     }
     // The message being answered, which the answer will quote; an edit has no use for one.
     val quoted = if (editing == null) chat.quoting(target) else null
@@ -1293,9 +1317,13 @@ private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionS
             SideEffect { slot.content = suggestions }
             DisposableEffect(slot) { onDispose { slot.content = null } }
             val canSend = !locked && (text.isNotBlank() || (if (editing != null) editing.post.files else draft.files).isNotEmpty())
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(Modifier.weight(1f), shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.bubble) {
                     Row(verticalAlignment = Alignment.Bottom) {
+                        // On the left, inside the field, where messengers have it.
+                        FieldButton(onClick = openEmojiPicker, enabled = !locked) {
+                            Icon(AppIcons.Emoji, "Add an emoji", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         // A new field for another conversation, without the last one's text to undo.
                         key(target.key) {
                             MessageField(
@@ -1309,12 +1337,12 @@ private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionS
                                 locked = locked,
                                 onView = { input = it },
                                 modifier = Modifier.weight(1f),
+                                startPadding = 0.dp,
                             )
                         }
-                        if (chat.attachmentsAllowed && editing == null) IconButton(
+                        if (chat.attachmentsAllowed && editing == null) FieldButton(
                             onClick = { attaching = true },
                             enabled = !draft.sending && draft.files.size < 5,
-                            modifier = Modifier.padding(bottom = 4.dp, end = 4.dp),
                         ) { Icon(AppIcons.Attach, "Attach files", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                 }
@@ -1322,7 +1350,7 @@ private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionS
                     onClick = { if (editing != null) chat.saveEdit(target) else chat.send(target) },
                     enabled = canSend,
                     // As tall as the field while it holds one line, and level with its last line as it grows.
-                    modifier = Modifier.size(56.dp),
+                    modifier = Modifier.size(48.dp),
                     // Both colours, not just the disabled ones: left out, the arrow takes the text colour around
                     // it rather than the one that goes on red.
                     colors = IconButtonDefaults.filledIconButtonColors(
@@ -1339,6 +1367,17 @@ private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionS
                 }
             }
         }
+    }
+}
+
+/**
+ * A button inside the message field, a little narrower than the usual 48dp so that the text can sit close to it, and
+ * as tall as a line of the field.
+ */
+@Composable
+private fun FieldButton(onClick: () -> Unit, enabled: Boolean, content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(width = 44.dp, height = 48.dp), content = content)
     }
 }
 

@@ -1522,7 +1522,7 @@ internal class ChatController(
     }
 
     /** Counts a use of [emoji] the way Mattermost does, so recent emojis match across devices. */
-    private fun useEmoji(emoji: String) {
+    fun useEmoji(emoji: String) {
         val count = recentUsage.firstOrNull { it.first == emoji }?.second ?: 0
         recentUsage = (recentUsage.filter { it.first != emoji } + (emoji to count + 1)).takeLast(27)
             .sortedBy { it.second }

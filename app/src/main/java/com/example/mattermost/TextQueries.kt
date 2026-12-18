@@ -84,6 +84,14 @@ internal fun completeEmoji(text: String, query: EmojiQuery, name: String): TextE
     return TextEdit(text.substring(0, query.start) + inserted + rest, query.start + inserted.length)
 }
 
+/** [text] with `:name: ` in place of the selection from [start] to [end], and the cursor after it. */
+internal fun insertEmoji(text: String, start: Int, end: Int, name: String): TextEdit {
+    val before = text.substring(0, start)
+    val inserted = (if (before.isEmpty() || before.last().isWhitespace()) "" else " ") + ":$name: "
+    val rest = text.substring(end).let { if (it.startsWith(" ")) it.substring(1) else it }
+    return TextEdit(before + inserted + rest, before.length + inserted.length)
+}
+
 private val searchModifiers = listOf("from:", "in:", "on:", "before:", "after:", "-")
 
 /** The words of a Mattermost search query that match message text, without modifiers like `from:`. */

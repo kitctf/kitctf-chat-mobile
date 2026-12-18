@@ -67,6 +67,16 @@ class TextQueriesTest {
     }
 
     @Test
+    fun insertsAnEmojiFromThePickerAtTheCursor() {
+        assertEquals(TextEdit(":smile: ", 8), insertEmoji("", 0, 0, "smile"))
+        // A space keeps it from sticking to the word before, and none is doubled before the next word.
+        assertEquals(TextEdit("hi :smile: there", 11), insertEmoji("hi there", 2, 2, "smile"))
+        assertEquals(TextEdit("hi :smile: there", 11), insertEmoji("hi there", 3, 3, "smile"))
+        // It replaces what is selected.
+        assertEquals(TextEdit("a :smile: c", 10), insertEmoji("a bb c", 2, 4, "smile"))
+    }
+
+    @Test
     fun recognisesPermalinksToTheServer() {
         val id = "5oausotmgiyfibhq1jsi6pzogo"
         val post = ServerLink.Post(id)

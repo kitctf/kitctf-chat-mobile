@@ -2,6 +2,8 @@ package com.example.mattermost
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.isDisplayed
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -24,6 +26,18 @@ import org.junit.Test
 
 @MediumTest
 class ComposerExtrasUiTest : WorkspaceTestCase() {
+    @Test
+    fun theEmojiButtonInsertsTheChosenEmojiAtTheCursor() {
+        launchWorkspace()
+        openAlpha()
+        val composer = onView(isAssignableFrom(MessageEditText::class.java))
+        composer.perform(click(), typeText("hi"))
+        compose.onNodeWithContentDescription("Add an emoji").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(":grinning:").fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithContentDescription(":grinning:").onFirst().performClick()
+        composer.check(matches(withText("hi :grinning: ")))
+    }
+
     @Test
     fun serverCommandSuggestionCompletesAndExecutesInChannel() {
         val lookup = AtomicReference<HttpUrl>()
