@@ -112,4 +112,34 @@ class QuoteImageUiTest : WorkspaceTestCase() {
         compose.waitUntil(10_000) { compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("Image")).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Image").assertIsDisplayed()
     }
+
+    @Test
+    fun aTallPictureDoesNotCoverTheFieldsAboveIt() {
+        val bytes = png()
+        var base = ""
+        launchWorkspace(respond = { request ->
+            when (request.requestUrl?.encodedPath) {
+                "/api/v4/channels/alpha/posts" -> {
+                    val url = "$base/tall.png"
+                    val fields = JSONArray()
+                        .put(JSONObject().put("title", "Witnesses").put("value", "*No witnesses provided*").put("short", true))
+                        .put(JSONObject().put("title", "View Sticker").put("value", "[kithub](https://example.com/s/1)").put("short", true))
+                    val card = JSONObject().put("title", "New Sticker Placement").put("fields", fields).put("image_url", url)
+                    val post = JSONObject().put("id", "bot").put("channel_id", "alpha").put("user_id", "tester").put("message", "")
+                        .put("create_at", 1_760_000_000_000L)
+                        .put("props", JSONObject().put("attachments", JSONArray().put(card)))
+                        .put("metadata", JSONObject().put("images", JSONObject().put(url, JSONObject().put("width", 3024).put("height", 4032))))
+                    MockResponse().setBody("""{"order":["bot"],"posts":{"bot":$post}}""")
+                }
+                "/tall.png" -> MockResponse().setHeader("Content-Type", "image/png").setBody(Buffer().write(bytes))
+                else -> null
+            }
+        }).also { base = it.session.server.address.url }
+        waitForText("Alpha")
+        compose.onNodeWithText("Alpha").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("Image")).fetchSemanticsNodes().isNotEmpty() }
+        val values = compose.onNodeWithText("No witnesses provided", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val picture = compose.onNodeWithContentDescription("Image").fetchSemanticsNode().boundsInRoot
+        assertTrue("The picture ($picture) starts above the end of the fields ($values)", picture.top >= values.bottom - 1f)
+    }
 }

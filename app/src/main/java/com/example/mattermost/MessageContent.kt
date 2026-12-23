@@ -55,6 +55,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -501,45 +502,46 @@ internal fun WebhookCard(
             color = MaterialTheme.colorScheme.inset,
             shape = MaterialTheme.shapes.medium,
         ) {
-            Row(Modifier.height(IntrinsicSize.Min)) {
-                Box(Modifier.width(4.dp).fillMaxHeight().background(cardColor(card.color) ?: MaterialTheme.colorScheme.primary))
-                Column(
-                    Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            if (card.author.isNotBlank()) Text(
-                                card.author,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            // The bar is drawn behind the content, as sizing it to the content would measure what it holds twice.
+            val accent = cardColor(card.color) ?: MaterialTheme.colorScheme.primary
+            Column(
+                Modifier.fillMaxWidth()
+                    .drawBehind { drawRect(accent, size = androidx.compose.ui.geometry.Size(4.dp.toPx(), size.height)) }
+                    .padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (card.author.isNotBlank()) Text(
+                            card.author,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (card.title.isNotBlank()) {
+                            val link = card.titleLink.takeIf { it.isNotBlank() }
+                            Text(
+                                card.title,
+                                if (link == null) Modifier else Modifier.clickable { links.open(link) },
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (link == null) Color.Unspecified else MaterialTheme.colorScheme.primary,
                             )
-                            if (card.title.isNotBlank()) {
-                                val link = card.titleLink.takeIf { it.isNotBlank() }
-                                Text(
-                                    card.title,
-                                    if (link == null) Modifier else Modifier.clickable { links.open(link) },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = if (link == null) Color.Unspecified else MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                            if (card.text.isNotBlank()) MarkdownMessage(card.text, selectable = false)
                         }
-                        if (card.thumb.isNotBlank()) Box(Modifier.width(64.dp)) { showImage(card.thumb, true) }
+                        if (card.text.isNotBlank()) MarkdownMessage(card.text, selectable = false)
                     }
-                    for (row in cardRows(card.fields)) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        for (field in row) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            if (field.title.isNotBlank()) Text(field.title, style = MaterialTheme.typography.labelLarge)
-                            if (field.value.isNotBlank()) MarkdownMessage(field.value, selectable = false)
-                        }
-                    }
-                    if (card.image.isNotBlank()) showImage(card.image, false)
-                    if (card.footer.isNotBlank()) Text(
-                        card.footer,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (card.thumb.isNotBlank()) Box(Modifier.width(64.dp)) { showImage(card.thumb, true) }
                 }
+                for (row in cardRows(card.fields)) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    for (field in row) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        if (field.title.isNotBlank()) Text(field.title, style = MaterialTheme.typography.labelLarge)
+                        if (field.value.isNotBlank()) MarkdownMessage(field.value, selectable = false)
+                    }
+                }
+                if (card.image.isNotBlank()) showImage(card.image, false)
+                if (card.footer.isNotBlank()) Text(
+                    card.footer,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
         if (card.actions.isNotEmpty()) androidx.compose.foundation.layout.FlowRow(

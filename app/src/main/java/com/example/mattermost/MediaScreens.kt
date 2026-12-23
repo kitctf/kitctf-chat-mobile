@@ -5,7 +5,10 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.sign
 import androidx.compose.ui.platform.LocalDensity
 import android.text.format.DateUtils
@@ -128,8 +131,15 @@ internal fun WebImageTile(chat: ChatController, image: WebImage, onOpen: () -> U
     // As wide as the message allows, in the picture's shape within limits; a box of a photo's height if unknown.
     val ratio = if (image.width > 0 && image.height > 0) (image.width.toFloat() / image.height).coerceIn(.6f, 2.5f) else null
     Box(
-        Modifier.heightIn(max = 280.dp).fillMaxWidth()
-            .then(if (ratio != null) Modifier.aspectRatio(ratio) else Modifier.height(200.dp))
+        // Sized here rather than by aspectRatio, which lets a tall picture past the height limit and over what follows.
+        Modifier.fillMaxWidth()
+            .layout { measurable, constraints ->
+                val width = constraints.maxWidth
+                val limit = 280.dp.roundToPx()
+                val height = if (ratio != null) minOf((width / ratio).roundToInt(), limit) else 200.dp.roundToPx()
+                val placeable = measurable.measure(Constraints.fixed(width, height))
+                layout(width, height) { placeable.place(0, 0) }
+            }
             .clip(MaterialTheme.shapes.medium)
             .background(MaterialTheme.colorScheme.inset)
             .clickable(onClickLabel = "View image", onClick = onOpen),
