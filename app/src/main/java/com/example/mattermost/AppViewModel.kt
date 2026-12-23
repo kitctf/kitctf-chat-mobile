@@ -41,7 +41,7 @@ internal class AppViewModel(
     // One message at a time, so that a notification lists them in the order they came.
     @OptIn(ExperimentalCoroutinesApi::class)
     private val notifying = Dispatchers.IO.limitedParallelism(1)
-    private val store = SessionStore(application, BuildConfig.DEBUG)
+    private val store = SessionStore(application, BuildConfig.LOCAL_DEV)
     private var session: Session? = null
     private var person: Person? = null
     private var workspaceLoading = false
@@ -125,14 +125,14 @@ internal class AppViewModel(
     private suspend fun inheritSession(): Pair<Session, Person>? {
         val context = getApplication<Application>()
         if (LegacySession.settled(context)) return null
-        val found = io { LegacySession.read(context, BuildConfig.DEBUG, ServerAddress.parse(BuildConfig.DEFAULT_SERVER, BuildConfig.DEBUG).url) }
+        val found = io { LegacySession.read(context, BuildConfig.LOCAL_DEV, ServerAddress.parse(BuildConfig.DEFAULT_SERVER, BuildConfig.LOCAL_DEV).url) }
             .getOrNull().orEmpty()
         if (found.isEmpty()) {
             finishLegacy(context, found)
             return null
         }
         for (old in found) {
-            val address = runCatching { ServerAddress.parse(old.serverUrl, BuildConfig.DEBUG) }.getOrNull() ?: continue
+            val address = runCatching { ServerAddress.parse(old.serverUrl, BuildConfig.LOCAL_DEV) }.getOrNull() ?: continue
             val result = io {
                 val server = runCatching { api.connect(address) }.getOrDefault(Server(address, address.host))
                 val candidate = Session(server, old.token)
@@ -167,7 +167,7 @@ internal class AppViewModel(
     fun connect() {
         val current = screen as? Screen.Connecting ?: return
         if (current.busy) return
-        val address = runCatching { ServerAddress.parse(current.address, BuildConfig.DEBUG) }.getOrNull()
+        val address = runCatching { ServerAddress.parse(current.address, BuildConfig.LOCAL_DEV) }.getOrNull()
         if (address == null) {
             screen = current.copy(error = "Enter a valid HTTPS server address.")
             return
@@ -207,7 +207,7 @@ internal class AppViewModel(
         if (callback.buildUpon().clearQuery().fragment(null).build().toString() != SSO_CALLBACK) return
 
         val server = callback.getQueryParameter("srv")?.let {
-            runCatching { ServerAddress.parse(it, BuildConfig.DEBUG) }.getOrNull()
+            runCatching { ServerAddress.parse(it, BuildConfig.LOCAL_DEV) }.getOrNull()
         }
         val token = callback.getQueryParameter("MMAUTHTOKEN")
         if (server?.url != current.server.address.url || token.isNullOrBlank() ||

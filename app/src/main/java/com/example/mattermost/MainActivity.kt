@@ -47,7 +47,7 @@ class MainActivity : ComponentActivity() {
 
     /** Asks once for the permission to show notifications, when the user is signed in and has seen the app. */
     private fun askForNotifications() {
-        if (!Push.available && !BuildConfig.DEBUG) return
+        if (!Push.available && !BuildConfig.LOCAL_DEV) return
         val store = PushStore(this)
         if (store.askedPermission || !Push.needsPermission(this)) return
         lifecycleScope.launch {

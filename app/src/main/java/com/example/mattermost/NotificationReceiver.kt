@@ -14,7 +14,7 @@ internal class NotificationReceiver : BroadcastReceiver() {
         val pending = goAsync()
         thread {
             try {
-                val session = SessionStore(context, BuildConfig.DEBUG).load()
+                val session = SessionStore(context, BuildConfig.LOCAL_DEV).load()
                 val api = MattermostApi()
                 when (intent.action) {
                     Notifier.ACTION_REPLY -> {

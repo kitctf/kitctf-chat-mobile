@@ -81,7 +81,7 @@ internal fun SettingsScreen(model: AppViewModel, chat: ChatController?, username
                 ) { openLinkSettings(context) }
             }
             SettingsGroup("Notifications") {
-                val registers = Push.available || BuildConfig.DEBUG
+                val registers = Push.available || BuildConfig.LOCAL_DEV
                 if (chat != null) {
                     SettingRow(AppIcons.Mention, "Notify me about", "Messages, mentions and threads") {
                         choosingNotifications = true

@@ -9,7 +9,7 @@ import android.util.Log
 internal class PushService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
         PushStore(this).token = token
-        val session = SessionStore(this, BuildConfig.DEBUG).load() ?: return
+        val session = SessionStore(this, BuildConfig.LOCAL_DEV).load() ?: return
         runCatching { Push.sync(this, MattermostApi(), session) }
     }
 
@@ -23,7 +23,7 @@ private const val TAG = "Push"
 internal object PushHandler {
     /** Acknowledges the push notification [data] to the server and shows it. Blocks, so not on the main thread. */
     fun handle(context: Context, data: Map<String, String>) {
-        val session = SessionStore(context, BuildConfig.DEBUG).load()
+        val session = SessionStore(context, BuildConfig.LOCAL_DEV).load()
         if (session == null) {
             Log.i(TAG, "Dropped a push notification: not signed in")
             return

@@ -25,6 +25,9 @@ android {
         versionCode = 10_000_000 + (git("rev-list", "--count", "HEAD")?.toIntOrNull() ?: 1)
         versionName = "0.1.0-" + (git("rev-parse", "--short", "HEAD") ?: "unknown")
         buildConfigField("String", "DEFAULT_SERVER", "\"https://chat.kitctf.de\"")
+        // A build for trying changes against a local server: it may use plain HTTP to localhost and registers for
+        // push without Firebase. Not the same as being debuggable, which the debug build no longer is.
+        buildConfigField("boolean", "LOCAL_DEV", "false")
         // The Firebase project that delivers push notifications. The default is Mattermost's own, whose public
         // values are in its mobile app's google-services.json, so that the hosted push proxy, which sends with
         // that project's credentials, reaches this app too. Mattermost has rotated the key before; when new
@@ -87,6 +90,7 @@ android {
             // A separate app, so that a debug build installs next to the real one and has its own sign-in.
             applicationIdSuffix = ".debug"
             buildConfigField("String", "DEFAULT_SERVER", "\"http://localhost:8065\"")
+            buildConfigField("boolean", "LOCAL_DEV", "true")
             // A debuggable app runs several times slower (every frame janks); this build is for trying changes, so it is not.
             isDebuggable = false
         }
