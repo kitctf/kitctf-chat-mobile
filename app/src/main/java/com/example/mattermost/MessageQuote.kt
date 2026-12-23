@@ -90,8 +90,11 @@ internal fun QuoteCard(chat: ChatController, quote: PostQuote) {
                     )
                 }
                 if (text.isNotBlank()) Text(text, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                if (quote.files > 0) Text(
-                    if (quote.files == 1) "1 attachment" else "${quote.files} attachments",
+                quote.image?.let { QuoteImage(chat, it) }
+                // The picture stands for the one attachment that it is.
+                val others = quote.files - if (quote.image is FileInfo) 1 else 0
+                if (others > 0) Text(
+                    if (others == 1) "1 attachment" else "$others attachments",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

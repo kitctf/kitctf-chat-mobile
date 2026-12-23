@@ -932,7 +932,11 @@ private fun MessageRow(
                                 }
                                 post.preview?.let { LinkPreviewCard(chat, it) { image -> chat.openImage(image, post) } }
                                 post.cards.forEach { card ->
-                                    WebhookCard(card, busy = chat.actionRunning == post.id) { action, option ->
+                                    WebhookCard(card, busy = chat.actionRunning == post.id, showImage = { url, thumb ->
+                                        val image = post.images[url] ?: WebImage(url)
+                                        if (thumb) WebThumbnail(chat, image) { chat.openImage(image, post) }
+                                        else WebImageTile(chat, image) { chat.openImage(image, post) }
+                                    }) { action, option ->
                                         chat.runAction(post, action, option)
                                     }
                                 }

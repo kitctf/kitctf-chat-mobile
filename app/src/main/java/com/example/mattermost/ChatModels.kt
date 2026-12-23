@@ -92,6 +92,8 @@ internal data class PostQuote(
     val text: String,
     val created: Long,
     val files: Int,
+    /** The first picture in it: one of its files, or else one from the web. */
+    val image: Viewable? = null,
 )
 
 /**
@@ -126,9 +128,24 @@ internal data class Reaction(val userId: String, val emoji: String)
 internal data class MessageCard(
     val title: String,
     val text: String,
-    val fields: List<Pair<String, String>>,
+    val fields: List<CardField>,
     val actions: List<CardAction> = emptyList(),
+    /** The picture the card shows below its text, by URL. */
+    val image: String = "",
+    /** The colour of the bar beside it: "#rrggbb", or "good", "warning" or "danger". */
+    val color: String = "",
+    val author: String = "",
+    /** Where the title leads, if it is a link. */
+    val titleLink: String = "",
+    /** Text above the card, outside it. */
+    val pretext: String = "",
+    val footer: String = "",
+    /** A small picture beside the text, by URL. */
+    val thumb: String = "",
 )
+
+/** A heading and a value on a card; [short] ones can share a row with another. */
+internal data class CardField(val title: String, val value: String, val short: Boolean)
 
 /**
  * A button, or a menu of [options] as (label, value), that an integration put on a message. A message only this

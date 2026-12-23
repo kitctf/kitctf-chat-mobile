@@ -486,18 +486,59 @@ private fun Node.children(): Sequence<Node> = generateSequence(firstChild) { it.
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-internal fun WebhookCard(card: MessageCard, busy: Boolean = false, onAction: ((CardAction, String?) -> Unit)? = null) {
+internal fun WebhookCard(
+    card: MessageCard,
+    busy: Boolean = false,
+    showImage: @Composable (url: String, thumb: Boolean) -> Unit = { _, _ -> },
+    onAction: ((CardAction, String?) -> Unit)? = null,
+) {
+    val links = Links(LocalLinkHandler.current, LocalUriHandler.current)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (card.title.isNotBlank() || card.text.isNotBlank() || card.fields.isNotEmpty()) Surface(
+        if (card.pretext.isNotBlank()) MarkdownMessage(card.pretext, selectable = false)
+        val body = card.title.isNotBlank() || card.text.isNotBlank() || card.fields.isNotEmpty() ||
+            card.image.isNotBlank() || card.author.isNotBlank() || card.footer.isNotBlank()
+        if (body) Surface(
             color = MaterialTheme.colorScheme.inset,
-            shape = MaterialTheme.shapes.small,
+            shape = MaterialTheme.shapes.medium,
         ) {
-            Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (card.title.isNotBlank()) Text(card.title, style = MaterialTheme.typography.titleSmall)
-                if (card.text.isNotBlank()) MarkdownMessage(card.text, selectable = false)
-                for ((title, value) in card.fields) {
-                    if (title.isNotBlank()) Text(title, style = MaterialTheme.typography.labelLarge)
-                    if (value.isNotBlank()) MarkdownMessage(value, selectable = false)
+            Row(Modifier.height(IntrinsicSize.Min)) {
+                Box(Modifier.width(4.dp).fillMaxHeight().background(cardColor(card.color) ?: MaterialTheme.colorScheme.primary))
+                Column(
+                    Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (card.author.isNotBlank()) Text(
+                                card.author,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (card.title.isNotBlank()) {
+                                val link = card.titleLink.takeIf { it.isNotBlank() }
+                                Text(
+                                    card.title,
+                                    if (link == null) Modifier else Modifier.clickable { links.open(link) },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (link == null) Color.Unspecified else MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            if (card.text.isNotBlank()) MarkdownMessage(card.text, selectable = false)
+                        }
+                        if (card.thumb.isNotBlank()) Box(Modifier.width(64.dp)) { showImage(card.thumb, true) }
+                    }
+                    for (row in cardRows(card.fields)) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        for (field in row) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            if (field.title.isNotBlank()) Text(field.title, style = MaterialTheme.typography.labelLarge)
+                            if (field.value.isNotBlank()) MarkdownMessage(field.value, selectable = false)
+                        }
+                    }
+                    if (card.image.isNotBlank()) showImage(card.image, false)
+                    if (card.footer.isNotBlank()) Text(
+                        card.footer,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }
@@ -675,4 +716,29 @@ internal fun isOnlyEmoji(message: String, known: (String) -> Boolean): Boolean {
         }
     }
     return count in 1..LARGE_EMOJI_LIMIT && !halfFlag
+}
+
+/** A card's [fields] in rows: short ones go two to a row, the others alone. */
+internal fun cardRows(fields: List<CardField>): List<List<CardField>> {
+    val rows = mutableListOf<MutableList<CardField>>()
+    for (field in fields) {
+        val last = rows.lastOrNull()
+        if (field.short && last != null && last.size < 2 && last.all { it.short }) last += field else rows += mutableListOf(field)
+    }
+    return rows
+}
+
+/** The colour an integration gave its card, or null if it gave none or one that isn't a colour. */
+internal fun cardColor(value: String): Color? = when (val name = value.trim().lowercase()) {
+    "good" -> Color(0xFF2E9E50)
+    "warning" -> Color(0xFFE0A100)
+    "danger" -> Color(0xFFD24B4E)
+    else -> if (name.startsWith("#")) hexColor(name.drop(1)) else null
+}
+
+private fun hexColor(hex: String): Color? {
+    // "f80" means "ff8800".
+    val full = if (hex.length == 3) hex.map { "$it$it" }.joinToString("") else hex
+    val value = full.takeIf { it.length == 6 }?.toLongOrNull(16) ?: return null
+    return Color(0xFF000000 or value)
 }

@@ -1309,7 +1309,7 @@ internal class MattermostApi {
         val override = props?.optString("override_username").orEmpty().takeIf { webhook }
         val cards = props?.optJSONArray("attachments")?.objects { card ->
             val fields = card.optJSONArray("fields")?.objects {
-                it.optString("title") to it.optString("value")
+                CardField(it.optString("title"), it.optString("value"), it.optBoolean("short"))
             }.orEmpty()
             val actions = card.optJSONArray("actions")?.objects { action ->
                 CardAction(
@@ -1324,23 +1324,16 @@ internal class MattermostApi {
                     disabled = action.optBoolean("disabled") || action.optString("data_source").isNotBlank(),
                 )
             }?.filter { it.id.isNotBlank() }.orEmpty()
-            MessageCard(card.optString("title"), card.optString("text", card.optString("fallback")), fields, actions)
+            MessageCard(card.optString("title"), card.optString("text", card.optString("fallback")), fields, actions,
+                image = card.optString("image_url"), color = card.optString("color"), author = card.optString("author_name"),
+                titleLink = card.optString("title_link"), pretext = card.optString("pretext"),
+                footer = card.optString("footer"), thumb = card.optString("thumb_url"))
         }.orEmpty()
         val reactions = row.optJSONObject("metadata")?.optJSONArray("reactions")?.objects {
             Reaction(it.getString("user_id"), it.getString("emoji_name"))
         }.orEmpty()
         val metadata = row.optJSONObject("metadata")
-        val images = metadata?.optJSONObject("images")?.let { all ->
-            all.keys().asSequence().associateWith { url ->
-                val image = all.optJSONObject(url)
-                WebImage(
-                    url,
-                    width = image?.optInt("width") ?: 0,
-                    height = image?.optInt("height") ?: 0,
-                    animated = (image?.optInt("frame_count") ?: 0) > 1,
-                )
-            }
-        }.orEmpty()
+        val images = webImages(row).associateBy { it.url }
         val preview = metadata?.optJSONArray("embeds")?.objects { linkPreview(it, images) }?.firstNotNullOfOrNull { it }
         val quote = metadata?.optJSONArray("embeds")?.objects(::quote)?.firstNotNullOfOrNull { it }
         val type = row.optString("type")
@@ -1380,21 +1373,47 @@ internal class MattermostApi {
         val id = post.optString("id").ifBlank { data.optString("post_id") }.takeIf { it.isNotBlank() } ?: return null
         val type = data.optString("channel_type")
         val name = data.optString("channel_display_name")
-        val authorId = post.optString("user_id")
+        val ownerId = post.optString("user_id")
+        // An integration posts as the user who made it, under a name of its own, so neither name nor picture is theirs.
+        val props = post.optJSONObject("props")
+        val integration = props?.optBoolean("from_webhook") == true
+        val override = props?.optString("override_username")?.takeIf { integration && it.isNotBlank() }
         return PostQuote(
             postId = id,
-            author = names[authorId].orEmpty(),
-            authorId = authorId,
+            author = override ?: names[ownerId].orEmpty(),
+            authorId = if (integration) "" else ownerId,
             channel = when {
                 type == "D" || type == "G" -> name.ifBlank { "a direct message" }
                 name.isNotBlank() -> "#$name"
                 else -> ""
             },
-            text = post.optString("message"),
+            text = post.optString("message").ifBlank { attachmentText(props) },
             created = post.optLong("create_at"),
             files = post.optJSONObject("metadata")?.optJSONArray("files")?.length() ?: 0,
+            image = files(post).firstOrNull { it.isVisual } ?: webImages(post).firstOrNull(),
         )
     }
+
+    /** What an integration's first card says, for a message that is only that: its title, then its text. */
+    private fun attachmentText(props: JSONObject?): String {
+        val card = props?.optJSONArray("attachments")?.optJSONObject(0) ?: return ""
+        return listOf("title", "text").map { card.optString(it) }.filter { it.isNotBlank() }
+            .joinToString("\n").ifBlank { card.optString("fallback") }
+    }
+
+    /** The pictures from the web that [row] links to or shows, which the server has measured. */
+    private fun webImages(row: JSONObject): List<WebImage> =
+        row.optJSONObject("metadata")?.optJSONObject("images")?.let { all ->
+            all.keys().asSequence().map { url ->
+                val image = all.optJSONObject(url)
+                WebImage(
+                    url,
+                    width = image?.optInt("width") ?: 0,
+                    height = image?.optInt("height") ?: 0,
+                    animated = (image?.optInt("frame_count") ?: 0) > 1,
+                )
+            }.toList()
+        }.orEmpty()
 
     /**
      * Makes [rows] ready for [quote]: adds the quote of a message that a reply says it answers where the server

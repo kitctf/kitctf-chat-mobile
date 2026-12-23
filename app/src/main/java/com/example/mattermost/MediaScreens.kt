@@ -147,6 +147,36 @@ internal fun WebImageTile(chat: ChatController, image: WebImage, onOpen: () -> U
     }
 }
 
+/** A small square of a picture from the web, beside a card's text. */
+@Composable
+internal fun WebThumbnail(chat: ChatController, image: WebImage, onOpen: () -> Unit) {
+    Box(
+        Modifier.size(64.dp).clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.surface)
+            .clickable(onClickLabel = "View image", onClick = onOpen),
+        contentAlignment = Alignment.Center,
+    ) { MediaImage(chat, image, preview = true, modifier = Modifier.fillMaxSize()) }
+}
+
+/** A picture in a quote of a message: a strip of it, cropped, in which a tap does what a tap on the quote does. */
+@Composable
+internal fun QuoteImage(chat: ChatController, image: Viewable) {
+    val moving = image is WebImage && image.animated || image is FileInfo && image.mime == "image/gif"
+    Box(
+        Modifier.fillMaxWidth().height(150.dp).clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.surface),
+        contentAlignment = Alignment.Center,
+    ) {
+        MediaImage(chat, image, preview = true, modifier = Modifier.fillMaxSize())
+        if (moving) Text(
+            "GIF",
+            Modifier.align(Alignment.BottomStart).padding(6.dp)
+                .background(Color.Black.copy(alpha = .55f), MaterialTheme.shapes.extraSmall)
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+            color = Color.White,
+            style = MaterialTheme.typography.labelSmall,
+        )
+    }
+}
+
 /** The server's preview of a link: the page's site, title, description and picture, or only a picture. */
 @Composable
 internal fun LinkPreviewCard(chat: ChatController, preview: LinkPreview, onOpenImage: (WebImage) -> Unit) {
