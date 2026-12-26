@@ -1,6 +1,7 @@
 package com.example.mattermost
 
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Rect
 import android.text.Editable
 import android.text.InputFilter
@@ -160,6 +161,24 @@ internal class MessageEditText(context: Context) : EditText(context) {
     override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
         super.onFocusChanged(focused, direction, previouslyFocusedRect)
         if (!focused) keyboard.hideSoftInputFromWindow(windowToken, 0)
+    }
+
+    /**
+     * Past six lines the field scrolls inside itself. Deleting text shortens it, but the view keeps the offset it had
+     * and shows the text pushed up with empty space below, until the next layout. Pulls the offset back before drawing.
+     */
+    override fun onDraw(canvas: Canvas) {
+        val layout = layout
+        if (layout != null) {
+            val visible = height - compoundPaddingTop - compoundPaddingBottom
+            val most = (layout.height - visible).coerceAtLeast(0)
+            if (scrollY > most) {
+                val excess = scrollY - most
+                scrollTo(scrollX, most)
+                canvas.translate(0f, excess.toFloat())
+            }
+        }
+        super.onDraw(canvas)
     }
 
     private fun report() {
