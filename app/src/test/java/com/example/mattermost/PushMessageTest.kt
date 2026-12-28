@@ -73,6 +73,14 @@ class PushMessageTest {
         assertEquals("hi", PushMessage.withoutSender(" hi ", ""))
     }
 
+    @Test
+    fun knowsWhenAnIntegrationPosted() {
+        assertTrue(PushMessage.parse(mapOf("sender_id" to "owner", "from_webhook" to "true")).webhook)
+        assertTrue(PushMessage.parse(mapOf("sender_id" to "owner", "override_username" to "kithub")).webhook)
+        assertFalse(PushMessage.parse(mapOf("sender_id" to "alice", "sender_name" to "alice")).webhook)
+        assertTrue(PushMessage(type = "message", senderId = "owner").withAck(mapOf("from_webhook" to "true")).webhook)
+    }
+
     private fun token(ackId: String, device: String, expires: Long? = null, tamper: Boolean = false): Pair<String, String> {
         val pair = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
         val url = Base64.getUrlEncoder().withoutPadding()

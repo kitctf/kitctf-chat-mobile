@@ -90,9 +90,11 @@ internal object Notifier {
         val title = push.title
         style.conversationTitle = title.takeIf { !direct }
         style.isGroupConversation = !direct
-        val avatar = push.senderId.takeIf { it.isNotBlank() }?.let { api.notificationImage(session, it) }?.let(::circle)
+        // An integration posts as the user who made it, but under a name of its own, so the picture isn't theirs.
+        val avatar = push.senderId.takeIf { it.isNotBlank() && !push.webhook }
+            ?.let { api.notificationImage(session, it) }?.let(::circle)
         val sender = Person.Builder()
-            .setKey(push.senderId.ifBlank { push.senderName })
+            .setKey(if (push.webhook) push.senderName else push.senderId.ifBlank { push.senderName })
             .setName(push.senderName.ifBlank { push.title })
             .apply { avatar?.let { setIcon(IconCompat.createWithBitmap(it)) } }
             .build()

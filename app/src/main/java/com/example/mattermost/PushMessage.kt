@@ -26,6 +26,8 @@ internal data class PushMessage(
     val idLoaded: Boolean = false,
     val signature: String? = null,
     val iconUrl: String = "",
+    /** Whether an integration posted it, which has a name but no picture of its own. */
+    val webhook: Boolean = false,
 ) {
     /** What the notification is about: the thread when the user follows threads and this is a reply, else the channel. */
     val conversation: String get() = if (threads && rootId.isNotBlank()) rootId else channelId
@@ -50,9 +52,10 @@ internal data class PushMessage(
         teamId = ack["team_id"] ?: teamId,
         channelName = ack["channel_name"] ?: channelName,
         senderId = ack["sender_id"] ?: senderId,
-        senderName = ack["sender_name"] ?: senderName,
+        senderName = ack["override_username"]?.takeIf { it.isNotBlank() } ?: ack["sender_name"] ?: senderName,
         message = ack["message"] ?: message,
         category = ack["category"] ?: category,
+        webhook = webhook || fromWebhook(ack),
     )
 
     companion object {
@@ -77,7 +80,12 @@ internal data class PushMessage(
             idLoaded = data["id_loaded"] == "true",
             signature = data["signature"],
             iconUrl = data["override_icon_url"].orEmpty(),
+            webhook = fromWebhook(data),
         )
+
+        /** Whether the server's [data] says that an integration posted: it sends the flag, and the name it posts as. */
+        private fun fromWebhook(data: Map<String, String>): Boolean =
+            data["from_webhook"] in setOf("true", "1") || !data["override_username"].isNullOrBlank()
 
         /** [message] without a leading "sender: ", which the server adds to messages in channels. */
         fun withoutSender(message: String, sender: String): String {

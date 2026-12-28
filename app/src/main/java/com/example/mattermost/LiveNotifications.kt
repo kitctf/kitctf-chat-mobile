@@ -60,6 +60,7 @@ internal fun LiveEvent.Posted.notification(sender: String): PushMessage {
         },
         senderId = senderId,
         senderName = sender,
+        webhook = webhook,
         message = message,
         category = PushMessage.CAN_REPLY,
         threads = reply,
