@@ -163,19 +163,34 @@ internal class MessageEditText(context: Context) : EditText(context) {
         if (!focused) keyboard.hideSoftInputFromWindow(windowToken, 0)
     }
 
+    /** Set when the cursor moved, until a frame has made sure that it shows. */
+    private var followCursor = false
+
     /**
-     * Past six lines the field scrolls inside itself. Deleting text shortens it, but the view keeps the offset it had
-     * and shows the text pushed up with empty space below, until the next layout. Pulls the offset back before drawing.
+     * Past six lines the field scrolls inside itself. Two things go wrong with that offset. Deleting text shortens it,
+     * but the view keeps the offset it had and shows the text pushed up with empty space below. And while typing
+     * quickly, with a new line after each line, the offset trails the cursor by a line until the next change. Both are
+     * put right here, before drawing: the offset is pulled back into range, and brought to the cursor after it moved.
      */
     override fun onDraw(canvas: Canvas) {
         val layout = layout
         if (layout != null) {
             val visible = height - compoundPaddingTop - compoundPaddingBottom
             val most = (layout.height - visible).coerceAtLeast(0)
-            if (scrollY > most) {
-                val excess = scrollY - most
-                scrollTo(scrollX, most)
-                canvas.translate(0f, excess.toFloat())
+            var target = scrollY.coerceAtMost(most)
+            if (followCursor && !isLayoutRequested && selectionEnd >= 0) {
+                followCursor = false
+                val line = layout.getLineForOffset(selectionEnd)
+                val top = layout.getLineTop(line)
+                val bottom = layout.getLineBottom(line)
+                if (bottom > target + visible) target = bottom - visible else if (top < target) target = top
+                target = target.coerceIn(0, most)
+            }
+            if (target != scrollY) {
+                val before = scrollY
+                scrollTo(scrollX, target)
+                // This frame is already set up for the old offset.
+                canvas.translate(0f, (before - target).toFloat())
             }
         }
         super.onDraw(canvas)
@@ -188,6 +203,7 @@ internal class MessageEditText(context: Context) : EditText(context) {
 
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
         super.onSelectionChanged(selStart, selEnd)
+        followCursor = true
         report()
     }
 
