@@ -6,7 +6,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// Each build says which commit it is, and counts up, so Android won't quietly replace a newer build with an older one.
+// Each build says which release it is and which commit, and counts up, so Android won't quietly replace a newer build
+// with an older one.
 fun git(vararg args: String): String? = runCatching {
     providers.exec { commandLine("git", *args) }.standardOutput.asText.get().trim()
 }.getOrNull()?.takeIf { it.isNotEmpty() }
@@ -23,7 +24,11 @@ android {
         // Above any version code the official Mattermost app has had, including its per-ABI builds (up to 8,000,000
         // plus its own number), so that this app can replace KITCTF Chat in place.
         versionCode = 10_000_000 + (git("rev-list", "--count", "HEAD")?.toIntOrNull() ?: 1)
-        versionName = "0.1.0-" + (git("rev-parse", "--short", "HEAD") ?: "unknown")
+        // The release's own version, the tag without its v, which is what Obtainium and Android's app info compare
+        // and show. Between tags it says how far on the build is, such as 0.1.44-3-gc2e5fcd.
+        versionName = (git("describe", "--tags", "--match", "v[0-9]*")?.removePrefix("v")
+            ?: "0.0.0-" + (git("rev-parse", "--short", "HEAD") ?: "unknown"))
+        buildConfigField("String", "COMMIT", "\"" + (git("rev-parse", "--short", "HEAD") ?: "unknown") + "\"")
         buildConfigField("String", "DEFAULT_SERVER", "\"https://chat.kitctf.de\"")
         // A build for trying changes against a local server: it may use plain HTTP to localhost and registers for
         // push without Firebase. Not the same as being debuggable, which the debug build no longer is.

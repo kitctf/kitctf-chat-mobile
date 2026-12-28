@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -40,7 +41,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 
@@ -64,6 +64,11 @@ internal fun SettingsScreen(model: AppViewModel, chat: ChatController?, username
     var editingProfile by rememberSaveable { mutableStateOf(false) }
     if (editingProfile && chat != null) {
         ProfileEditScreen(chat) { editingProfile = false }
+        return
+    }
+    var showingAbout by rememberSaveable { mutableStateOf(false) }
+    if (showingAbout) {
+        AboutScreen { showingAbout = false }
         return
     }
     val server = BuildConfig.DEFAULT_SERVER.substringAfter("://")
@@ -111,6 +116,9 @@ internal fun SettingsScreen(model: AppViewModel, chat: ChatController?, username
                     else Modifier.clickable(onClickLabel = "Edit profile") { editingProfile = true },
                 )
             }
+            SettingsGroup("About") {
+                SettingRow(AppIcons.Info, "About KITCTF Chat", "Version $appVersion") { showingAbout = true }
+            }
             // Apart from the rest and in the colour of a warning, since it ends the session.
             Button(
                 onClick = model::signOut,
@@ -123,13 +131,7 @@ internal fun SettingsScreen(model: AppViewModel, chat: ChatController?, username
                 Icon(AppIcons.Logout, null, Modifier.size(20.dp))
                 Text("Sign out", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.titleMedium)
             }
-            Text(
-                "Version ${BuildConfig.VERSION_NAME}",
-                Modifier.fillMaxWidth().padding(vertical = 16.dp),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
+            Spacer(Modifier.height(16.dp))
         }
     }
 }
@@ -151,7 +153,7 @@ internal fun SettingsGroup(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun SettingRow(icon: Painter, title: String, details: String, onClick: () -> Unit) {
+internal fun SettingRow(icon: Painter, title: String, details: String, onClick: () -> Unit) {
     ListItem(
         headlineContent = { Text(title) },
         supportingContent = { Text(details) },

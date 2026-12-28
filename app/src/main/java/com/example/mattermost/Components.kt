@@ -76,6 +76,7 @@ internal object AppIcons {
     val Reply: Painter @Composable get() = painterResource(R.drawable.ic_reply)
     val Copy: Painter @Composable get() = painterResource(R.drawable.ic_content_copy)
     val Link: Painter @Composable get() = painterResource(R.drawable.ic_link)
+    val Info: Painter @Composable get() = painterResource(R.drawable.ic_info)
     val Pin: Painter @Composable get() = painterResource(R.drawable.ic_push_pin)
     val MarkUnread: Painter @Composable get() = painterResource(R.drawable.ic_mark_chat_unread)
     val AddReaction: Painter @Composable get() = painterResource(R.drawable.ic_add_reaction)

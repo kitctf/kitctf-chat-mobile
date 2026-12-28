@@ -10,7 +10,7 @@ JAVA_HOME=/usr/lib/jvm/java-21-openjdk ANDROID_HOME=$HOME/Android/Sdk ./gradlew 
 
 ## Commits and releases
 
-Write commit subjects as [Conventional Commits](https://www.conventionalcommits.org). Create release tags with `./tag-release.sh vX.Y.Z`, which annotates them with the notes. Pushing a `v*` tag releases, and the release notes, which Obtainium shows as the changelog, are the commits since the previous tag (`cliff.toml`). `feat:`, `fix:` and `perf:` are listed there, so word them for the app's users. `build:`, `chore:`, `ci:`, `docs:`, `refactor:`, `style:` and `test:` are left out.
+Write commit subjects as [Conventional Commits](https://www.conventionalcommits.org). Create release tags with `./tag-release.sh vX.Y.Z`, which annotates them with the notes. Pushing a `v*` tag releases, and the release notes, which Obtainium shows as the changelog, are the commits since the previous tag (`cliff.toml`). The app's `versionName` is the latest `v*` tag without the `v` (`git describe`, so `0.1.44-3-gabcdef` between tags), which is what Obtainium and Android's app info compare and show; the About screen adds the commit and the build number, which counts commits. `feat:`, `fix:` and `perf:` are listed there, so word them for the app's users. `build:`, `chore:`, `ci:`, `docs:`, `refactor:`, `style:` and `test:` are left out.
 
 ## The server is patched
 

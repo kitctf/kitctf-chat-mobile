@@ -43,6 +43,20 @@ class AccountAndShareUiTest : WorkspaceTestCase() {
     }
 
     @Test
+    fun aboutShowsTheReleaseAndTheCommitItWasBuiltFrom() {
+        launchWorkspace()
+        waitForText("Bravo")
+        compose.onNodeWithText("@tester").performClick()
+        compose.onNodeWithText("Settings").performScrollTo().performClick()
+        compose.onNodeWithText("About KITCTF Chat").performScrollTo().performClick()
+        compose.onNodeWithText("Version ${BuildConfig.VERSION_NAME}").assertIsDisplayed()
+        compose.onNodeWithText(BuildConfig.COMMIT).assertIsDisplayed()
+        compose.onNodeWithText("Copy version details").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Sign out").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
     fun sharedTextOpensAConversationDraft() {
         val text = "Shared from another Android app"
         launchWorkspace(intent = Intent(context, MainActivity::class.java).apply {
