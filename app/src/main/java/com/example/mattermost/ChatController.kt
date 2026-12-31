@@ -236,6 +236,14 @@ internal class ChatController(
         openMessage(transfer.postId ?: return)
     }
 
+    /** What the media viewer does with pictures; kept here so that it outlasts the screen. */
+    internal var mediaActions: MediaActions? = null
+
+    /** Runs [block] in the controller's own scope, which carries on after the screen that asked for it is gone. */
+    fun background(block: suspend () -> Unit) {
+        if (!closed) scope.launch { block() }
+    }
+
     fun cancelTransfer(fileId: String) {
         transfers[fileId]?.handle?.cancel()
     }

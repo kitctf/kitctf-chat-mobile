@@ -59,6 +59,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Box
@@ -85,6 +87,10 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -470,6 +476,8 @@ internal fun MediaViewer(chat: ChatController, media: ChatMedia) {
     var zoomed by remember(pager.currentPage) { mutableStateOf(false) }
     val scrim = Color.Black.copy(alpha = 0.6f)
     val flung = with(LocalDensity.current) { DISMISS_VELOCITY.toPx() }
+    val actions = chat.mediaActions ?: return
+    val current = media.items.getOrNull(pager.currentPage)
     Box(Modifier.fillMaxSize()
         .background(Color.Black.copy(alpha = 1f - through))
         .onSizeChanged { height = it.height.coerceAtLeast(1) }) {
@@ -520,14 +528,46 @@ internal fun MediaViewer(chat: ChatController, media: ChatMedia) {
                         Modifier.semantics { contentDescription = "${pager.currentPage + 1} of ${media.items.size}" },
                     )
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = scrim, titleContentColor = Color.White),
+                actions = { if (current != null) MediaActionButtons(actions, current, media.items) },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = scrim, titleContentColor = Color.White, actionIconContentColor = Color.White,
+                ),
             )
         }
         val post = media.post
+        var captionHeight by remember { mutableIntStateOf(0) }
         if (post != null) AnimatedVisibility(chrome, bars.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut()) {
-            MediaCaption(post, Modifier.fillMaxWidth().background(scrim).navigationBarsPadding())
+            MediaCaption(post, Modifier.onSizeChanged { captionHeight = it.height }.fillMaxWidth().background(scrim).navigationBarsPadding())
         }
+        // Above the caption, which stays where it is, or at the bottom once the bars are away.
+        val above = if (post != null && chrome) with(LocalDensity.current) { captionHeight.toDp() } + 8.dp else 16.dp
+        MediaSnackbar(actions, Modifier.align(Alignment.BottomCenter).then(if (post != null && chrome) Modifier else Modifier.navigationBarsPadding())
+            .padding(bottom = above))
     }
+}
+
+/** What the viewer says about saving, such as where it went, with a button to look at it. */
+@Composable
+private fun MediaSnackbar(actions: MediaActions, modifier: Modifier) {
+    val host = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    val snack = actions.snack
+    LaunchedEffect(snack) {
+        if (snack == null) return@LaunchedEffect
+        // A newer message takes the place of the one on show.
+        host.currentSnackbarData?.dismiss()
+        val canView = snack.intent != null && snack.intent.resolveActivity(context.packageManager) != null
+        val result = host.showSnackbar(
+            snack.text,
+            actionLabel = if (canView) "View" else null,
+            duration = if (canView) SnackbarDuration.Long else SnackbarDuration.Short,
+        )
+        actions.snackShown(snack)
+        if (result == SnackbarResult.ActionPerformed) runCatching { context.startActivity(snack.intent) }
+    }
+    // Closing the viewer drops what it had still to say.
+    DisposableEffect(Unit) { onDispose { actions.clearSnack() } }
+    SnackbarHost(host, modifier.padding(horizontal = 8.dp))
 }
 
 /**

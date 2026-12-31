@@ -9,6 +9,13 @@ import kotlin.concurrent.thread
 /** The buttons of a notification: reply from it, and mark its channel or thread read. */
 internal class NotificationReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == MediaNotices.ACTION_CANCEL) {
+            val key = intent.getStringExtra(MediaNotices.EXTRA_KEY).orEmpty()
+            MediaJobs.cancel(key)
+            // Also when nothing is running any more, as after the app was killed: the notification must not stay.
+            MediaNotices.clear(context, key)
+            return
+        }
         val key = intent.getStringExtra(Notifier.EXTRA_KEY) ?: return
         val channel = intent.getStringExtra(Notifier.EXTRA_CHANNEL) ?: return
         val pending = goAsync()

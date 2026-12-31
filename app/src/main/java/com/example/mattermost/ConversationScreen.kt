@@ -241,6 +241,8 @@ private fun SignedInContent(
         }
     }
     CallScreen(chat)
+    // Tells the viewer's share and save buttons when the user is on screen.
+    rememberMediaActions(chat)
     if (media != null) MediaViewer(chat, media)
     chat.profile?.let { ProfileSheet(it, chat) }
 }
