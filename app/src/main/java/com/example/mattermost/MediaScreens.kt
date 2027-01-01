@@ -576,8 +576,7 @@ private fun MediaSnackbar(actions: MediaActions, modifier: Modifier) {
  */
 @Composable
 private fun MediaCaption(post: Post, modifier: Modifier) {
-    val emojis = LocalEmojis.current
-    val text = remember(post.message, emojis) { emojis.replaceCodes(plainText(post.message)).trim() }
+    val text = remember(post.message) { plainText(post.message).trim() }
     var expanded by remember(post.id) { mutableStateOf(false) }
     val context = LocalContext.current
     val sent = remember(post.created) {
@@ -597,7 +596,7 @@ private fun MediaCaption(post: Post, modifier: Modifier) {
                     style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(sent, color = dim, style = MaterialTheme.typography.labelSmall, maxLines = 1)
             }
-            if (text.isNotEmpty()) Text(
+            if (text.isNotEmpty()) EmojiText(
                 text,
                 Modifier.then(if (expanded) Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState()) else Modifier),
                 color = Color.White,
