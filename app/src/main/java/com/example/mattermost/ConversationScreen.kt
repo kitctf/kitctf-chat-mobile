@@ -259,16 +259,17 @@ private fun ScreenStack(
     val top = chat.screen
     val below = gesture.below
     Box(Modifier.fillMaxSize()) {
-        // Keyed, so that the screen below is the same one, not a new one, once it is the screen showing.
+        // Keyed, so that the screen below is the same one, not a new one, once it is the screen showing. It has to
+        // be built the same way in both places: built differently, it would start over when the gesture ends, and
+        // take the state it had saved only after being made, which is too late (the tab that was showing).
         for (screen in listOfNotNull(below, top)) key(screen.id) {
-            if (screen === below) {
-                CompositionLocalProvider(LocalPeeking provides true) {
-                    Box(Modifier.fillMaxSize().then(gesture.beneath()).clearAndSetSemantics { testTag = "screen-below" }) {
-                        ScreenFor(screen, chat, workspace, model, stateHolder)
-                    }
-                }
-            } else {
-                Box(Modifier.fillMaxSize().then(gesture.top())) { ScreenFor(screen, chat, workspace, model, stateHolder) }
+            val peeking = screen === below
+            CompositionLocalProvider(LocalPeeking provides peeking) {
+                Box(
+                    Modifier.fillMaxSize()
+                        .then(if (peeking) gesture.beneath() else gesture.top())
+                        .then(if (peeking) Modifier.clearAndSetSemantics { testTag = "screen-below" } else Modifier),
+                ) { ScreenFor(screen, chat, workspace, model, stateHolder) }
             }
         }
     }
