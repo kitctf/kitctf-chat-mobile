@@ -1366,6 +1366,14 @@ private fun Composer(chat: ChatController, target: ChatTarget, slot: SuggestionS
                                 // Typing waits until the message is sent.
                                 locked = locked,
                                 onView = { input = it },
+                                onContent = { uris ->
+                                    if (editing != null || !chat.attachmentsAllowed) {
+                                        chat.showNotice(if (editing != null) "Files can't be added while editing" else "Files can't be attached here")
+                                    } else chat.background {
+                                        val copies = io { Shares.copyAll(context.applicationContext, uris) }.getOrDefault(emptyList())
+                                        if (copies.isEmpty()) chat.showNotice("Couldn’t paste this") else chat.attach(target, copies)
+                                    }
+                                },
                                 modifier = Modifier.weight(1f),
                                 startPadding = 0.dp,
                             )

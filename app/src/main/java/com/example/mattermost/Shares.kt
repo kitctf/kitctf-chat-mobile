@@ -37,6 +37,10 @@ internal object Shares {
         return IncomingShare(text, files)
     }
 
+    /** Copies [sources], which are only readable for a moment, into this app's own storage, and leaves out what can't be. */
+    fun copyAll(context: Context, sources: List<Uri>): List<Uri> =
+        sources.take(MAX_FILES).mapNotNull { runCatching { copy(context, it) }.getOrNull() }
+
     private fun copy(context: Context, source: Uri): Uri? {
         if (source.scheme != "content") return null // A file:// path could point into this app's own storage.
         val (name, size) = context.contentResolver.query(

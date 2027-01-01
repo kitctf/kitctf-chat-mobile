@@ -1,6 +1,9 @@
 package com.example.mattermost
 
+import android.content.ClipData
 import android.content.Context
+import android.net.Uri
+import android.os.Build
 import android.graphics.Canvas
 import android.graphics.Rect
 import android.text.Editable
@@ -14,6 +17,7 @@ import android.view.View
 import android.view.ViewTreeObserver
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -34,6 +38,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.ContentInfoCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.inputmethod.EditorInfoCompat
+import androidx.core.view.inputmethod.InputConnectionCompat
 import androidx.core.widget.TextViewCompat
 
 /**
@@ -50,6 +58,8 @@ internal fun MessageField(
     placeholder: String,
     locked: Boolean,
     onView: (MessageEditText) -> Unit,
+    // Pictures and videos pasted, or put in by the keyboard; their sources are valid only for a moment.
+    onContent: (List<Uri>) -> Unit,
     modifier: Modifier = Modifier,
     // Less when a button sits to the left, which brings its own space.
     startPadding: Dp = 16.dp,
@@ -89,6 +99,7 @@ internal fun MessageField(
                     view.placeholder = placeholder
                     view.locked = locked
                     view.onValueChange = onValueChange
+                    view.onContent = onContent
                     view.show(value)
                 },
             )
@@ -100,6 +111,7 @@ internal class MessageEditText(context: Context) : EditText(context) {
     var placeholder = ""
     var locked = false
     var onValueChange: ((TextFieldValue) -> Unit)? = null
+    var onContent: ((List<Uri>) -> Unit)? = null
 
     /** Set while the app changes the text, which is neither typing to report nor to hold back. */
     private var showing = false
@@ -116,11 +128,37 @@ internal class MessageEditText(context: Context) : EditText(context) {
         filters = arrayOf(InputFilter { _, _, _, dest, start, end ->
             if (locked && !showing) dest.subSequence(start, end) else null
         })
+        // Paste, and what the keyboard offers as pictures, clips and stickers. Text goes on to the field as before.
+        ViewCompat.setOnReceiveContentListener(this, MEDIA_TYPES) { _, payload ->
+            val split = payload.partition { item -> item.uri != null }
+            split.first?.let { found -> onContent?.invoke((0 until found.clip.itemCount).mapNotNull { found.clip.getItemAt(it).uri }) }
+            split.second
+        }
         addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) = report()
         })
+    }
+
+    // Before Android 12 the view doesn't tell the keyboard what it takes, nor pass on what the keyboard sends.
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+        val connection = super.onCreateInputConnection(outAttrs) ?: return null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return connection
+        EditorInfoCompat.setContentMimeTypes(outAttrs, MEDIA_TYPES)
+        return InputConnectionCompat.createWrapper(connection, outAttrs) { info, flags, extras ->
+            if (flags and InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION != 0) {
+                try {
+                    info.requestPermission()
+                } catch (e: Exception) {
+                    return@createWrapper false
+                }
+            }
+            val clip = ClipData(info.description, ClipData.Item(info.contentUri))
+            val payload = ContentInfoCompat.Builder(clip, ContentInfoCompat.SOURCE_INPUT_METHOD)
+                .setLinkUri(info.linkUri).setExtras(extras).build()
+            ViewCompat.performReceiveContent(this, payload) == null
+        }
     }
 
     fun show(value: TextFieldValue) {
@@ -216,3 +254,6 @@ internal class MessageEditText(context: Context) : EditText(context) {
         if (android.os.Build.VERSION.SDK_INT >= 26) info.hintText = placeholder
     }
 }
+
+/** What can be pasted or sent by the keyboard into the field as an attachment. */
+private val MEDIA_TYPES = arrayOf("image/*", "video/*")
